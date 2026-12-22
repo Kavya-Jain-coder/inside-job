@@ -48,6 +48,8 @@ export type Hole = Readonly<{
   harmless: string | null;
   /** How many times Tirion was asked and called it harmless: 0, 1 or 2. With an alarm, the last answer was a test. */
   opinions: number;
+  /** When an earlier night was told that the bug is harmless. Null when this night asked. */
+  harmlessSince: string | null;
 }>;
 
 export type JobOutcome = 'merged' | 'needs-human' | 'harmless' | 'unfinished';
@@ -70,7 +72,37 @@ export type JobFacts = Readonly<{
   endedAt: string;
   mergedAt: string | null;
   pullRequest: PullRequest | null;
+  /** Set for a job of an earlier night whose open pull request this night only had to merge. */
+  earlier: Readonly<{ night: string; closes: number }> | null;
 }>;
+
+/** Something that an earlier night left to the human and that still waits. */
+export type Waiting = Readonly<{
+  title: string;
+  reason: string | null;
+  since: string | null;
+  file: string | null;
+  function: string | null;
+  kind: string;
+  /** The keys that its bugs have tonight. */
+  holes: readonly string[];
+  pullRequest: PullRequest | null;
+  /** True when the pull request is open. */
+  isOpen: boolean;
+}>;
+
+/** What came of one night, or of many. */
+export type Totals = Readonly<{
+  /** Bugs that no longer get past the tests. */
+  closed: number;
+  /** SonarQube fixes that were merged. */
+  fixes: number;
+  /** Pull requests that were merged. */
+  merged: number;
+}>;
+
+/** What the crew knew of earlier nights when it clocked in. */
+export type EarlierNights = Readonly<{ count: number; unreadable: readonly string[]; totals: Totals }>;
 
 export type Restart = Readonly<{
   at: string;
@@ -142,6 +174,10 @@ export type NightFacts = Readonly<{
   /** Every job that started, in order. */
   jobs: readonly JobFacts[];
   jobsNeverStarted: number;
+  /** Oldest first. */
+  waiting: readonly Waiting[];
+  /** Null when the ledger says nothing about them. */
+  earlier: EarlierNights | null;
   restarts: readonly Restart[];
   /** Restarts the ledger counted but the crew did not live long enough to log. */
   restartsNotLogged: number;
@@ -204,7 +240,9 @@ export function nightFacts(ledger: NightRecord): NightFacts {
     holes,
     jobs,
     // After the last look, new jobs took the place of the ones that had not begun.
-    jobsNeverStarted: rows.filter((row) => !started.has(row.id) && row.outcome === null && row.state !== 'replaced').length,
+    jobsNeverStarted: rows.filter((row) => !started.has(row.id) && row.outcome === null && !NOT_PLANNED.has(row.state)).length,
+    waiting: waitingOf(events),
+    earlier: earlierNights(events),
     restarts,
     restartsNotLogged: Math.max(0, bootedAgain - restarts.length),
     drills: ofKind(events, 'drill').map((event) => event.time),
@@ -215,6 +253,58 @@ export function nightFacts(ledger: NightRecord): NightFacts {
     sessions: sessionsOf(events),
     mishaps: mishapsOf(events),
   };
+}
+
+/** Jobs that another one took the place of, and those of an earlier night whose pull request is not merged yet. */
+const NOT_PLANNED: ReadonlySet<string> = new Set(['replaced', 'adopted']);
+
+/** What this night alone achieved. */
+export function totalsOf({ bugs, jobs }: NightFacts): Totals {
+  const merged = jobs.filter(({ outcome }) => outcome === 'merged');
+  // The holes of an earlier night's job are not in this night's survey, because its alarm was merged before.
+  const closedForEarlier = merged.reduce((sum, { earlier }) => sum + (earlier?.closes ?? 0), 0);
+  return {
+    closed: bugs.wired + bugs.wiredLater + closedForEarlier,
+    fixes: merged.filter(({ kind }) => kind === 'renovate').length,
+    merged: merged.length,
+  };
+}
+
+function earlierNights(events: Events): EarlierNights | null {
+  const event = ofKind(events, 'earlier-nights').at(-1);
+  if (event === undefined) return null;
+  const data = dataOf(event);
+  const totals = asData(data['totals']);
+  return {
+    count: textsIn(data, 'nights').length,
+    unreadable: textsIn(data, 'unreadable'),
+    totals: {
+      closed: numberIn(totals, 'closed') ?? 0,
+      fixes: numberIn(totals, 'fixes') ?? 0,
+      merged: numberIn(totals, 'merged') ?? 0,
+    },
+  };
+}
+
+/** The crew tells of a job at clock-in, and again when tonight's survey has looked at its bugs. The last word counts. */
+function waitingOf(events: Events): Waiting[] {
+  const last = new Map(ofKind(events, 'waiting').map((event) => [textIn(dataOf(event), 'waitsFor'), dataOf(event)]));
+  return [...last.values()]
+    .filter((data) => data['settled'] !== true)
+    .map((data) => {
+      const pullRequest = { number: numberIn(data, 'number'), url: textIn(data, 'url') };
+      return {
+        title: textIn(data, 'title') ?? 'A job of an earlier night',
+        reason: textIn(data, 'reason'),
+        since: textIn(data, 'since'),
+        file: textIn(data, 'file'),
+        function: textIn(data, 'function'),
+        kind: textIn(data, 'jobKind') ?? 'wire',
+        holes: textsIn(data, 'holes'),
+        pullRequest: pullRequest.url === null ? null : pullRequest,
+        isOpen: data['open'] === true,
+      };
+    });
 }
 
 function ofKind(events: Events, kind: string): LedgerEvent[] {
@@ -265,6 +355,7 @@ function jobOf(id: string, own: Events, row: Job | undefined): JobFacts {
   const data = dataOf(started);
   const outcome = outcomeOf(own, row);
   const startedAt = started?.time ?? '';
+  const night = textIn(data, 'night');
   return {
     id,
     kind: textIn(data, 'jobKind') ?? row?.kind ?? 'wire',
@@ -279,6 +370,7 @@ function jobOf(id: string, own: Events, row: Job | undefined): JobFacts {
     endedAt: (finished ?? own.at(-1))?.time ?? startedAt,
     mergedAt: outcome === 'merged' ? (mergeOf(own)?.time ?? null) : null,
     pullRequest: pullRequestOf(own, row),
+    earlier: night === null ? null : { night, closes: numberIn(data, 'closes') ?? 0 },
   };
 }
 
@@ -478,7 +570,7 @@ class Looks {
 
 function holesOf(breakIns: readonly BreakIn[], events: Events, jobs: readonly JobFacts[], looks: Looks): Hole[] {
   const found = new Map(ofKind(events, 'break-in').map((event) => [textIn(dataOf(event), 'key'), event]));
-  const claims = new Map(ofKind(events, 'harmless').map((event) => [textIn(dataOf(event), 'key'), dataOf(event)]));
+  const claims = harmlessClaims(events);
   const caught = new Map(events.filter(isCaughtByNow).map((event) => [textIn(dataOf(event), 'key'), event]));
   // A test that was written for another bug can catch this one too, and then it was not harmless.
   for (const key of caught.keys()) claims.delete(key);
@@ -507,8 +599,18 @@ function holesOf(breakIns: readonly BreakIn[], events: Events, jobs: readonly Jo
         caughtByNow,
         harmless: harmlessReason(claims.get(key)),
         opinions: opinionsOf(claims.get(key)),
+        harmlessSince: textIn(claims.get(key) ?? {}, 'since'),
       };
     });
+}
+
+/** By the key of the bug: those that earlier nights called harmless, and then this night's. */
+function harmlessClaims(events: Events): Map<string | null, Data> {
+  const before = ofKind(events, 'harmless-before').flatMap((event) => {
+    const { bugs } = dataOf(event);
+    return Array.isArray(bugs) ? bugs.map(asData) : [];
+  });
+  return new Map([...before, ...ofKind(events, 'harmless').map(dataOf)].map((claim) => [textIn(claim, 'key'), claim]));
 }
 
 /** The first real shift logged these as notes. */

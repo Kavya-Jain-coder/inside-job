@@ -16,6 +16,8 @@ import {
   placeOf,
   renovations,
   shiftNotes,
+  storySoFar,
+  waitingSince,
   wasDoubted,
   weather,
 } from './words.ts';
@@ -54,7 +56,7 @@ ${sample === null ? null : html`<p class="sample">${sample}</p>
 <main>
 <div class="front">
 ${lead(facts, copy, clock)}
-${needsYou(facts)}
+${needsYou(facts, clock)}
 ${glance(facts, clock)}
 </div>
 ${blotter(facts, clock)}
@@ -64,7 +66,7 @@ ${correctionNotes(facts, copy, clock)}
 ${weatherReport(facts)}
 ${notes(facts, clock)}
 </div>
-${moreNeedsYou(facts)}${harmlessList(facts)}</main>
+${moreNeedsYou(facts, clock)}${harmlessList(facts, clock)}</main>
 <footer><p>Check this page against GitHub and SonarQube: <code>${auditCommand}</code></p></footer>
 </body>
 </html>
@@ -87,6 +89,7 @@ function masthead({ edition, shift, unattendedMs }: NightFacts, clock: Clock): H
 function lead(facts: NightFacts, copy: Copy, clock: Clock): Html {
   const { bugs } = facts;
   const later = laterLookNote(facts, clock);
+  const story = storySoFar(facts);
   const numbers: ReadonlyArray<readonly [string, Known<number>]> = [
     ['Bugs planted', { known: true, value: bugs.planted }],
     ['Missed before the night', bugs.missedBefore],
@@ -99,6 +102,7 @@ function lead(facts: NightFacts, copy: Copy, clock: Clock): Html {
 ${numbers.map(([name, value]) => html`<div><dt>${name}</dt>${bigNumber(value)}</div>
 `)}</dl>
 ${later === null ? null : html`<p class="later">${later}</p>
+`}${story === null ? null : html`<p class="later">${story}</p>
 `}</article>`;
 }
 
@@ -106,36 +110,36 @@ function bigNumber(value: Known<number>): Html {
   return value.known ? html`<dd>${figure(value.value)}</dd>` : html`<dd class="unknown">Not known. ${value.why}</dd>`;
 }
 
-function needsYou(facts: NightFacts): Html {
+function needsYou(facts: NightFacts, clock: Clock): Html {
   const waiting = decisions(facts);
   const more = waiting.length - MOST_DECISIONS;
   return html`<section class="needs-you" aria-labelledby="needs-you">
 <h2 id="needs-you">Needs you</h2>
 ${waiting.length === 0 ? html`<p>Nothing. Drink your coffee.</p>` : html`<ol>
-${waiting.slice(0, MOST_DECISIONS).map(decisionEntry)}</ol>`}
+${waiting.slice(0, MOST_DECISIONS).map((decision) => decisionEntry(decision, clock))}</ol>`}
 ${more <= 0 ? null : html`<p><a href="#more-needs-you">and ${figure(more)} more below</a></p>
 `}</section>`;
 }
 
-function decisionEntry({ title, why, holdsUp, url, link, section }: Decision): Html {
+function decisionEntry({ title, why, holdsUp, url, link, section, since }: Decision, clock: Clock): Html {
   const where = section === null ? linked(url, link) : html`<a href="#${section}">The list is below</a>`;
-  return html`<li><strong>${title}</strong> ${why} ${holdsUp === null ? '' : `${holdsUp} `}${where}.</li>
+  return html`<li><strong>${title}</strong> ${waitingSince({ since }, clock)}${why} ${holdsUp === null ? '' : `${holdsUp} `}${where}.</li>
 `;
 }
 
 /** The decisions that did not fit at the top. */
-function moreNeedsYou(facts: NightFacts): Html | null {
+function moreNeedsYou(facts: NightFacts, clock: Clock): Html | null {
   const rest = decisions(facts).slice(MOST_DECISIONS);
   if (rest.length === 0) return null;
   return html`<section class="more-needs-you" aria-labelledby="more-needs-you">
 <h2 id="more-needs-you">More that needs you</h2>
 <ol start="${MOST_DECISIONS + 1}">
-${rest.map(decisionEntry)}</ol>
+${rest.map((decision) => decisionEntry(decision, clock))}</ol>
 </section>
 `;
 }
 
-function harmlessList(facts: NightFacts): Html | null {
+function harmlessList(facts: NightFacts, clock: Clock): Html | null {
   const groups = harmlessByFunction(facts);
   if (groups.length === 0) return null;
   const bugs = groups.reduce((sum, group) => sum + group.holes.length, 0);
@@ -144,17 +148,17 @@ function harmlessList(facts: NightFacts): Html | null {
 <p>Tirion says these planted bugs change nothing, so they got no alarm. Nobody has confirmed it yet. Each line number is from the survey that found the bug.</p>
 <details>
 <summary>${count(bugs, 'bug')} in ${count(groups.length, 'function')}</summary>
-${groups.map(harmlessGroup)}</details>
+${groups.map((group) => harmlessGroup(group, clock))}</details>
 </section>
 `;
 }
 
-function harmlessGroup({ file, name, holes }: HarmlessGroup): Html {
+function harmlessGroup({ file, name, holes }: HarmlessGroup, clock: Clock): Html {
   return html`<h3>${name} in ${file}</h3>
 <ul>
 ${holes.map(
-  ({ line, harmless, opinions, ...change }) =>
-    html`<li>Line ${line}: ${changeOf(change)}. ${opinions > 1 ? 'Said twice. ' : ''}${clip(harmless ?? '', LONGEST_TEXT)}</li>
+  ({ line, harmless, opinions, harmlessSince, ...change }) =>
+    html`<li>Line ${line}: ${changeOf(change)}. ${opinions > 1 ? 'Said twice. ' : ''}${clip(harmless ?? '', LONGEST_TEXT)}${harmlessSince === null ? '' : ` Known since ${clock.date(harmlessSince)}.`}</li>
 `,
 )}</ul>
 `;

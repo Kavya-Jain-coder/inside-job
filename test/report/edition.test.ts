@@ -224,6 +224,35 @@ test('what holds up other work comes first, and what is settled holds up nothing
   assert.ok(needs.length < 600, 'a long reason was not cut');
 });
 
+test('what waits since an earlier night comes after what is new, with its date, and is told once', async (t) => {
+  const night = openNight(t);
+  const wait = (time: string, id: string, more: object): void =>
+    night.at(time, 'crew', 'still waits', {
+      kind: 'waiting', waitsFor: id, title: `Work on ${id}`, jobKind: 'wire', since: '2026-12-21T02:00:00Z', file: 'lib/door.js', function: 'openDoor', reason: 'It is hard.', ...more,
+    });
+  clockIn(night, '22:00');
+  wait('22:01', 'pull', { open: true, number: 9, url: 'https://github.example/pull/9' });
+  wait('22:01', 'old', {});
+  wait('22:01', 'solved', {});
+  const totals = { closed: 1200, fixes: 4, merged: 13 };
+  night.at('22:01', 'crew', 'knows', { kind: 'earlier-nights', nights: ['b', 'a'], unreadable: ['c'], totals });
+  surveyFiles(night, ['22:02', '22:03'], ['lib/door.js'], [{ key: 'a' }, { key: 'b', original: '&&', replacement: '||' }]);
+  night.at('22:04', 'scout', 'known', { kind: 'harmless-before', file: 'lib/door.js', bugs: [{ key: 'b', reason: 'Never read.', since: '2026-12-20T02:00:00Z', opinion: 1 }] });
+  wait('22:04', 'old', { holes: ['a'] });
+  wait('22:04', 'solved', { holes: [], settled: true });
+  startJob(night, '22:10', { id: 'new', file: 'lib/lock.js', function: 'lock' });
+  finishJob(night, '22:20', 'new', 'needs-human', 'It is new.');
+
+  const { html, markdown } = await print(night);
+  const needsYou = section(html, 'needs-you');
+  assert.match(needsYou, /Work on new It is new\..*Check 1 bug that Tirion calls harmless.*It is known from an earlier night\..*Finish or close: Work on pull Waiting since Monday 21 December 2026\. It is hard\. Pull request #9\..*Work on old Waiting since Monday 21 December 2026\. It is hard\. It holds up every SonarQube fix in openDoor\(\)\./);
+  assert.doesNotMatch(needsYou, /solved/);
+  assert.match(markdown, /\*\*Needs you:\*\* 4 decisions/);
+  assert.match(section(html, 'harmless'), /Never read\. Known since Sunday 20 December 2026\./);
+  assert.match(html, /The story so far, after 3 nights: 1,200 bugs no longer get past the tests, 4 SonarQube fixes are in, and 13 pull requests are merged\./);
+  assert.match(section(html, 'corrections'), /The crew could not use the ledger of c, so this paper leaves out what it knows\./);
+});
+
 test('the bugs called harmless are one entry, listed by function in a folded section', async (t) => {
   const night = openNight(t);
   const claim = (time: string, key: string, reason: string): void =>

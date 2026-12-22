@@ -4,7 +4,7 @@ import type { Hole } from './facts.ts';
 import { plain } from './html.ts';
 import type { PageParts } from './page.ts';
 import { clip, count, duration, figure, list } from './phrases.ts';
-import { bestBreakIns, corrections, laterLookNote, placeOf, renovations, shiftNotes, weather } from './words.ts';
+import { bestBreakIns, corrections, laterLookNote, placeOf, renovations, shiftNotes, waitingSince, weather } from './words.ts';
 
 /** Discord refuses a longer message, so each line only gives a taste. */
 const LONGEST_NOTICE = 2_000;
@@ -55,13 +55,15 @@ function known(value: PageParts['facts']['bugs']['missedNow']): string {
   return value.known ? figure(value.value) : 'an unknown number';
 }
 
-function decisionLines({ facts }: PageParts, shown: number): string[] {
+function decisionLines({ facts, clock }: PageParts, shown: number): string[] {
   const waiting = decisions(facts);
   if (waiting.length === 0) return ['- **Needs you:** Nothing. Drink your coffee.'];
   const more = waiting.length - shown;
   return [
     `- **Needs you:** ${count(waiting.length, 'decision')}${more > 0 ? `, ${figure(more)} of them only in the paper` : ''}`,
-    ...waiting.slice(0, shown).map(({ title, why, url, link }) => `  - **${safe(title)}** ${safe(why)} ${url ?? `${link}.`}`),
+    ...waiting
+      .slice(0, shown)
+      .map(({ title, why, url, link, since }) => `  - **${safe(title)}** ${waitingSince({ since }, clock)}${safe(why)} ${url ?? `${link}.`}`),
   ];
 }
 
