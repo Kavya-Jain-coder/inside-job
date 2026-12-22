@@ -2,14 +2,8 @@
 
 Read `AGENTS.md`, `docs/PLAN.md`, `docs/EVENTS.md` and `docs/omega-notes.md` first. Join the parts into a crew that runs all night. The notes hold the Omega calls we have already run; read the `.d.ts` files of `@future-agi/omega-core` for any other API. Log exactly the events in `docs/EVENTS.md`, because the report and the audit are built against them.
 
-## `src/crew/model.ts`
-An Omega `ModelProvider` with the id `tirion/ask`, so the crew needs one login. `generate` runs Tirion without a chat window in Ask mode, with `--ephemeral`, and returns its final answer. `INSIDE_JOB_MODEL` may name any `vendor:model` string instead, built with `createProviderFromModel`.
-
-## `src/crew/agents.ts`
-Three Omega agents with typed output through `app.runJson`. Each answer is checked by code before it is used, and each agent has a plain fallback, so a model that is down or wrong never stops the shift.
-- **Scout** orders the jobs and gives a one-sentence reason for each. It may only pick ids it was given. Fallback: most holes first.
-- **Inspector** reads a failed gate, the SonarQube issues, or a failed proof, and writes the note that goes back to Tirion, or decides the job needs a human. Fallback: send the raw findings back.
-- **Night Editor** writes the headline and short paragraphs from a list of facts. Fallback: template sentences.
+## The thinking part
+`src/crew/model.ts` and `src/crew/agents.ts` come from brief 5a. Use its `createThinkers`.
 
 ## `src/crew/job.ts`
 One Omega workflow per job, one step per role:

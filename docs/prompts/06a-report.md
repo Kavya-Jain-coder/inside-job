@@ -1,4 +1,4 @@
-# Brief 6: the morning paper, the plug test and the audit
+# Brief 6a: the morning paper
 
 Read `AGENTS.md`, `docs/PLAN.md` and `docs/EVENTS.md` first. The events are the contract with the crew, which is being built at the same time.
 
@@ -30,14 +30,12 @@ It should look printed, not like a dashboard: serif type from the system, thin r
 
 Also write `morning.md` with the same content in under 15 lines for Slack or Discord, and `bulletin.txt`, a spoken version of about 30 seconds.
 
-## `src/plug-test.ts`
-`npm run plug-test` needs no account or key. It copies the sample target from `examples/tiny-house`, starts a real shift as a child process, kills it with SIGKILL in the middle of a job, and starts it again. It then prints what had finished before the kill, where the crew picked up, and how many finished steps and break-ins ran twice. It exits with an error unless that number is zero. The coder and SonarQube are stand-ins here, and the output says so in its first line. With `--live` it uses the real Tirion.
+`writeEdition` (the Night Editor) comes from brief 5a, which another session is building now. Accept it as a parameter: `buildEdition(facts, editor?)`. Without one, use the template sentences.
 
-## `src/audit.ts`
-`npm run audit -- runs/<night>` compares the log with the outside world: each pull request's creation and merge times and commits from GitHub, and each gate from SonarQube. It also reports the longest gap between log lines. It prints one line per claim, `confirmed`, `differs` or `cannot check`, and exits with an error if any differs.
+`src/cli.ts` belongs to another branch at the moment. Export `writeReport(ledger, directory, editor?)`, and do not touch the CLI.
 
 ## Tests
-Cover: facts from a known ledger; a sentence with an invented number is replaced; markup in an issue title is escaped; the page has no script; the plug test fails when a step is made to repeat on purpose; the audit catches a merge time that was edited in the log.
+Cover: facts from a known ledger; a sentence with an invented number is replaced; markup in an issue title is escaped; the page has no script and asks for nothing from outside; a night where nothing happened; a night where everything failed.
 
 ## Done when
-`npm run check` and `npm run plug-test` pass from a clean clone.
+`npm run check` passes, and `docs/sample/morning.html` shows an edition made from a ledger that the test helpers fill. The page says at the top that it is a sample with made-up events.
