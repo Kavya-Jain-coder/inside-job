@@ -191,7 +191,7 @@ test('a survey logs its start and its finish, and nothing when all is known', as
   const [started, finished] = surveyEvents().slice(2);
   assert.ok(started && finished);
   assert.deepEqual([started.role, finished.role], ['burglar', 'burglar']);
-  assert.deepEqual(started.data, { files: [UTILS], waysIn: 6, alreadyKnown: 2 });
+  assert.deepEqual(started.data, { files: [UTILS], waysIn: 6, alreadyKnown: 2, tests: null });
   const { ms, ...counts } = finished.data as { ms: number };
   assert.deepEqual(counts, { planted: 6, caught: 4, gotAway: 2, timedOut: 0 });
   assert.ok(ms > 0);
@@ -199,6 +199,42 @@ test('a survey logs its start and its finish, and nothing when all is known', as
   await survey(WAYS_IN, options(1));
   await survey([], options(1));
   assert.equal(ledger.events().length, events.length);
+});
+
+/** The number of tests that a survey logs when the target's test command is this one. */
+async function loggedTests(t: TestContext, command: (target: string) => readonly string[]): Promise<unknown> {
+  const { target, ledger, options } = openNight(t);
+  await survey(HOLES.slice(0, 1), options(1, command(target.directory)));
+  const started = ledger.events().find((event) => event.kind === 'survey-started');
+  return (started?.data as { tests: unknown }).tests;
+}
+
+function printing(stdout: string, stderr = ''): () => readonly string[] {
+  const script = `process.stdout.write(${JSON.stringify(stdout)}); process.stderr.write(${JSON.stringify(stderr)});`;
+  return () => [process.execPath, '-e', script];
+}
+
+test('a survey logs how many tests the target\'s runner says passed', async (t) => {
+  const coverage = `${'lib/utils.js | 100 | 100 |\n'.repeat(400)}`;
+  const outputs: ReadonlyArray<readonly [string, () => readonly string[], number | null]> = [
+    ['mocha', printing('\n  \u2713 opens 3 doors\n\n  1998 passing (3s)\n  2 pending\n'), 1998],
+    ['mocha in colour', printing('\u001b[92m \u001b[0m\u001b[32m 1998 passing\u001b[0m\u001b[90m (3s)\u001b[0m\n'), 1998],
+    ['mocha before a long coverage table', printing(`  12 passing (8ms)\n${coverage}`), 12],
+    ['jest', printing('noise', 'Test Suites: 1 passed, 1 total\nTests:       2 skipped, 48 passed, 50 total\n'), 48],
+    ['vitest', printing(' Test Files  3 passed (3)\n      Tests  48 passed | 2 skipped (50)\n'), 48],
+    ['node:test as TAP, twice, without a last line break', printing('# tests 5\n# pass 5\n# fail 0\n# tests 7\n# pass 7'), 12],
+    ['no count', printing('all good, 12 of 12\n'), null],
+  ];
+  for (const [name, command, expected] of outputs) assert.equal(await loggedTests(t, command), expected, name);
+});
+
+test('the count is right for the real node:test', async (t) => {
+  const tests = await loggedTests(t, (target) => {
+    const file = join(target, 'test/three.test.js');
+    writeFileSync(file, `const { test } = require('node:test'); test('a', () => {}); test('b', () => {}); test.skip('c', () => {});`);
+    return [process.execPath, '--test', 'test/three.test.js'];
+  });
+  assert.equal(tests, 2);
 });
 
 test('the file is put back byte for byte even when the break-in throws', async (t) => {
