@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { buildEdition } from '../../src/report/edition.ts';
 import type { Edition } from '../../src/report/edition.ts';
 import { nightFacts } from '../../src/report/facts.ts';
-import { fillBusyNight, openMadeUpNight } from './nights.ts';
+import { fillBigNight } from './big-night.ts';
+import { openMadeUpNight } from './nights.ts';
 
 export const SAMPLE_PAGE = new URL('../../docs/sample/morning.html', import.meta.url);
 
@@ -13,7 +14,7 @@ export async function sampleEdition(): Promise<Edition> {
   const directory = mkdtempSync(join(tmpdir(), 'inside-job-sample-'));
   const night = openMadeUpNight(directory);
   try {
-    fillBusyNight(night);
+    fillBigNight(night);
     return await buildEdition(nightFacts(night.ledger), undefined, { sample: true, timeZone: 'UTC' });
   } finally {
     night.ledger.close();

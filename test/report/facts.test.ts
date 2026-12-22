@@ -118,6 +118,70 @@ test('a hole found again after a renovation does not count twice, even when the 
   assert.equal(bugs.plantedAgain, 1);
 });
 
+test('the newest look at a file decides what is missed now, with or without a renovation', (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js', 'lib/roof.js'], [{ key: 'a' }, { key: 'b' }, { key: 'r', file: 'lib/roof.js' }], 5);
+  surveyFiles(night, ['23:00', '23:09'], ['lib/door.js'], [{ key: 'b2' }], 4);
+  surveyFiles(night, ['23:30', '23:41'], ['lib/door.js'], [], 5);
+
+  const { bugs, holes, laterLooks } = nightFacts(night.ledger);
+  assert.deepEqual(holes.map(({ key, look, open }) => [key, look, open]), [
+    ['a', 0, false],
+    ['b', 0, false],
+    ['r', 0, true],
+    ['b2', 1, false],
+  ]);
+  assert.deepEqual([bugs.missedBefore, bugs.missedNow], [{ known: true, value: 3 }, { known: true, value: 1 }]);
+  assert.equal(bugs.plantedAgain, 10);
+  assert.deepEqual(laterLooks, [{ file: 'lib/door.js', at: '2026-12-22T23:41:00.000Z' }]);
+});
+
+test('a killed survey that carries on is one look, and one that starts from scratch replaces it', (t) => {
+  const night = openNight(t);
+  const start = (time: string, alreadyKnown: number, files = ['lib/door.js']): void =>
+    night.at(time, 'burglar', 'casing', { kind: 'survey-started', files, waysIn: 2, alreadyKnown });
+  const finish = (time: string, planted: number): void =>
+    night.at(time, 'burglar', 'done', { kind: 'survey-finished', planted, caught: 0, gotAway: planted, timedOut: 0, ms: 1 });
+  clockIn(night, '22:00');
+  start('22:01', 0);
+  night.plant('22:02', { key: 'a' });
+  start('22:10', 1);
+  night.plant('22:11', { key: 'b' });
+  finish('22:12', 2);
+  assert.deepEqual(nightFacts(night.ledger).holes.map((hole) => hole.look), [0, 0]);
+
+  start('23:00', 0);
+  night.plant('23:01', { key: 'given up' });
+  start('23:10', 0);
+  night.plant('23:11', { key: 'a again' });
+  finish('23:12', 1);
+  const { bugs, holes } = nightFacts(night.ledger);
+  assert.deepEqual(holes.map((hole) => hole.look), [0, 0, null, 1]);
+  assert.deepEqual(bugs.missedNow, { known: true, value: 1 });
+
+  // The verdicts on the door are taken over from before, so this is only a look at the roof.
+  start('23:30', 1, ['lib/door.js', 'lib/roof.js']);
+  night.plant('23:31', { key: 'roof', file: 'lib/roof.js' });
+  finish('23:32', 2);
+  const later = nightFacts(night.ledger);
+  assert.deepEqual(later.bugs.missedNow, { known: true, value: 2 });
+  assert.deepEqual(later.laterLooks.map((look) => look.at), ['2026-12-22T23:12:00.000Z']);
+});
+
+test('the test that caught a bug, the size of the suite and the open issues are read when the ledger has them', (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00', { openIssues: 12 });
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], [{ key: 'a' }, { key: 'b' }], 0, 1998);
+  startJob(night, '22:10', { id: 'j', holes: ['a', 'b'] });
+  mergeJob(night, '22:20', 'j', 1, ['a', 'b'], { a: 'stays shut' });
+  night.at('23:00', 'crew', 'clocked out', { kind: 'clock-out', reason: 'time', openIssues: null });
+  const { holes, tests, openIssues } = nightFacts(night.ledger);
+  assert.deepEqual(holes.map((hole) => [hole.tests, hole.alarm?.test]), [[1998, 'stays shut'], [1998, null]]);
+  assert.equal(tests, 1998);
+  assert.deepEqual(openIssues, { before: 12, after: null });
+});
+
 test('a finished step that runs again after a restart is told apart from one that was cut off', (t) => {
   const night = openNight(t);
   clockIn(night, '22:00');

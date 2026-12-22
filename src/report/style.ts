@@ -56,7 +56,8 @@ h1 {
 .numbers dt { order: 2; color: var(--soft); font-size: 0.95rem; line-height: 1.25; }
 .numbers dd { font-size: clamp(2.5rem, 8vw, 4.5rem); font-variant-numeric: lining-nums; line-height: 1; }
 .numbers dd.unknown { padding-bottom: 0.5rem; font-size: 0.95rem; line-height: 1.35; }
-.needs-you { padding: 1.25rem 0 0; border-top: 3px solid var(--red); }
+.lead > .later { font-size: 0.95rem; color: var(--soft); }
+.needs-you { padding: 1.25rem 0 1.4rem; border-top: 3px solid var(--red); }
 .needs-you h2, .needs-you a, .needs-you li::marker { color: var(--red); }
 .needs-you h2 { font-size: 1.6rem; }
 .needs-you ol { padding-left: 1.2em; }
@@ -74,10 +75,11 @@ figure { padding: 0.25rem 1.1rem 0; }
 .strip .axis, .strip .mark { stroke: var(--ink); }
 .strip .mark { stroke-dasharray: 3 2; }
 .strip rect { stroke: var(--paper); }
+.strip.crowded rect { stroke-width: 0.5px; }
 .strip .merged { fill: var(--ink); }
 .strip .needs-human { fill: var(--red); }
 .strip .harmless { fill: var(--soft); }
-.strip .unfinished { fill: var(--paper); stroke: var(--ink); }
+.strip .unfinished, .strip.crowded .unfinished { fill: var(--paper); stroke: var(--ink); stroke-width: 1px; }
 .strip .wait { fill: var(--band); }
 figcaption { margin-top: 0.5rem; color: var(--soft); font-size: 0.9rem; }
 .key { display: inline-block; margin-right: 1.25rem; }
@@ -87,13 +89,22 @@ figcaption { margin-top: 0.5rem; color: var(--soft); font-size: 0.9rem; }
 .swatch.harmless { background: var(--soft); }
 .swatch.unfinished { border-color: var(--ink); }
 .swatch.wait { background: var(--band); }
+.more { margin-top: 0.6rem; }
+.more-needs-you ol { padding-left: 1.6em; }
+.more-needs-you li { margin-top: 0.5rem; }
+summary { cursor: pointer; }
+details h3 { margin: 0.9rem 0 0.2rem; font-size: 1rem; break-after: avoid; }
+details ul { padding-left: 1.2em; }
 .back { display: grid; }
 table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
 th, td { padding: 0.2rem 0; border-bottom: 1px solid var(--rule); font-weight: 400; text-align: left; vertical-align: top; }
 td { padding-left: 1rem; text-align: right; }
 footer { padding-top: 0.6rem; border-top: 3px double var(--ink); font-size: 0.9rem; }
 @media (min-width: 52rem) {
-  .front { grid-template-columns: 2fr 1fr; }
+  /* Needs you is the tallest part after a busy night, so the strip fills the space under the lead. */
+  .front { grid-template: auto 1fr / minmax(0, 2fr) minmax(0, 1fr); }
+  .needs-you { grid-area: 1 / 2 / span 2; }
+  .glance { margin-right: 2rem; }
   .lead { padding-right: 2rem; }
   .needs-you { margin-top: 1.25rem; padding: 0.6rem 0 0 1.5rem; border-top: 0; border-left: 3px solid var(--red); }
   .back { grid-template-columns: repeat(3, 1fr); }
@@ -108,5 +119,7 @@ footer { padding-top: 0.6rem; border-top: 3px double var(--ink); font-size: 0.9r
   .swatch { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   h2 { break-after: avoid; }
   figure, table { break-inside: avoid; }
+  /* Paper cannot be unfolded. */
+  details::details-content { display: block; height: auto; content-visibility: visible; }
 }
 `;

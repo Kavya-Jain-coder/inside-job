@@ -1,11 +1,27 @@
 import type { Copy } from './desk.ts';
-import type { Hole, JobFacts, JobOutcome, Known, NightFacts, PullRequest } from './facts.ts';
+import { HARMLESS_SECTION, decisions, harmlessByFunction } from './decisions.ts';
+import type { Decision, HarmlessGroup } from './decisions.ts';
+import type { Hole, JobFacts, Known, NightFacts, PullRequest } from './facts.ts';
 import { Html, html } from './html.ts';
-import { duration, figure, pullRequestName, webAddress } from './phrases.ts';
+import { clip, count, duration, figure, pullRequestName, webAddress } from './phrases.ts';
 import type { Clock } from './phrases.ts';
-import { nightStrip, OUTCOME_NAMES } from './strip.ts';
+import { nightStrip, OUTCOME_NAMES, outcomeCounts } from './strip.ts';
 import { STYLE } from './style.ts';
-import { bestBreakIns, corrections, decisions, escapeLine, placeOf, renovations, shiftNotes, weather } from './words.ts';
+import {
+  bestBreakIns,
+  corrections,
+  escapeLine,
+  laterLookNote,
+  placeOf,
+  renovations,
+  shiftNotes,
+  weather,
+} from './words.ts';
+
+const MOST_DECISIONS = 5;
+const MOST_RENOVATIONS = 6;
+const LONGEST_CODE = 60;
+const LONGEST_TEXT = 200;
 
 export type PageParts = Readonly<{
   facts: NightFacts;
@@ -35,10 +51,10 @@ ${sample === null ? null : html`<p class="sample">${sample}</p>
 `}${masthead(facts, clock)}
 <main>
 <div class="front">
-${lead(facts, copy)}
+${lead(facts, copy, clock)}
 ${needsYou(facts)}
-</div>
 ${glance(facts, clock)}
+</div>
 ${blotter(facts, clock)}
 ${renovationNews(facts)}
 <div class="back">
@@ -46,7 +62,7 @@ ${correctionNotes(facts, copy, clock)}
 ${weatherReport(facts)}
 ${notes(facts, clock)}
 </div>
-</main>
+${moreNeedsYou(facts)}${harmlessList(facts)}</main>
 <footer><p>Check this page against GitHub and SonarQube: <code>${auditCommand}</code></p></footer>
 </body>
 </html>
@@ -66,7 +82,9 @@ function masthead({ edition, shift, unattendedMs }: NightFacts, clock: Clock): H
 </header>`;
 }
 
-function lead({ bugs }: NightFacts, copy: Copy): Html {
+function lead(facts: NightFacts, copy: Copy, clock: Clock): Html {
+  const { bugs } = facts;
+  const later = laterLookNote(facts, clock);
   const numbers: ReadonlyArray<readonly [string, Known<number>]> = [
     ['Bugs planted', { known: true, value: bugs.planted }],
     ['Missed before the night', bugs.missedBefore],
@@ -78,7 +96,8 @@ function lead({ bugs }: NightFacts, copy: Copy): Html {
 <dl class="numbers">
 ${numbers.map(([name, value]) => html`<div><dt>${name}</dt>${bigNumber(value)}</div>
 `)}</dl>
-</article>`;
+${later === null ? null : html`<p class="later">${later}</p>
+`}</article>`;
 }
 
 function bigNumber(value: Known<number>): Html {
@@ -87,15 +106,60 @@ function bigNumber(value: Known<number>): Html {
 
 function needsYou(facts: NightFacts): Html {
   const waiting = decisions(facts);
-  const items = waiting.map(
-    ({ title, why, url, link }) => html`<li><strong>${title}</strong> ${why} ${linked(url, link)}.</li>
-`,
-  );
+  const more = waiting.length - MOST_DECISIONS;
   return html`<section class="needs-you" aria-labelledby="needs-you">
 <h2 id="needs-you">Needs you</h2>
 ${waiting.length === 0 ? html`<p>Nothing. Drink your coffee.</p>` : html`<ol>
-${items}</ol>`}
-</section>`;
+${waiting.slice(0, MOST_DECISIONS).map(decisionEntry)}</ol>`}
+${more <= 0 ? null : html`<p><a href="#more-needs-you">and ${figure(more)} more below</a></p>
+`}</section>`;
+}
+
+function decisionEntry({ title, why, holdsUp, url, link, section }: Decision): Html {
+  const where = section === null ? linked(url, link) : html`<a href="#${section}">The list is below</a>`;
+  return html`<li><strong>${title}</strong> ${why} ${holdsUp === null ? '' : `${holdsUp} `}${where}.</li>
+`;
+}
+
+/** The decisions that did not fit at the top. */
+function moreNeedsYou(facts: NightFacts): Html | null {
+  const rest = decisions(facts).slice(MOST_DECISIONS);
+  if (rest.length === 0) return null;
+  return html`<section class="more-needs-you" aria-labelledby="more-needs-you">
+<h2 id="more-needs-you">More that needs you</h2>
+<ol start="${MOST_DECISIONS + 1}">
+${rest.map(decisionEntry)}</ol>
+</section>
+`;
+}
+
+function harmlessList(facts: NightFacts): Html | null {
+  const groups = harmlessByFunction(facts);
+  if (groups.length === 0) return null;
+  const bugs = groups.reduce((sum, group) => sum + group.holes.length, 0);
+  return html`<section aria-labelledby="${HARMLESS_SECTION}">
+<h2 id="${HARMLESS_SECTION}">Called harmless</h2>
+<p>Tirion says these planted bugs change nothing, so they got no alarm. Nobody has confirmed it yet. Each line number is from the survey that found the bug.</p>
+<details>
+<summary>${count(bugs, 'bug')} in ${count(groups.length, 'function')}</summary>
+${groups.map(harmlessGroup)}</details>
+</section>
+`;
+}
+
+function harmlessGroup({ file, name, holes }: HarmlessGroup): Html {
+  return html`<h3>${name} in ${file}</h3>
+<ul>
+${holes.map(
+  ({ line, original, replacement, harmless }) =>
+    html`<li>Line ${line}: ${code(original)} became ${code(replacement)}. ${clip(harmless ?? '', LONGEST_TEXT)}</li>
+`,
+)}</ul>
+`;
+}
+
+function code(text: string): Html {
+  return html`<code>${clip(text, LONGEST_CODE)}</code>`;
 }
 
 function linked(url: string | null, text: string): Html {
@@ -109,7 +173,7 @@ function linkTo(pullRequest: PullRequest | null): Html {
 
 function glance(facts: NightFacts, clock: Clock): Html {
   const strip = nightStrip(facts, clock);
-  return html`<section aria-labelledby="glance">
+  return html`<section class="glance" aria-labelledby="glance">
 <h2 id="glance">The night at a glance</h2>
 ${strip === undefined ? html`<p>Left out, because the ledger does not say when the shift began.</p>` : html`<figure>
 ${strip}
@@ -118,12 +182,9 @@ ${legend(facts)}
 </section>`;
 }
 
-function legend({ jobs, waits }: NightFacts): Html {
-  const outcomes = (Object.keys(OUTCOME_NAMES) as JobOutcome[]).filter((outcome) =>
-    jobs.some((job) => job.outcome === outcome),
-  );
-  const entries = outcomes.map((outcome) => entry(outcome, `Job ${OUTCOME_NAMES[outcome]}`));
-  if (waits.length > 0) entries.push(entry('wait', 'Waiting'));
+function legend(facts: NightFacts): Html {
+  const entries = outcomeCounts(facts).map(({ outcome, jobs }) => entry(outcome, `${count(jobs, 'job')} ${OUTCOME_NAMES[outcome]}`));
+  if (facts.waits.length > 0) entries.push(entry('wait', 'Waiting'));
   return html`<figcaption>${entries.length === 0 ? 'No job ran.' : entries}</figcaption>`;
 }
 
@@ -144,32 +205,35 @@ ${items}</ul>`}
 
 function blotterEntry(hole: Hole, index: number, clock: Clock): Html {
   const time = hole.foundAt === null ? 'Time not recorded' : clock.time(hole.foundAt);
-  const suspect = html`Suspect swapped <code>${hole.original}</code> for <code>${hole.replacement}</code>`;
-  return html`<li><strong>${time}.</strong> ${placeOf(hole)}${hole.function === null ? '' : `, in ${hole.function}`}. ${suspect} ${escapeLine(index)}. ${aftermath(hole, clock)}</li>
+  const suspect = html`Suspect swapped ${code(hole.original)} for ${code(hole.replacement)}`;
+  return html`<li><strong>${time}.</strong> ${placeOf(hole)}${hole.function === null ? '' : `, in ${hole.function}`}. ${suspect} ${escapeLine(index, hole.tests)}. ${aftermath(hole, clock)}</li>
 `;
 }
 
 function aftermath({ alarm, harmless }: Hole, clock: Clock): Html {
   if (alarm !== null) {
     const when = alarm.at === null ? '' : ` at ${clock.time(alarm.at)}`;
-    return html`Alarm fitted${when}: the test that catches it is in ${linkTo(alarm.pullRequest)}.`;
+    if (alarm.test === null) return html`Alarm fitted${when}: the test that catches it is in ${linkTo(alarm.pullRequest)}.`;
+    return html`Alarm fitted${when}: caught by <q>${clip(alarm.test, LONGEST_TEXT)}</q> in ${linkTo(alarm.pullRequest)}.`;
   }
   return harmless === null ? html`No alarm fitted yet.` : html`No alarm fitted: Tirion says it changes nothing.`;
 }
 
 function renovationNews(facts: NightFacts): Html {
   const merged = renovations(facts);
+  const more = merged.length - MOST_RENOVATIONS;
   return html`<section aria-labelledby="renovations">
 <h2 id="renovations">Renovations</h2>
 ${merged.length === 0 ? html`<p>None merged.</p>` : html`<ul class="columns">
-${merged.map(renovation)}</ul>`}
-</section>`;
+${merged.slice(0, MOST_RENOVATIONS).map(renovation)}</ul>`}
+${more <= 0 ? null : html`<p class="more">and ${count(more, 'more fix', 'more fixes')}.</p>
+`}</section>`;
 }
 
 function renovation({ title, file, issue, pullRequest }: JobFacts): Html {
   const rule = issue?.rule ?? null;
   const message = issue?.message ?? null;
-  return html`<li><strong>${title}.</strong> ${file === null ? '' : `${file}. `}${rule === null ? 'The ledger does not name the rule.' : html`Rule <code>${rule}</code>.`} ${message === null ? '' : html`SonarQube had said: <q>${message}</q> `}Merged in ${linkTo(pullRequest)}.</li>
+  return html`<li><strong>${title}.</strong> ${file === null ? '' : `${file}. `}${rule === null ? 'The ledger does not name the rule.' : html`Rule <code>${rule}</code>.`} ${message === null ? '' : html`SonarQube had said: <q>${clip(message, LONGEST_TEXT)}</q> `}Merged in ${linkTo(pullRequest)}.</li>
 `;
 }
 

@@ -1,16 +1,33 @@
+import { decisions } from './decisions.ts';
 import { plain } from './html.ts';
 import type { PageParts } from './page.ts';
-import { count, duration, figure, list } from './phrases.ts';
-import { bestBreakIns, corrections, decisions, placeOf, renovations, shiftNotes, weather } from './words.ts';
+import { clip, count, duration, figure, list } from './phrases.ts';
+import { bestBreakIns, corrections, laterLookNote, placeOf, renovations, shiftNotes, weather } from './words.ts';
 
+/** Discord refuses a longer message, so each line only gives a taste. */
+const LONGEST_NOTICE = 2_000;
 const MOST_DECISIONS = 3;
-const MOST_IN_A_LINE = 3;
+const MOST_IN_A_LINE = 2;
+const MOST_CORRECTIONS = 3;
+const BRIEF_NOTES = new Set(['Restarts', 'Finished steps that ran twice', 'Waits', 'Tirion sessions', 'At list prices']);
+const LONGEST_CODE = 40;
 
-/** The paper in under 15 lines, for Slack or Discord. */
+/** The paper in under 15 lines, for Slack or Discord. It names fewer decisions when three would make it too long. */
 export function morningMarkdown(parts: PageParts): string {
+  let shown = MOST_DECISIONS;
+  let text = notice(parts, shown);
+  while (text.length > LONGEST_NOTICE && shown > 1) {
+    shown -= 1;
+    text = notice(parts, shown);
+  }
+  return text;
+}
+
+function notice(parts: PageParts, shown: number): string {
   const { facts, copy, clock, auditCommand, sample } = parts;
   const { edition, shift, unattendedMs, bugs } = facts;
   const forecast = weather(facts);
+  const later = laterLookNote(facts, clock);
   const title = [
     `The Morning After${edition.known ? `, No. ${safe(edition.value)}` : ''}`,
     shift.endedAt === null ? 'date not recorded' : clock.date(shift.endedAt),
@@ -20,13 +37,13 @@ export function morningMarkdown(parts: PageParts): string {
     `# ${title.join(' | ')}`,
     ...(sample === null ? [] : [`**${sample}**`]),
     `**${safe(copy.headline)}.** ${safe(copy.sentences.join(' '))}`,
-    ...decisionLines(parts),
+    ...decisionLines(parts, shown),
     `- **Police blotter:** ${blotterLine(parts)}`,
     `- **Renovations:** ${someOf(renovations(facts).map((job) => job.title), 'None merged')}`,
-    `- **Corrections:** ${corrections(facts, copy, clock).map(safe).join(' ')}`,
+    `- **Corrections:** ${correctionLine(parts)}`,
     `- **Weather:** ${safe(`${forecast.outlook}. ${forecast.gate} ${forecast.issues}`)}`,
-    `- **Shift notes:** ${shiftNotes(facts, clock).map(({ name, value }) => safe(`${name}: ${value.replace(/\.$/, '')}`)).join('; ')}.`,
-    `- **Big numbers:** ${figure(bugs.planted)} planted, ${known(bugs.missedBefore)} missed before the night, ${known(bugs.missedNow)} missed now.`,
+    `- **Shift notes:** ${notesLine(parts)}.`,
+    `- **Big numbers:** ${figure(bugs.planted)} planted, ${known(bugs.missedBefore)} missed before the night, ${known(bugs.missedNow)} missed now.${later === null ? '' : ` ${safe(later)}`}`,
     `Check it: \`${auditCommand}\``,
   ];
   return `${lines.join('\n')}\n`;
@@ -36,20 +53,34 @@ function known(value: PageParts['facts']['bugs']['missedNow']): string {
   return value.known ? figure(value.value) : 'an unknown number';
 }
 
-function decisionLines({ facts }: PageParts): string[] {
+function decisionLines({ facts }: PageParts, shown: number): string[] {
   const waiting = decisions(facts);
   if (waiting.length === 0) return ['- **Needs you:** Nothing. Drink your coffee.'];
-  const more = waiting.length - MOST_DECISIONS;
+  const more = waiting.length - shown;
   return [
-    `- **Needs you:** ${count(waiting.length, 'decision')}${more > 0 ? `, the first ${MOST_DECISIONS} here and the rest in the paper` : ''}`,
-    ...waiting.slice(0, MOST_DECISIONS).map(({ title, why, url, link }) => `  - **${safe(title)}** ${safe(why)} ${url ?? `${link}.`}`),
+    `- **Needs you:** ${count(waiting.length, 'decision')}${more > 0 ? `, ${figure(more)} of them only in the paper` : ''}`,
+    ...waiting.slice(0, shown).map(({ title, why, url, link }) => `  - **${safe(title)}** ${safe(why)} ${url ?? `${link}.`}`),
   ];
+}
+
+function correctionLine({ facts, copy, clock }: PageParts): string {
+  const wrong = corrections(facts, copy, clock);
+  const more = wrong.length - MOST_CORRECTIONS;
+  const shown = wrong.slice(0, MOST_CORRECTIONS).map(safe).join(' ');
+  return more > 0 ? `${shown} And ${figure(more)} more in the paper.` : shown;
+}
+
+function notesLine({ facts, clock }: PageParts): string {
+  return shiftNotes(facts, clock)
+    .filter(({ name }) => BRIEF_NOTES.has(name))
+    .map(({ name, value }) => safe(`${name}: ${value.replace(/\.$/, '')}`))
+    .join('; ');
 }
 
 function blotterLine({ facts, clock }: PageParts): string {
   const entries = bestBreakIns(facts).map((hole) => {
     const time = hole.foundAt === null ? '' : `${clock.time(hole.foundAt)} `;
-    return `${time}${placeOf(hole)}, ${hole.original} became ${hole.replacement}${hole.alarm === null ? ' (no alarm yet)' : ' (alarm fitted)'}`;
+    return `${time}${placeOf(hole)}, ${clip(hole.original, LONGEST_CODE)} became ${clip(hole.replacement, LONGEST_CODE)}${hole.alarm === null ? ' (no alarm yet)' : ' (alarm fitted)'}`;
   });
   return someOf(entries, 'No break-ins');
 }
