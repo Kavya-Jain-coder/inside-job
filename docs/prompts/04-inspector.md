@@ -11,7 +11,7 @@ A small client for SonarQube Cloud's web API, using `fetch`. The base URL and to
 
 ## `src/inspector/github.ts`
 A wrapper over the `gh` command, run with argument arrays. Every function is safe to run twice.
-- `pushBranch(copy, branch)`: never forces, and never accepts `main`.
+- `pushBranch(copy, branch)`: never forces, and never accepts the default branch.
 - `ensurePullRequest({ branch, title, body })`: returns the open pull request for that branch, or creates it.
 - `mergeWhenPassed({ pullRequest, headCommit, gate })`: refuses unless the gate passed for that same commit. When the pull request is already merged, it returns the existing merge commit.
 - `closeWithReason(pullRequest, reason)`.

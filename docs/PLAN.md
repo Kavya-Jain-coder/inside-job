@@ -36,7 +36,7 @@ The **Scout** plans the night: it reads SonarQube's open issues and the Burglar'
 1. A diff outside the role's allowed paths is thrown away.
 2. A new test must be green on the real code and red on the planted bug.
 3. A renovation must keep the whole suite green, and every bug that was caught before must still be caught.
-4. Nothing reaches `main` except a pull request whose SonarQube gate passed.
+4. Nothing reaches the target's default branch except a pull request whose SonarQube gate passed.
 5. Three tries per job, then it goes to the human with the reason. Three failed jobs in a row stop the shift.
 6. The model writes prose, never numbers. Every number in the report comes from the ledger.
 
@@ -44,6 +44,7 @@ The **Scout** plans the night: it reads SonarQube's open issues and the Burglar'
 - Jobs sit in Omega's leased work queue. Each job is an Omega workflow whose checkpoints are saved to SQLite after every step.
 - Every break-in is recorded on its own, so a survey that dies at bug 412 continues at 413.
 - A step that was running when the process died runs again, so every step must be safe to repeat. Tirion's session is reopened by its id.
+- A watchman starts the crew and restarts it when it dies, so a crash at 3 AM needs nobody. `--drill-at` tells it to kill the crew once at a set time, and the log calls that a drill.
 - `npm run plug-test` kills the process with SIGKILL mid-job, restarts it, and fails if any finished step or break-in ran twice.
 
 ## A log that can be checked

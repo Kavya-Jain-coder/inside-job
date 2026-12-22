@@ -4,8 +4,8 @@ Read `AGENTS.md` and `docs/PLAN.md` first. Build the part that gives Tirion a jo
 
 ## `src/house.ts`
 Git work on the target, through `git` with argument arrays.
-- `prepare(target)`: a clone under `.night/house`, on the latest `main`, with dependencies installed.
-- `openWorkbench(jobId)`: a git worktree on the branch `inside-job/<jobId>`, started from the latest `main`. When it already exists, return it as it is, with its commits and uncommitted changes.
+- `prepare(target)`: a clone under `.night/house`, on the latest commit of the default branch, with dependencies installed. Read the default branch from the remote; picomatch calls it `master`.
+- `openWorkbench(jobId)`: a git worktree on the branch `inside-job/<jobId>`, started from the latest default branch. When it already exists, return it as it is, with its commits and uncommitted changes.
 - `changes(workbench)`: every added, modified, deleted and renamed path since the branch point, committed or not.
 - `enforce(changes, allowed)`: returns the paths outside the allowed patterns. A symlink, a path outside the checkout, a change under `.git`, or a change to `package.json`, a lockfile or a config file is never allowed.
 - `commit(workbench, message)` does nothing when there is nothing to commit. `closeWorkbench(jobId)` removes the worktree.
