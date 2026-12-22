@@ -52,7 +52,7 @@ function addJob(ledger: Ledger, payload: JobPayload, id = 'job-1'): Job {
 }
 
 async function openJob(t: TestContext, payload: JobPayload, script: Script = {}, changes: Partial<JobTools> = {}) {
-  const town = await buildTown(t, script, payload.issue !== undefined);
+  const town = await buildTown(t, script, { tested: payload.issue !== undefined });
   await new House(town.nightDir).prepare(town.target);
   const tools = townTools(town, changes);
   t.after(() => tools.close());
@@ -291,7 +291,7 @@ for (const [name, payload, steps] of [
   ['a renovation', RENOVATE, ALL_STEPS],
 ] as const) {
   test(`${name} that is killed during each of its steps finishes, and nothing happens twice`, async (t) => {
-    const town = await buildTown(t, { openIssues: [REPORTED] }, payload.issue !== undefined);
+    const town = await buildTown(t, { openIssues: [REPORTED] }, { tested: payload.issue !== undefined });
     await new House(town.nightDir).prepare(town.target);
     const { kills, events } = runUntilDone(town, payload);
     assert.equal(kills, steps.length);

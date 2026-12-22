@@ -11,6 +11,7 @@ import {
 import { findWaysIn } from './burglar/mutate.ts';
 import { ConfigError, loadConfig } from './config.ts';
 import type { Config } from './config.ts';
+import { runCrew } from './crew/shift.ts';
 import { watchNight } from './crew/watchman.ts';
 import { Ledger } from './ledger.ts';
 import type { BreakIn } from './ledger.ts';
@@ -29,6 +30,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     summary: 'start the crew for a night, and start it again when it dies',
     run: (config, signal, args) => watchNight({ config, signal, args }),
   },
+  crew: { summary: 'work one shift in --run-dir; this is the program that night starts', run: (config, signal) => runCrew(config, signal) },
 };
 
 async function runSurvey(config: Config, signal: AbortSignal): Promise<number> {

@@ -13,6 +13,7 @@ import { temporaryDirectory } from '../helpers.ts';
  */
 
 export const RULES = 'lib/rules.js';
+export const MORE = 'lib/more.js';
 export const PROJECT = 'stand-in_town';
 export const TOWN_TESTS = [process.execPath, 'test/run.js'];
 
@@ -27,6 +28,19 @@ exports.clamp = function clamp(value, low, high) {
   if (value > high) return high;
   return value;
 };
+`;
+
+/** The second file, for towns that have one. Nobody tests the numbers 100 and 101. */
+export const MORE_SOURCE = `'use strict';
+
+exports.isBig = function isBig(n) {
+  return n > 100;
+};
+`;
+
+const MORE_TEST = `'use strict';
+const assert = require('node:assert');
+assert.deepStrictEqual([5, 500].map(require('../lib/more.js').isBig), [false, true]);
 `;
 
 /** Nobody tests the number 10, and the two borders of `clamp` cannot make a difference. */
@@ -44,7 +58,10 @@ for (const file of fs.readdirSync(__dirname)) if (file !== 'run.js') require('./
 
 /** What the stand-in for Tirion does on one launch. */
 export type Play =
-  /** The Locksmith writes a test that catches the bugs in `isSmall`, and calls those in `clamp` harmless. */
+  /**
+   * The Locksmith writes tests that catch the bugs in `isSmall` and `isBig`, and calls the others harmless.
+   * The Renovator gives the parameter of `isSmall` a better name.
+   */
   | 'good'
   /** The Locksmith writes a test that catches nothing, and gives no reason. */
   | 'lazy'
@@ -54,6 +71,10 @@ export type Play =
   | 'stray'
   /** The Renovator changes the behaviour. */
   | 'breaks'
+  /** As `good`, but the Renovator adds a line that nobody tests, which moves the code below it. */
+  | 'grows'
+  /** The Renovator puts braces around what the line above returns. */
+  | 'braces'
   | 'nothing'
   | 'quota'
   | 'offline';
@@ -77,8 +98,8 @@ export type Script = Readonly<{
   /** What SonarQube and GitHub say about each new head commit. */
   verdicts?: readonly Verdict[];
   openIssues?: readonly OpenIssue[];
-  /** The Scout's answer. Without one, the model gives no answer at all. */
-  scout?: unknown;
+  /** The Scout turns the order around and adds a job that does not exist. Without it, the model gives no answer at all. */
+  scout?: 'backwards';
 }>;
 
 const STAND_IN_TIRION = `#!${process.execPath}
@@ -96,7 +117,9 @@ if (args.includes('ask')) {
     process.stderr.write('stand-in tirion: no answer');
     process.exit(1);
   }
-  process.stdout.write(JSON.stringify(script.scout));
+  const jobs = JSON.parse(/The jobs:\\n<[^>]+>\\n([\\s\\S]+)\\n<[/]/.exec(task)[1]);
+  const order = [{ id: 'job-from-nowhere' }, ...jobs.reverse()].map(({ id }) => ({ id, reason: 'A stand-in said so.' }));
+  process.stdout.write(JSON.stringify({ order }));
   process.exit(0);
 }
 
@@ -117,30 +140,40 @@ const source = 'lib/rules.js';
 const edit = (from, to) => fs.writeFileSync(source, fs.readFileSync(source, 'utf8').replace(from, to));
 if (role === 'renovator') {
   if (play === 'good') edit(/isSmall\\((\\w+)\\) {\\n  return \\1 </, 'isSmall(number) {\\n  return number <');
+  if (play === 'grows') edit(/isSmall\\(n\\) {\\n  return n </, 'isSmall(number) {\\n  if (number > 1000) return false;\\n  return number <');
+  if (play === 'braces') edit('return false;', '{ return false; }');
   if (play === 'breaks') edit('< 10', '<= 10');
   process.stdout.write('stand-in tirion: renovated');
   process.exit(0);
 }
 
 const alarm = /The only file you may write:\\n<[^>]+>\\n(.+)\\n/.exec(task)[1];
-const wanted = { lazy: '[5], [true]', red: '[10], [true]' }[play] ?? '[9, 10], [true, false]';
-const [numbers, answers] = wanted.split('], [').map((part) => part.replace(/[\\[\\]]/g, ''));
+const bugs = [...task.matchAll(/^Bug (\\d+) of \\d+:\\n[\\s\\S]*?^Function: (\\w+)\\n[\\s\\S]*?with the bug:\\n(.*)/gm)]
+  .map(([, bug, name, after]) => ({ bug: Number(bug), name, after }));
+const isTested = ({ name, after }) => (name === 'isSmall' && !/>= 1000|1001/.test(after)) || name === 'isBig';
+const known = [...new Set(bugs.filter(isTested).map(({ name }) => name))];
+const checks = { isSmall: ['rules', '[9, 10, 5000]', '[true, false, false]'], isBig: ['more', '[100, 101]', '[false, true]'] };
+// The new line of a grown function was not there when its first alarm was written.
+if (!task.includes('1000')) checks.isSmall = ['rules', '[9, 10]', '[true, false]'];
+if (play === 'red') checks.isSmall = ['rules', '[10]', '[true]'];
+const lines = known.map((name) => {
+  const [module, numbers, answers] = checks[name];
+  return 'assert.deepStrictEqual(' + numbers + ".map(require('../lib/" + module + ".js')." + name + '), ' + answers + ');';
+});
 if (play !== 'nothing') {
   fs.writeFileSync(alarm, [
     "'use strict';",
     "const assert = require('node:assert');",
-    "const { isSmall } = require('../lib/rules.js');",
     '// Written on launch ' + (launches.length + 1) + ' by a stand-in.',
-    'assert.deepStrictEqual([' + numbers + '].map(isSmall), [' + answers + ']);',
+    ...(play === 'lazy' ? ['assert.ok(true);'] : lines),
     '',
   ].join('\\n'));
 }
 if (play === 'stray') edit('return value;', 'return value; // stray');
-const functions = [...task.matchAll(/^Bug (\\d+) of \\d+:\\n[\\s\\S]*?^Function: (\\w+)/gm)];
-const verdicts = functions.map(([, bug, name]) => ({
-  bug: Number(bug),
-  test: name === 'isSmall' ? 'ten is not | small' : null,
-  harmless: name === 'isSmall' ? null : 'both sides give the same <value>',
+const verdicts = bugs.map((bug) => ({
+  bug: bug.bug,
+  test: isTested(bug) ? 'ten is not | small' : null,
+  harmless: isTested(bug) ? null : 'both sides give the same <value>',
 }));
 const answer = play === 'lazy' || play === 'nothing' ? 'stand-in tirion: no idea' : JSON.stringify(verdicts);
 process.stdout.write('stand-in tirion: done\\n\\n\`\`\`json\\n' + answer + '\\n\`\`\`\\n');
@@ -318,8 +351,14 @@ export type Town = Readonly<{
 
 let towns = 0;
 
-/** `tested` adds the number 10 to the target's own tests, so that `isSmall` has no holes. */
-export async function buildTown(t: TestContext, script: Script = {}, tested = false): Promise<Town> {
+export type TownPlan = Readonly<{
+  /** Adds the number 10 to the target's own tests, so that `isSmall` has no holes. */
+  tested?: boolean;
+  /** Adds the second file. */
+  more?: boolean;
+}>;
+
+export async function buildTown(t: TestContext, script: Script = {}, plan: TownPlan = {}): Promise<Town> {
   const directory = temporaryDirectory(t);
   const paths = { target: join(directory, 'target'), remote: join(directory, 'remote.git'), bin: join(directory, 'bin') };
   towns += 1;
@@ -330,7 +369,7 @@ export async function buildTown(t: TestContext, script: Script = {}, tested = fa
   writeFileSync(join(paths.bin, 'tirion'), STAND_IN_TIRION, { mode: 0o755 });
   writeFileSync(join(paths.bin, 'gh'), STAND_IN_GH, { mode: 0o755 });
   writeFileSync(join(paths.bin, 'sonar'), STAND_IN_SONAR, { mode: 0o755 });
-  buildTarget(paths.target, paths.remote, tested);
+  buildTarget(paths.target, paths.remote, plan);
 
   const stateFile = join(directory, 'github.json');
   const launchesFile = join(directory, 'launches.jsonl');
@@ -377,12 +416,16 @@ function useGitSettings(t: TestContext, directory: string, repo: string, remote:
   });
 }
 
-function buildTarget(target: string, remote: string, tested: boolean): void {
+function buildTarget(target: string, remote: string, { tested = false, more = false }: TownPlan): void {
   for (const folder of ['lib', 'test']) mkdirSync(join(target, folder), { recursive: true });
   const [numbers, answers] = tested ? ['9, 10, 50', 'true, false, false'] : ['5, 50', 'true, false'];
   writeFileSync(join(target, RULES), RULES_SOURCE);
   writeFileSync(join(target, 'test/rules.js'), RULES_TEST.replace('NUMBERS', numbers).replace('ANSWERS', answers));
   writeFileSync(join(target, 'test/run.js'), RUN_TESTS);
+  if (more) {
+    writeFileSync(join(target, MORE), MORE_SOURCE);
+    writeFileSync(join(target, 'test/more.js'), MORE_TEST);
+  }
   writeFileSync(join(target, 'package.json'), '{ "name": "stand-in-town", "private": true, "engines": { "node": ">=12" } }\n');
   git(target, 'init', '--quiet', '--initial-branch=main');
   git(target, 'add', '--all');
