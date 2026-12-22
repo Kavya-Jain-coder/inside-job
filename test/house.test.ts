@@ -33,7 +33,7 @@ function save(directory: string, message: string): string {
 const ADD = 'export function add(a, b) {\n  return a + b;\n}\n';
 
 /** A target with one local dependency, so that installing it needs no network. */
-function makeTarget(t: TestContext) {
+function makeTarget(t: TestContext, defaultBranch = 'main') {
   const directory = temporaryDirectory(t);
   const target = join(directory, 'target');
   write(target, 'package.json', '{"name":"tiny","version":"1.0.0","dependencies":{"local-dep":"file:./dep"}}\n');
@@ -42,7 +42,7 @@ function makeTarget(t: TestContext) {
   write(target, 'lib/add.js', ADD);
   write(target, 'lib/old.js', 'export const old = "a file long enough to be recognised after a rename";\n');
   write(target, 'test/add.test.js', '// tests\n');
-  git(target, 'init', '--quiet', '--initial-branch=main');
+  git(target, 'init', '--quiet', `--initial-branch=${defaultBranch}`);
   const first = save(target, 'Start');
   return { directory, target, first, house: new House(join(directory, 'night')) };
 }
@@ -55,27 +55,46 @@ async function openJob(t: TestContext): Promise<ReturnType<typeof makeTarget> & 
 
 const paths = (found: readonly Change[]): string[] => found.map((change) => change.path).sort();
 
-test('preparing twice follows main and leaves the target alone', async (t) => {
+test('preparing twice follows the default branch and leaves the target alone', async (t) => {
   const { target, first, house } = makeTarget(t);
-  assert.equal(await house.prepare(target), first);
+  assert.deepEqual(await house.prepare(target), { name: 'main', commit: first });
   assert.ok(existsSync(join(house.path, 'node_modules', 'local-dep', 'package.json')));
 
   write(target, 'lib/add.js', `${ADD}// newer\n`);
   const second = save(target, 'Change');
-  assert.equal(await house.prepare(target), second);
+  assert.deepEqual(await house.prepare(target), { name: 'main', commit: second });
   assert.equal(readFileSync(join(house.path, 'lib/add.js'), 'utf8'), `${ADD}// newer\n`);
   assert.equal(git(target, 'status', '--porcelain'), '');
   assert.equal(existsSync(join(target, 'node_modules')), false);
 });
 
-test('main comes from the remote of the target, not from its checkout', async (t) => {
-  const { directory, target, first, house } = makeTarget(t);
+test('the default branch comes from the remote of the target, not from its checkout', async (t) => {
+  const { directory, target, first, house } = makeTarget(t, 'master');
   const remote = join(directory, 'remote.git');
   git(directory, 'clone', '--quiet', '--bare', target, remote);
   git(target, 'remote', 'add', 'origin', remote);
-  write(target, 'lib/add.js', '// not pushed\n');
-  save(target, 'Not pushed');
-  assert.equal(await house.prepare(target), first);
+  // A branch called main that is not the default must not be picked for its name.
+  git(target, 'checkout', '--quiet', '-b', 'main');
+  write(target, 'lib/add.js', '// not the default\n');
+  save(target, 'Not the default');
+  git(target, 'push', '--quiet', 'origin', 'main');
+
+  assert.deepEqual(await house.prepare(target), { name: 'master', commit: first });
+  assert.equal(git(house.path, 'branch', '--show-current'), 'master');
+  assert.equal((await house.openWorkbench('job-1')).base, first);
+});
+
+test('a default branch that gets another name is followed', async (t) => {
+  const { target, first, house } = makeTarget(t, 'master');
+  await house.prepare(target);
+  git(target, 'branch', '--move', 'master', 'release/next');
+  assert.deepEqual(await house.prepare(target), { name: 'release/next', commit: first });
+});
+
+test('a target without a default branch is refused with the reason', async (t) => {
+  const { target, house } = makeTarget(t);
+  git(target, 'checkout', '--quiet', '--detach');
+  await assert.rejects(house.prepare(target), /names no default branch/);
 });
 
 test('a house that belongs to another target is refused', async (t) => {
@@ -102,7 +121,7 @@ test('opening a workbench twice keeps the work', async (t) => {
   assert.deepEqual(paths(await changes(again)), ['test/committed.test.js', 'test/uncommitted.test.js']);
 });
 
-test('a new workbench starts from the latest main', async (t) => {
+test('a new workbench starts from the latest default branch', async (t) => {
   const { target, house } = await openJob(t);
   write(target, 'lib/new.js', '// main moved on\n');
   const latest = save(target, 'Move on');

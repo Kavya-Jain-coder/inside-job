@@ -40,13 +40,15 @@ export type Change = Readonly<{
   type: 'file' | 'symlink' | 'repository';
 }>;
 
+/** The branch that the target's remote calls its default, whatever its name, and the latest commit on it. */
+export type DefaultBranch = Readonly<{ name: string; commit: string }>;
+
 /** What is kept about a workbench outside it. `gitDir` is there only while the workbench is ready for use. */
 type WorkbenchRecord = Readonly<{ base: string; gitDir?: string }>;
 
 const run = promisify(execFile);
 
 const COMMAND_LIMITS = { timeout: 10 * 60_000, maxBuffer: 256 * 1024 * 1024 };
-const REMOTE_MAIN = 'refs/remotes/origin/main';
 const MODULES = 'node_modules';
 const INSTALLED = '.inside-job-installed';
 
@@ -68,16 +70,16 @@ export class House {
     this.#records = resolve(nightDir, 'workbench-records');
   }
 
-  /** Clones the target, or updates the clone, and returns the commit `main` is on. */
-  async prepare(target: string): Promise<string> {
+  /** Clones the target, or updates the clone, and checks out the latest commit of its default branch. */
+  async prepare(target: string): Promise<DefaultBranch> {
     const origin = await originOf(target);
     if (existsSync(this.path)) await this.#refuseAnotherTarget(origin);
     else await this.#clone(target, origin);
     ignoreModules(this.path);
-    const main = await this.#fetchMain();
-    await git(['checkout', '--quiet', '--force', '-B', 'main', REMOTE_MAIN], this.path);
+    const latest = await this.#fetchDefaultBranch();
+    await git(['checkout', '--quiet', '--force', '-B', latest.name, latest.commit], this.path);
     await installDependencies(this.path);
-    return main;
+    return latest;
   }
 
   /** Returns an existing workbench as it is, with its commits and uncommitted changes. */
@@ -89,7 +91,7 @@ export class House {
 
     const branch = branchOf(jobId);
     const reopened = record !== undefined && (await hasBranch(this.path, branch));
-    const base = reopened ? record.base : await this.#fetchMain();
+    const base = reopened ? record.base : (await this.#fetchDefaultBranch()).commit;
     // Without a complete record nobody has worked here yet, so anything on disk is a half-made worktree.
     if (reopened) this.#writeRecord(jobId, { base });
     rmSync(path, { recursive: true, force: true });
@@ -148,9 +150,17 @@ export class House {
     renameSync(partial, this.path);
   }
 
-  async #fetchMain(): Promise<string> {
-    await git(['fetch', '--quiet', 'origin', `+refs/heads/main:${REMOTE_MAIN}`], this.path);
-    return (await git(['rev-parse', '--verify', `${REMOTE_MAIN}^{commit}`], this.path)).trim();
+  async #fetchDefaultBranch(): Promise<DefaultBranch> {
+    const answer = await git(['ls-remote', '--symref', 'origin', 'HEAD'], this.path);
+    // The end matters: a remote that is itself a clone also lists its own `refs/remotes/origin/HEAD`.
+    const name = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(answer)?.[1];
+    if (name === undefined) {
+      throw new Error('The remote of the target names no default branch. It may be empty, or have no branch checked out.');
+    }
+    const ref = `refs/remotes/origin/${name}`;
+    await git(['fetch', '--quiet', 'origin', `+refs/heads/${name}:${ref}`], this.path);
+    const commit = (await git(['rev-parse', '--verify', `${ref}^{commit}`], this.path)).trim();
+    return Object.freeze({ name, commit });
   }
 
   #readRecord(jobId: string): WorkbenchRecord | undefined {
