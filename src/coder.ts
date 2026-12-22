@@ -13,6 +13,7 @@ import {
 import type { SubagentRunResult } from '@future-agi/omega-core';
 import type { CoderConfig } from './config.ts';
 import type { Workbench } from './house.ts';
+import { findPs } from './programs.ts';
 
 export type WorkerRole = 'locksmith' | 'renovator';
 
@@ -344,11 +345,15 @@ const execute = promisify(execFile);
 
 /** Every process that `ps` shows. Empty when `ps` fails: then nothing is known, and nothing is ended by its id. */
 async function processes(): Promise<Process[]> {
+  const { stdout } = await runPs().catch(() => ({ stdout: '' }));
+  return stdout.split('\n').flatMap((line) => readProcess(line) ?? []);
+}
+
+/** Being async, this turns a `ps` that is not found into a rejection too. */
+async function runPs(): Promise<{ stdout: string }> {
   // The start time is written in the language of the environment.
   const options = { env: { ...process.env, LC_ALL: 'C' }, timeout: PS_LIMIT_MS, maxBuffer: 64 * 1024 * 1024 };
-  const columns = 'pid=,ppid=,pgid=,lstart=,command=';
-  const { stdout } = await execute('/bin/ps', ['-axww', '-o', columns], options).catch(() => ({ stdout: '' }));
-  return stdout.split('\n').flatMap((line) => readProcess(line) ?? []);
+  return execute(findPs(), ['-axww', '-o', 'pid=,ppid=,pgid=,lstart=,command='], options);
 }
 
 /** Reads three ids, the five words of the start time and the command. Undefined when the line does not hold them. */

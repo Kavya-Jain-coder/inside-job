@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { delimiter, join, relative } from 'node:path';
 import { test } from 'node:test';
-import { findProgram } from '../src/plug/programs.ts';
+import { findProgram } from '../src/programs.ts';
 import { temporaryDirectory } from './helpers.ts';
 
 test('a program is found by its full path, but never in a relative folder or one that everybody may write to', (t) => {

@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { findPs } from '../programs.ts';
 
 const LOOK_MS = 25;
 const LONGEST_END_MS = 10_000;
@@ -44,7 +45,7 @@ export function send(pid: number, signal: NodeJS.Signals | 0): boolean {
 }
 
 export function processTable(): Array<{ pid: number; parent: number }> {
-  const table = execFileSync('/bin/ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' });
+  const table = execFileSync(findPs(), ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' });
   return table.trim().split('\n').map((line) => {
     const [pid = 0, parent = 0] = line.trim().split(/\s+/).map(Number);
     return { pid, parent };
