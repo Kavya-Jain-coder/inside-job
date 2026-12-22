@@ -38,20 +38,22 @@ export function enqueue(queue: WorkQueue, { id, kind }: Pick<Job, 'id' | 'kind'>
 export class JobLease {
   readonly #queue: WorkQueue;
   readonly #job: string;
-  readonly #worker: string;
+  readonly #boot: number;
   readonly #onLost: () => void;
   #timer: NodeJS.Timeout | undefined;
   #leaseId: string | undefined;
 
-  constructor(queue: WorkQueue, job: string, worker: string, onLost: () => void) {
+  /** `boot` is the number of this crew's start in the night that the queue belongs to. */
+  constructor(queue: WorkQueue, job: string, boot: number, onLost: () => void) {
     this.#queue = queue;
     this.#job = job;
-    this.#worker = worker;
+    this.#boot = boot;
     this.#onLost = onLost;
   }
 
-  /** Waits until a lease that a killed crew left behind has run out. */
+  /** Call this only while `lockOut` keeps other crews out. Waits for any holder but an earlier boot of this night. */
   async take(renewEveryMs: number, stop: AbortSignal): Promise<void> {
+    this.#takeOver();
     while (!this.#lease()) {
       if (stop.aborted) throw new ShiftOver();
       await sleep(TRY_AGAIN_MS);
@@ -72,8 +74,20 @@ export class JobLease {
     this.#settle((leaseId) => this.#queue.defer(leaseId, 'The shift ended before the job did.'));
   }
 
+  /** Frees the job from an earlier boot. That crew is dead, because this one could not have the lock otherwise. */
+  #takeOver(): void {
+    const { leaseId, leaseExpiresAt = 0, leaseFence } = this.#queue.getLiveByIdempotencyKey(this.#job, TENANT) ?? {};
+    const holder = leaseFence?.['boot'];
+    if (leaseId === undefined || typeof holder !== 'number' || holder >= this.#boot) return;
+    // The queue refuses to free a lease that has run out, which can happen between the look and the call.
+    const now = Math.min(Date.now(), leaseExpiresAt);
+    this.#queue.defer(leaseId, `The crew of boot ${holder} died before the job ended.`, { now });
+  }
+
   #lease(): boolean {
-    this.#leaseId = this.#queue.lease(this.#worker, { tenantId: TENANT, idempotencyKey: this.#job })?.leaseId;
+    const boot = this.#boot;
+    const scope = { tenantId: TENANT, idempotencyKey: this.#job };
+    this.#leaseId = this.#queue.lease(`boot-${boot}`, { ...scope, fenceFor: () => ({ boot }) })?.leaseId;
     return this.#leaseId !== undefined;
   }
 

@@ -119,7 +119,7 @@ class PlugTest {
     const restart = await this.#until(night, () => ledger.events().find(({ kind }) => kind === 'restart'));
     const [number, of] = [detail(restart, 'number'), detail(restart, 'of')];
     if (number === undefined) throw new Error('The new crew did not find the job that was under way.');
-    this.#say(`Picked up again at step ${number} of ${of}, once the dead crew's hold on the job runs out.`);
+    this.#say(`Picked up again at step ${number} of ${of}.`);
     await this.#until(night, () => jobNow(ledger, second).outcome ?? undefined);
     this.#say('Job 2 is finished.');
     const jobs = await this.#until(night, () => allFinished(ledger));
