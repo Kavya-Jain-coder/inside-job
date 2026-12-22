@@ -13,7 +13,20 @@ One self-contained HTML page, laid out as the front page of a small-town newspap
 - **Corrections**: what went wrong during the night, in plain words. Never leave this out. When nothing went wrong, say that.
 - **Weather**: the state of SonarQube's gate and the change in open issues.
 - The Night Editor writes the sentences around the facts. Reject any sentence containing a number that is not in the facts, and use the template instead.
+- Numbers that cannot be known are left out with the reason, never shown as zero.
 - Escape all text from the target, SonarQube and the model. No scripts or outside requests. Readable on a phone, in print, and in dark mode.
+
+The layout, from top to bottom:
+- A masthead with the paper's name, the date, the edition number (the night's number), the hours the crew worked alone, and `Price: one coffee`.
+- The lead: one headline, one plain sentence with the facts, and three big numbers side by side: bugs planted, missed before the night, missed now.
+- `Needs you` beside the lead on a wide screen and right under it on a phone, in the page's only accent colour. When it is empty it says `Nothing. Drink your coffee.`
+- `The night at a glance`: one inline SVG strip with the hours along the bottom. Each job is a bar coloured by its outcome, a crash or a drill is a mark with its time, and a wait is a pale band. It has a text alternative with the same facts.
+- `Police blotter`: up to eight entries in the dry voice of a small-town police report, such as `01:12. lib/parse.js, line 1208. Suspect swapped === for !== and walked past 1,998 tests. Alarm fitted at 01:19.` Each links to its pull request.
+- `Renovations`: each merged SonarQube fix, with the rule and what changed.
+- `Corrections`, then `Weather`, then a small `Shift notes` table: restarts, steps that ran twice, waits, Tirion sessions, and what they would have cost at list prices.
+- A last line with the command that checks the page against GitHub and SonarQube.
+
+It should look printed, not like a dashboard: serif type from the system, thin rules between columns, off-white paper, near-black ink and one deep red. In dark mode, dark paper and light ink. No cards, no gradients, no icons, no emoji. Every joke sits on top of a true fact, and nobody is mocked for a missed bug.
 
 Also write `morning.md` with the same content in under 15 lines for Slack or Discord, and `bulletin.txt`, a spoken version of about 30 seconds.
 
