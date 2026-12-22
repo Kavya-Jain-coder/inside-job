@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { findWaysIn } from '../src/burglar/mutate.ts';
+import { findAgain, findWaysIn } from '../src/burglar/mutate.ts';
 
 /** Each bug as the whole text after planting it. */
 function plantedIn(text: string, file = 'lib/a.js'): string[] {
@@ -78,6 +78,47 @@ test('keys are stable, unique, and follow the path, the text and the suite', () 
     assert.equal(other.length, first.length);
     assert.ok(!other.some((key) => first.includes(key)));
   }
+});
+
+const CLAMP = `function clamp(value, low, high) {
+  if (value < low) return low;
+  log(value);
+  return value < high ? value : high;
+}
+`;
+
+/** The second `<` in `clamp`, on its line 4. */
+function secondBorder() {
+  const wayIn = findWaysIn('lib/a.js', CLAMP, 'suite').findLast(({ original }) => original === '<');
+  assert.equal(wayIn?.line, 4);
+  return wayIn;
+}
+
+test('a bug is found again after its function moved and changed', () => {
+  // The first `<` is now on line 5 and so nearer to the old line 4, but it is the wrong one.
+  const moved = `// one\n// two\n// three\n${CLAMP}`;
+  const found = findAgain(secondBorder(), moved, 'new suite');
+  assert.equal(found?.line, 7);
+  assert.deepEqual(found, findWaysIn('lib/a.js', moved, 'new suite').find(({ key }) => key === found.key));
+  assert.equal(findAgain(secondBorder(), CLAMP.replace('  log(value);\n', ''), 'suite')?.line, 3);
+});
+
+test('a bug is looked for in the nearest function of its name', () => {
+  const box = (name: string): string => `class ${name} {\n  isOpen() {\n    return true;\n  }\n}\n`;
+  const [first, second] = findWaysIn('lib/a.js', box('Door') + box('Window'), 'suite');
+  assert.ok(first && second);
+  const newer = `// moved\n${box('Door')}${box('Window')}`;
+  assert.equal(findAgain(first, newer, 'suite')?.line, 4);
+  assert.equal(findAgain(second, newer, 'suite')?.line, 9);
+});
+
+test('a bug that is gone or has two equally good matches is not found again', () => {
+  const wayIn = secondBorder();
+  assert.equal(findAgain(wayIn, CLAMP.replaceAll('<', '<='), 'suite'), undefined);
+  assert.equal(findAgain(wayIn, CLAMP.replace('clamp', 'limit'), 'suite'), undefined);
+  assert.equal(findAgain(wayIn, CLAMP.replace('? value', '&& low < high ? value'), 'suite'), undefined);
+  const above = CLAMP.replace('log(value)', 'log(value < 1)').replace('return value < high ? value : high', '\n  f(value < high)');
+  assert.equal(findAgain(wayIn, above, 'suite'), undefined);
 });
 
 test('a file that does not parse is refused by name', () => {

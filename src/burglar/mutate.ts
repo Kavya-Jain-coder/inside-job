@@ -71,6 +71,39 @@ export function findWaysIn(file: string, text: string, suiteHash: string): WayIn
     });
 }
 
+/**
+ * Finds the same bug in a newer version of its file. Lines are counted from the
+ * start of the function, because code added above it moves them all. Returns
+ * undefined rather than guess between two equally good matches.
+ */
+export function findAgain(wayIn: WayIn, text: string, suiteHash: string): WayIn | undefined {
+  const matches = findWaysIn(wayIn.file, text, suiteHash).filter(
+    (match) =>
+      match.function?.name === wayIn.function?.name &&
+      match.kind === wayIn.kind &&
+      match.original === wayIn.original &&
+      match.replacement === wayIn.replacement,
+  );
+  // Two classes can each have a method of this name, so the nearest function comes first.
+  const inFunction = nearest(matches, startOfFunction(wayIn), startOfFunction);
+  const left = nearest(inFunction, lineInFunction(wayIn), lineInFunction);
+  return left.length === 1 ? left[0] : undefined;
+}
+
+function nearest(waysIn: readonly WayIn[], line: number, lineOf: (wayIn: WayIn) => number): WayIn[] {
+  const distance = (wayIn: WayIn): number => Math.abs(lineOf(wayIn) - line);
+  const shortest = Math.min(...waysIn.map(distance));
+  return waysIn.filter((wayIn) => distance(wayIn) === shortest);
+}
+
+function startOfFunction(wayIn: WayIn): number {
+  return wayIn.function?.startLine ?? 0;
+}
+
+function lineInFunction(wayIn: WayIn): number {
+  return wayIn.line - startOfFunction(wayIn);
+}
+
 function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
