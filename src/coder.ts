@@ -9,6 +9,7 @@ import {
   createShellSubagentProfile,
 } from '@future-agi/omega-core';
 import type { SubagentRunResult } from '@future-agi/omega-core';
+import type { CoderConfig } from './config.ts';
 import type { Workbench } from './house.ts';
 
 export type WorkerRole = 'locksmith' | 'renovator';
@@ -21,8 +22,13 @@ export type WorkerResult = Readonly<{
   /** The id that reopens the Tirion session in this workbench. */
   sessionId: string;
   durationMs: number;
-  /** What the whole session has cost so far, earlier runs included. Undefined when not all of it is known. */
+  /**
+   * What the whole session has cost so far, earlier runs included: Tirion's estimate at list prices.
+   * Undefined when not all of it is known.
+   */
   sessionCostUsd: number | undefined;
+  /** The part of `sessionCostUsd` that a subscription covered, so nobody was billed for it. */
+  sessionCoveredUsd: number | undefined;
   /** The last answer, which can be partial unless the outcome is `done`. */
   answer: string;
   /** Why the run did not finish. Undefined when it did. */
@@ -40,6 +46,8 @@ export type CoderOptions = Readonly<{
   nightDir: string;
   /** The program to run. Tests put a stand-in here. */
   command?: string;
+  /** Who does the work. What it leaves out is left to Tirion's own settings. */
+  worker?: CoderConfig;
   timeoutSeconds?: number;
   maxModelRequests?: number;
   /** How long to wait before asking again for a session that another process still holds. */
@@ -59,6 +67,7 @@ const PASSED_VARIABLES = ['USER', 'LOGNAME', 'LANG', 'TIRION_HOME'];
 export class Coder {
   readonly #directory: string;
   readonly #command: string;
+  readonly #workerArguments: readonly string[];
   readonly #timeoutSeconds: number;
   readonly #maxModelRequests: number;
   readonly #busyWaitMs: number;
@@ -67,6 +76,7 @@ export class Coder {
   constructor(options: CoderOptions) {
     this.#directory = resolve(options.nightDir, 'coder');
     this.#command = options.command ?? 'tirion';
+    this.#workerArguments = workerArguments(options.worker);
     this.#timeoutSeconds = options.timeoutSeconds ?? 30 * 60;
     this.#maxModelRequests = options.maxModelRequests ?? 100;
     this.#busyWaitMs = options.busyWaitMs ?? 5000;
@@ -154,8 +164,18 @@ export class Coder {
       String(this.#maxModelRequests),
       '--result-file',
       resultFile,
+      ...this.#workerArguments,
     ];
   }
+}
+
+function workerArguments(worker: CoderConfig | undefined): string[] {
+  const flags = [
+    ['--build-provider-profile', worker?.profile],
+    ['--build-base-model', worker?.model],
+    ['--reasoning-effort', worker?.effort],
+  ] as const;
+  return flags.flatMap(([flag, value]) => (value === undefined ? [] : [flag, value]));
 }
 
 type Attempt = Readonly<{ result: WorkerResult; sessionIsBusy: boolean }>;
@@ -167,13 +187,20 @@ type Report = Readonly<{
   unfinished: string | undefined;
   answer: string | undefined;
   sessionCostUsd: number | undefined;
+  sessionCoveredUsd: number | undefined;
 }>;
 
 const SESSION_BUSY = /runs in another terminal|another Tirion process|try again once it ends there/i;
 
 /** The words Tirion's guide lists for a spent plan or account, and for a provider that asks to come back later. */
-const NO_QUOTA =
-  /quota|(?:usage|weekly|spend(?:ing)?|rate)[ _]limit|limit reached|billing_(?:error|hard_limit)|credit_balance|at capacity|\b429\b/i;
+const NO_QUOTA: readonly RegExp[] = [
+  // A Claude plan: "You've hit your session limit" or "You've reached your … limit for this week".
+  /\b(?:hit|reached) your\b[^\n]{0,60}\blimit\b/i,
+  /(?:usage|weekly|rate|spend|spending)[ _]limit/i,
+  /quota|limit reached|at capacity/i,
+  /billing_error|billing_hard_limit|credit_balance/i,
+  /\b429\b/,
+];
 
 const STOPPED_SHORT: ReadonlySet<string | undefined> = new Set(['incomplete', 'cancelled', 'budget_cap']);
 
@@ -188,6 +215,7 @@ function notStarted(sessionId: string, reason = 'The run ended without a result.
     sessionId,
     durationMs: 0,
     sessionCostUsd: undefined,
+    sessionCoveredUsd: undefined,
     answer: '',
     reason,
   };
@@ -202,6 +230,7 @@ function readAttempt(sessionId: string, run: SubagentRunResult, report: Report |
     sessionId,
     durationMs: run.durationMs,
     sessionCostUsd: report?.sessionCostUsd,
+    sessionCoveredUsd: report?.sessionCoveredUsd,
     answer: (report?.answer ?? run.stdout).trim(),
     reason: outcome === 'done' ? undefined : reasonOf(run, report),
   };
@@ -213,7 +242,7 @@ function outcomeOf(run: SubagentRunResult, classification: string | undefined, p
   if (run.exitCode === CONNECTION_LOST_EXIT_CODE || classification === 'connection_lost') return 'connection-lost';
   const stopped = run.timedOut || run.cancelled || STOPPED_EXIT_CODES.has(run.exitCode);
   if (stopped || STOPPED_SHORT.has(classification)) return 'stopped-short';
-  return NO_QUOTA.test(problem) ? 'out-of-quota' : 'failed';
+  return NO_QUOTA.some((words) => words.test(problem)) ? 'out-of-quota' : 'failed';
 }
 
 function reasonOf(run: SubagentRunResult, report: Report | undefined): string {
@@ -227,12 +256,14 @@ function readReport(file: string): Report | undefined {
   const report = parseJson(readFileSync(file, 'utf8'));
   if (report === undefined) return undefined;
   const error = field(report, 'error');
+  const usage = field(report, 'usage', 'session');
   return {
     classification: textOf(field(report, 'exit_classification')),
     error: textOf(error) ?? (error ? JSON.stringify(error) : ''),
     unfinished: textOf(field(report, 'outcome', 'reason')),
     answer: textOf(field(report, 'final_text')),
-    sessionCostUsd: costOf(field(report, 'usage', 'session')),
+    sessionCostUsd: usdOf(usage, 'estimated_usd_micros'),
+    sessionCoveredUsd: usdOf(usage, 'subscription_covered_usd_micros'),
   };
 }
 
@@ -246,8 +277,8 @@ function parseJson(text: string): unknown {
 }
 
 /** A total that leaves out some calls would be a wrong number, so it counts as unknown. */
-function costOf(usage: unknown): number | undefined {
-  const micros = field(usage, 'estimated_usd_micros');
+function usdOf(usage: unknown, name: string): number | undefined {
+  const micros = field(usage, name);
   const partial = field(usage, 'coverage_unknown') === true || Number(field(usage, 'unpriced_calls') ?? 0) > 0;
   return typeof micros === 'number' && !partial ? micros / 1_000_000 : undefined;
 }

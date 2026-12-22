@@ -6,6 +6,7 @@ import type { TestContext } from 'node:test';
 import { FileSubagentSessionStore } from '@future-agi/omega-core';
 import { Coder, locksmithTask, renovatorTask } from '../src/coder.ts';
 import type { CoderOptions, Hole, SonarIssue, WorkerOutcome, WorkerResult } from '../src/coder.ts';
+import type { CoderConfig } from '../src/config.ts';
 import type { Workbench } from '../src/house.ts';
 import { temporaryDirectory } from './helpers.ts';
 
@@ -34,7 +35,7 @@ const args = process.argv.slice(2);
 const stdin = fs.readFileSync(0, 'utf8');
 fs.writeFileSync(seenFile, JSON.stringify({ args, stdin, cwd: process.cwd(), env: process.env, launches }));
 if (launches <= (reply.busyLaunches ?? 0)) {
-  process.stderr.write('fake-tirion: Session x runs in another terminal (pid 1); try again once it ends there');
+  process.stderr.write('fake-tirion: Session x runs in another Tirion process (pid 1); try again once it ends there');
   process.exitCode = 1;
 } else if (reply.hang) {
   setInterval(() => {}, 1000);
@@ -105,6 +106,19 @@ test('Tirion gets the task on standard input and runs in the workbench with its 
   ]);
 });
 
+test('who does the work is passed on, and what is unset is left to Tirion', async (t) => {
+  const worker = { profile: 'claude-plan', model: 'model-1', effort: 'high' };
+  const flags = async (chosen: CoderConfig): Promise<string[]> => {
+    const { work, seen } = hire(t, {}, { worker: chosen });
+    await work();
+    const { args } = seen();
+    return args.slice(args.indexOf('--result-file') + 2);
+  };
+  const all = ['--build-provider-profile', 'claude-plan', '--build-base-model', 'model-1', '--reasoning-effort', 'high'];
+  assert.deepEqual(await flags(worker), all);
+  assert.deepEqual(await flags({ ...worker, profile: undefined, effort: undefined }), ['--build-base-model', 'model-1']);
+});
+
 test('the worker cannot see a secret in the environment of the crew', async (t) => {
   const secrets = { SONAR_TOKEN: 'stand-in-secret', GH_TOKEN: 'stand-in-secret', USER: 'night-crew' };
   const before = Object.keys(secrets).map((name) => [name, process.env[name]] as const);
@@ -129,7 +143,7 @@ test('a finished run returns the answer, the session and the cost', async (t) =>
     report: {
       exit_classification: 'success',
       final_text: 'fake-tirion: wired one alarm',
-      usage: { session: { estimated_usd_micros: 1_250_000 } },
+      usage: { session: { estimated_usd_micros: 1_250_000, subscription_covered_usd_micros: 1_000_000 } },
     },
   });
   const { durationMs, ...result } = await work();
@@ -138,6 +152,7 @@ test('a finished run returns the answer, the session and the cost', async (t) =>
     outcome: 'done',
     sessionId: 'job-1-locksmith',
     sessionCostUsd: 1.25,
+    sessionCoveredUsd: 1,
     answer: 'fake-tirion: wired one alarm',
     reason: undefined,
   });
@@ -147,7 +162,9 @@ test('a cost that does not cover every call is unknown', async (t) => {
   const { work, setReply } = hire(t, {});
   for (const gap of [{ unpriced_calls: 1 }, { coverage_unknown: true }, { estimated_usd_micros: null }]) {
     setReply({ report: { usage: { session: { estimated_usd_micros: 10, ...gap } } } });
-    assert.equal((await work()).sessionCostUsd, undefined);
+    const result = await work();
+    assert.equal(result.sessionCostUsd, undefined);
+    assert.equal(result.sessionCoveredUsd, undefined);
   }
 });
 
@@ -172,6 +189,15 @@ const ENDINGS: ReadonlyArray<readonly [name: string, reply: Reply, outcome: Work
   ['exit 1 at the cost cap', { exitCode: 1, report: { exit_classification: 'budget_cap' } }, 'stopped-short'],
   ['exit 1, plan used up', { exitCode: 1, report: failure('claude-plan is out of quota') }, 'out-of-quota', /quota/],
   ['exit 1, weekly limit', { exitCode: 1, report: failure("Fable's weekly limit reached") }, 'out-of-quota'],
+  ['exit 1, session limit', { exitCode: 1, report: failure("You've hit your session limit") }, 'out-of-quota'],
+  ['exit 1, plan limit', { exitCode: 1, stderr: 'You’ve hit your limit · resets 3am' }, 'out-of-quota', /resets/],
+  ['exit 1, usage limit', { exitCode: 1, report: failure("You've hit your usage limit") }, 'out-of-quota'],
+  [
+    'exit 1, limit of the week',
+    { exitCode: 1, report: failure("You've reached your Fable 5.1 limit for this week") },
+    'out-of-quota',
+  ],
+  ['exit 1, another limit', { exitCode: 1, report: failure('The file is over the size limit') }, 'failed'],
   ['exit 1, no result file', { exitCode: 1, stderr: 'quota exhausted; resets in 2h' }, 'out-of-quota', /resets in/],
   ['exit 1, structured error', { exitCode: 1, report: { error: { code: 'usage_limit_reached' } } }, 'out-of-quota'],
   ['exit 1, broken result file', { exitCode: 1, report: '{"exit_cl', stderr: 'it broke' }, 'failed', /it broke/],
