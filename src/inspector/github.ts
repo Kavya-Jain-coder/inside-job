@@ -31,7 +31,13 @@ type PullRequestView = {
   comments: Array<{ body: string }>;
 };
 
-const MAIN = 'main';
+type RepositoryView = {
+  nameWithOwner: string;
+  viewerPermission: string;
+  defaultBranchRef: { name: string } | null;
+};
+
+const CAN_WRITE = ['WRITE', 'MAINTAIN', 'ADMIN'];
 const COMMAND_TIMEOUT_MS = 120_000;
 const LARGEST_OUTPUT = 32 * 1024 * 1024;
 const VIEW_FIELDS = 'number,url,state,headRefOid,baseRefName,mergeCommit,comments';
@@ -49,6 +55,8 @@ export class GitHub {
   readonly #repo: string;
   readonly #gh: string;
   readonly #env: NodeJS.ProcessEnv;
+  /** Read from GitHub once, because it is not always `main`. */
+  #defaultBranch: string | undefined;
 
   /** Pass `repo` from the config. */
   constructor(repo: string | undefined, options: GitHubOptions = {}) {
@@ -67,10 +75,12 @@ export class GitHub {
 
   /** Pushes the branch from the checkout at `copy`, without force, and returns the commit it pushed. */
   async pushBranch(copy: string, branch: string): Promise<string> {
-    if (branch === MAIN || !/^(?!refs\/)[A-Za-z\d][\w./-]*$/.test(branch)) {
-      throw new GitHubError(`Refused to push the branch "${branch}".`);
+    if (!/^(?!refs\/)[A-Za-z\d][\w./-]*$/.test(branch)) {
+      throw new GitHubError(`Refused to push "${branch}": it is not a plain branch name.`);
     }
-    await this.#checkRepository();
+    if (branch === (await this.#checkRepository())) {
+      throw new GitHubError(`Refused to push "${branch}": it is the default branch.`);
+    }
     const commit = (await this.#git(copy, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])).trim();
     // The address comes from the config, because the copy's own remotes may point upstream.
     const address = `https://github.com/${this.#repo}.git`;
@@ -78,22 +88,22 @@ export class GitHub {
     return commit;
   }
 
-  /** Returns the open pull request from `branch` into `main`, and creates it only when there is none. */
+  /** Returns the open pull request from `branch` into the default branch, and creates it only when there is none. */
   async ensurePullRequest({ branch, title, body }: NewPullRequest): Promise<PullRequest> {
-    await this.#checkRepository();
-    const existing = await this.#openPullRequest(branch);
+    const base = await this.#checkRepository();
+    const existing = await this.#openPullRequest(branch, base);
     if (existing !== undefined) return this.#pullRequest(existing);
 
     const created = await this.#run([
       'pr',
       'create',
-      `--base=${MAIN}`,
+      `--base=${base}`,
       `--head=${branch}`,
       `--title=${title}`,
       `--body=${body}`,
     ]);
-    const number = /\/pull\/(\d+)$/.exec(created.trim())?.[1];
-    if (number === undefined) throw new GitHubError('gh pr create did not name the new pull request.');
+    const number = /^\/pull\/(\d+)$/.exec(this.#pathInRepository(created.trim()) ?? '')?.[1];
+    if (number === undefined) throw new GitHubError(`gh pr create did not name a pull request in ${this.#repo}.`);
     return this.#pullRequest(Number(number));
   }
 
@@ -107,10 +117,10 @@ export class GitHub {
       const found = `${gate.status} for ${gate.commit} in pull request ${gate.pullRequest}`;
       throw new GitHubError(`Refused to merge ${headCommit} in pull request ${pullRequest}: the gate is ${found}.`);
     }
-    await this.#checkRepository();
+    const base = await this.#checkRepository();
     const before = await this.#view(pullRequest);
     if (before.state === 'MERGED') return mergeCommitOf(before);
-    const problem = whyNotMergeable(before, headCommit);
+    const problem = whyNotMergeable(before, headCommit, base);
     if (problem !== undefined) throw new GitHubError(`Refused to merge pull request ${pullRequest}: ${problem}.`);
 
     await this.#run(['pr', 'merge', String(pullRequest), '--merge', `--match-head-commit=${headCommit}`]);
@@ -128,29 +138,35 @@ export class GitHub {
     await this.#run(['pr', 'close', String(pullRequest), ...(said ? [] : [`--comment=${reason}`])]);
   }
 
-  /** Runs before every change, so a repository that was renamed or replaced is noticed. */
-  async #checkRepository(): Promise<void> {
+  /**
+   * Runs before every change, so a repository that was renamed, replaced or
+   * closed to this account is noticed. Returns the default branch.
+   */
+  async #checkRepository(): Promise<string> {
     const output = await this.#execute(this.#gh, [
       'repo',
       'view',
       `github.com/${this.#repo}`,
-      '--json=nameWithOwner,forkCount',
+      '--json=nameWithOwner,viewerPermission,defaultBranchRef',
     ]);
-    const { nameWithOwner, forkCount } = JSON.parse(output) as { nameWithOwner: string; forkCount: number };
+    const { nameWithOwner, viewerPermission, defaultBranchRef } = JSON.parse(output) as RepositoryView;
     if (nameWithOwner.toLowerCase() !== this.#repo.toLowerCase()) {
       throw new GitHubError(`Refused ${nameWithOwner}: the crew may only touch ${this.#repo}.`);
     }
-    if (forkCount !== 0) {
-      throw new GitHubError(`Refused ${this.#repo}: it is the parent of a fork, so it may be the upstream project.`);
+    if (!CAN_WRITE.includes(viewerPermission)) {
+      throw new GitHubError(`Refused ${this.#repo}: the signed-in account cannot write to it.`);
     }
+    this.#defaultBranch ??= defaultBranchRef?.name;
+    if (!this.#defaultBranch) throw new GitHubError(`Refused ${this.#repo}: it has no default branch.`);
+    return this.#defaultBranch;
   }
 
-  async #openPullRequest(branch: string): Promise<number | undefined> {
+  async #openPullRequest(branch: string, base: string): Promise<number | undefined> {
     const output = await this.#run([
       'pr',
       'list',
       '--state=open',
-      `--base=${MAIN}`,
+      `--base=${base}`,
       `--head=${branch}`,
       '--json=number,isCrossRepository',
     ]);
@@ -168,7 +184,13 @@ export class GitHub {
     return JSON.parse(await this.#run(['pr', 'view', String(number), `--json=${VIEW_FIELDS}`])) as PullRequestView;
   }
 
-  /** Runs `gh` on the configured repository, whatever directory or default `gh` would pick. */
+  /** The part of a GitHub address after the configured repository, or undefined for any other address. */
+  #pathInRepository(address: string): string | undefined {
+    const start = `https://github.com/${this.#repo}/`;
+    return address.toLowerCase().startsWith(start.toLowerCase()) ? address.slice(start.length - 1) : undefined;
+  }
+
+  /** Names the configured repository in every call, so `gh` never falls back to a fork's parent. */
   #run(args: readonly string[]): Promise<string> {
     return this.#execute(this.#gh, [...args, `--repo=github.com/${this.#repo}`]);
   }
@@ -202,9 +224,9 @@ export class GitHub {
   }
 }
 
-function whyNotMergeable(view: PullRequestView, headCommit: string): string | undefined {
+function whyNotMergeable(view: PullRequestView, headCommit: string, base: string): string | undefined {
   if (view.state !== 'OPEN') return 'it is closed';
-  if (view.baseRefName !== MAIN) return `it goes into ${view.baseRefName}, not ${MAIN}`;
+  if (view.baseRefName !== base) return `it goes into ${view.baseRefName}, not ${base}`;
   if (view.headRefOid !== headCommit) return `its head is now ${view.headRefOid}, not ${headCommit}`;
   return undefined;
 }

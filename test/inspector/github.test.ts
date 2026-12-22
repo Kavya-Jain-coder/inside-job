@@ -36,7 +36,7 @@ const steps = {
     candidate.state === 'OPEN' && candidate.branch === flag('head') && candidate.baseRefName === flag('base'))),
   'pr create': () => {
     const number = state.pulls.length + 1;
-    const url = 'https://github.com/${REPO}/pull/' + number;
+    const url = 'https://github.com/' + (state.createsIn ?? '${REPO}') + '/pull/' + number;
     state.pulls.push({ number, url, branch: flag('head'), baseRefName: flag('base'), title: flag('title'),
       body: flag('body'), state: 'OPEN', headRefOid: state.head, mergeCommit: null, comments: [], isCrossRepository: false });
     return url;
@@ -60,6 +60,8 @@ console.log(steps[step]());
 save();
 `;
 
+const REPOSITORY = { nameWithOwner: REPO, viewerPermission: 'WRITE', defaultBranchRef: { name: 'master' } };
+
 type Pull = {
   number: number;
   url: string;
@@ -75,7 +77,9 @@ type Pull = {
 };
 
 type State = {
-  repository: { nameWithOwner: string; forkCount: number };
+  repository: typeof REPOSITORY;
+  /** Where new pull requests end up, when it is not the configured repository. */
+  createsIn?: string;
   head: string;
   pulls: Pull[];
   calls: Array<{ step: string; sawSonarToken: boolean }>;
@@ -87,7 +91,7 @@ function openPull(changes: Partial<Pull> = {}): Pull {
     number: 1,
     url: `https://github.com/${REPO}/pull/1`,
     branch: 'inside-job/one',
-    baseRefName: 'main',
+    baseRefName: 'master',
     title: 'Wire an alarm',
     body: 'Proof.',
     state: 'OPEN',
@@ -103,9 +107,9 @@ function standInGitHub(t: TestContext, changes: Partial<State> = {}) {
   const directory = temporaryDirectory(t);
   const gh = join(directory, 'stand-in-gh');
   const stateFile = join(directory, 'stand-in-state.json');
-  const repository = { nameWithOwner: REPO, forkCount: 0 };
   writeFileSync(gh, STAND_IN_GH, { mode: 0o755 });
-  writeFileSync(stateFile, JSON.stringify({ repository, head: HEAD_COMMIT, pulls: [], calls: [], ...changes }));
+  const start: State = { repository: REPOSITORY, head: HEAD_COMMIT, pulls: [], calls: [], ...changes };
+  writeFileSync(stateFile, JSON.stringify(start));
   const state = (): State => JSON.parse(readFileSync(stateFile, 'utf8')) as State;
   const env = { ...process.env, SONAR_TOKEN: TOKEN, GH_TOKEN: TOKEN };
   return {
@@ -146,7 +150,13 @@ test('creating twice gives one pull request', async (t) => {
   const [pull] = state().pulls;
   assert.equal(pull?.title, request.title);
   assert.equal(pull?.body, request.body);
-  assert.equal(pull?.baseRefName, 'main');
+  assert.equal(pull?.baseRefName, 'master');
+});
+
+test('a new pull request that lands in another repository is an error', async (t) => {
+  const { github } = standInGitHub(t, { createsIn: 'micromatch/picomatch' });
+  const creating = github.ensurePullRequest({ branch: 'inside-job/one', title: 'T', body: 'B' });
+  await assert.rejects(creating, { name: 'GitHubError', message: /did not name a pull request in someone\/picomatch/ });
 });
 
 test("a stranger's pull request from a branch with the same name is not taken for ours", async (t) => {
@@ -178,7 +188,7 @@ test('only a passed gate for the same commit and pull request merges', async (t)
   assert.deepEqual(state().calls, []);
 });
 
-test('a pull request that is closed, has moved on or leaves main alone is not merged', async (t) => {
+test('a pull request that is closed, has moved on or goes into another branch is not merged', async (t) => {
   const cases: ReadonlyArray<readonly [Partial<Pull>, RegExp]> = [
     [{ state: 'CLOSED' }, /it is closed/],
     [{ headRefOid: OTHER_COMMIT }, /its head is now c+/],
@@ -214,12 +224,16 @@ test('a merged pull request is not closed', async (t) => {
   await assert.rejects(github.closeWithReason(1, 'Too late.'), { message: /it is merged/ });
 });
 
-test('the upstream repository and any other repository are refused before anything changes', async (t) => {
+test('any other repository, and one this account cannot write to, are refused before anything changes', async (t) => {
   const cases = [
-    [{ nameWithOwner: REPO, forkCount: 1 }, /parent of a fork/],
-    [{ nameWithOwner: 'micromatch/picomatch', forkCount: 0 }, /may only touch someone\/picomatch/],
+    [{ nameWithOwner: 'micromatch/picomatch' }, /may only touch someone\/picomatch/],
+    [{ viewerPermission: 'READ' }, /cannot write/],
+    [{ viewerPermission: 'TRIAGE' }, /cannot write/],
+    [{ viewerPermission: '' }, /cannot write/],
+    [{ defaultBranchRef: { name: '' } }, /no default branch/],
   ] as const;
-  for (const [repository, message] of cases) {
+  for (const [changes, message] of cases) {
+    const repository = { ...REPOSITORY, ...changes };
     const { github, directory, state } = standInGitHub(t, { repository, pulls: [openPull()] });
     const { copy, remote } = checkout(directory);
     const problem = { name: 'GitHubError', message };
@@ -252,15 +266,33 @@ test('a push never forces', async (t) => {
   assert.equal(git(remote, 'rev-parse', 'refs/heads/inside-job/one'), pushed);
 });
 
-test('main and anything that is not a plain branch name are never pushed', async (t) => {
+test('anything that is not a plain branch name is never pushed', async (t) => {
   const { github, directory, state } = standInGitHub(t);
   const { copy, remote } = checkout(directory);
-  git(copy, 'branch', 'main');
-  for (const branch of ['main', 'refs/heads/main', '+main', 'one:main', '--force', '']) {
-    await assert.rejects(github.pushBranch(copy, branch), { message: /^Refused to push/ }, branch);
+  git(copy, 'branch', 'master');
+  for (const branch of ['refs/heads/master', '+master', 'one:master', '--force', '']) {
+    await assert.rejects(github.pushBranch(copy, branch), { message: /not a plain branch name/ }, branch);
   }
   assert.deepEqual(state().calls, []);
   assert.equal(git(remote, 'branch', '--list'), '');
+});
+
+test('the default branch is never pushed, whatever it is called', async (t) => {
+  for (const name of ['master', 'trunk']) {
+    const { github, directory } = standInGitHub(t, { repository: { ...REPOSITORY, defaultBranchRef: { name } } });
+    const { copy, remote } = checkout(directory);
+    git(copy, 'branch', name);
+    await assert.rejects(github.pushBranch(copy, name), { name: 'GitHubError', message: /it is the default branch/ });
+    assert.equal(git(remote, 'branch', '--list'), '');
+  }
+});
+
+test('maintainers and admins may work on the repository too', async (t) => {
+  for (const viewerPermission of ['MAINTAIN', 'ADMIN']) {
+    const { github } = standInGitHub(t, { repository: { ...REPOSITORY, viewerPermission } });
+    const { number } = await github.ensurePullRequest({ branch: 'inside-job/one', title: 'T', body: 'B' });
+    assert.equal(number, 1);
+  }
 });
 
 test('no token reaches an error, and gh never sees the one for SonarQube', async (t) => {
