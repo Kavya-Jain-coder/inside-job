@@ -70,6 +70,7 @@ export function bug(name: string, original: string, replacement: string): WayIn 
     original,
     replacement,
     line: UTILS_SOURCE.slice(0, start).split('\n').length,
+    column: start - UTILS_SOURCE.lastIndexOf('\n', start),
     function: { name, startLine: 1, endLine: 1 },
   };
 }

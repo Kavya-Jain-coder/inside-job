@@ -35,9 +35,13 @@ export type WayIn = Readonly<{
   original: string;
   replacement: string;
   line: number;
+  /** From 1. It tells apart the operators of `a && b && c`. */
+  column: number;
   /** Null when the bug sits outside any function. */
-  function: Readonly<{ name: string; startLine: number; endLine: number }> | null;
+  function: FunctionPlace | null;
 }>;
+
+export type FunctionPlace = Readonly<{ name: string; startLine: number; endLine: number }>;
 
 export type ScratchCopy = Readonly<{ directory: string }>;
 

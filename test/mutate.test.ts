@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { findAgain, findWaysIn } from '../src/burglar/mutate.ts';
+import { findAgain, findWaysIn, functionsIn } from '../src/burglar/mutate.ts';
 
 /** Each bug as the whole text after planting it. */
 function plantedIn(text: string, file = 'lib/a.js'): string[] {
@@ -112,11 +112,44 @@ test('a bug is looked for in the nearest function of its name', () => {
   assert.equal(findAgain(second, newer, 'suite')?.line, 9);
 });
 
+test('nothing is lost when code above moves, not even identical operators on one line', () => {
+  const text = [
+    'const ready = a && b && c;',
+    'function check(a, b, c) {',
+    '  if (a && b && c && a > 0 && b > 0) return a - b - c;',
+    '  const inner = () => a || b || c;',
+    '  return inner() && a && b;',
+    '}',
+    'const twice = (x) => (x > 1 && x > 1) || x > 1;',
+  ].join('\n');
+  const above = '// one\n// two\n// three\n// four\n';
+  const before = findWaysIn('lib/a.js', text, 'suite');
+  assert.ok(before.length > 20);
+  for (const wayIn of before) {
+    const found = findAgain(wayIn, above + text, 'suite');
+    assert.equal(found?.start, wayIn.start + above.length, `${wayIn.line}:${wayIn.column} ${wayIn.original}`);
+  }
+  assert.deepEqual(before.filter(({ line }) => line === 1).map(({ column }) => column), [17, 22]);
+});
+
+test('an operator keeps its identity when another one like it joins its line', () => {
+  const found = findAgain(secondBorder(), CLAMP.replace('? value', '&& low < high ? value'), 'suite');
+  assert.deepEqual([found?.line, found?.column], [4, 16]);
+});
+
+test('the functions of a file are listed with their lines, and nameless ones are not', () => {
+  const text = 'function outer() {\n  const inner = () => 1;\n  list.map((x) => x);\n}\n';
+  assert.deepEqual(functionsIn('lib/a.js', text), [
+    { name: 'outer', startLine: 1, endLine: 4 },
+    { name: 'inner', startLine: 2, endLine: 2 },
+  ]);
+});
+
 test('a bug that is gone or has two equally good matches is not found again', () => {
   const wayIn = secondBorder();
   assert.equal(findAgain(wayIn, CLAMP.replaceAll('<', '<='), 'suite'), undefined);
   assert.equal(findAgain(wayIn, CLAMP.replace('clamp', 'limit'), 'suite'), undefined);
-  assert.equal(findAgain(wayIn, CLAMP.replace('? value', '&& low < high ? value'), 'suite'), undefined);
+  assert.equal(findAgain(wayIn, CLAMP.replace('value < high', 'low < high && low < value'), 'suite'), undefined);
   const above = CLAMP.replace('log(value)', 'log(value < 1)').replace('return value < high ? value : high', '\n  f(value < high)');
   assert.equal(findAgain(wayIn, above, 'suite'), undefined);
 });
