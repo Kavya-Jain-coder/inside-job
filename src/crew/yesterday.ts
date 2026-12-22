@@ -7,7 +7,7 @@ import { SonarError } from '../inspector/sonar.ts';
 import type { CommitGate, SonarClient } from '../inspector/sonar.ts';
 import type { Ledger } from '../ledger.ts';
 import type { Log } from '../log.ts';
-import { whyWait } from './job.ts';
+import { titleOf, whyWait } from './job.ts';
 import { dataOf } from './pace.ts';
 import type { LeftJob, Past, Verdict } from './past.ts';
 import type { SurveyedFile } from './plan.ts';
@@ -146,7 +146,9 @@ function recordMerge(job: PullRequestJob, commit: string, { ledger, log }: Yeste
     log('inspector', `merged pull request ${number} as ${commit.slice(0, 9)}`, { kind: 'merged', job: id, number, url, head, commit });
   }
   const reason = `The night ${night} opened the pull request, and the gate and the checks have passed.`;
-  if (!logged.has('job-finished')) log('crew', `${title}: merged. ${reason}`, { kind: 'job-finished', job: id, outcome: 'merged', reason });
+  // The pull request says how many bugs were left when the tests for them were written.
+  const lastTitle = issue === undefined ? titleOf(payload, closes) : title;
+  if (!logged.has('job-finished')) log('crew', `${lastTitle}: merged. ${reason}`, { kind: 'job-finished', job: id, outcome: 'merged', reason });
   ledger.updateJob(id, { state: 'finished', outcome: 'merged', reason, mergeCommit: commit });
 }
 

@@ -3,6 +3,7 @@ import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import type { JobPayload } from '../../src/crew/job.ts';
+import { Ledger } from '../../src/ledger.ts';
 import type { LedgerEvent } from '../../src/ledger.ts';
 import { dataOf, inShort, isIdle, isPlanned, ofKind, onNight, pageOf, test, workShift, workUntilKilled } from './shift-tools.ts';
 import { buildTown, git } from './town.ts';
@@ -40,6 +41,21 @@ test('an open pull request that has passed is merged before the first survey', a
   const third = await workShift(onNight(town, '2026-12-23-2'), isPlanned);
   assert.deepEqual([third.jobs, ofKind(third.events, 'gate'), third.facts.waiting], [[], [], []]);
   assert.deepEqual(third.facts.earlier?.totals, { closed: 2, fixes: 0, merged: 1 });
+});
+
+test('the last line about such a pull request has its title, also when it caught fewer bugs than its job began with', async (t) => {
+  const town = await leaveOpen(t);
+  // As if one of its two bugs had been caught by now when the tests were written.
+  const ledger = new Ledger(join(town.runDir, 'ledger.db'));
+  const proof = ledger.events().findLast(({ kind }) => kind === 'proof');
+  assert.ok(proof);
+  const { caught, ...data } = dataOf(proof);
+  assert.equal((caught as string[]).length, 2);
+  ledger.recordEvent({ ...proof, data: { ...data, caught: (caught as string[]).slice(0, 1) } });
+  ledger.close();
+  const { events } = await workShift(onNight(town, '2026-12-23-1'), isPlanned);
+  const last = ofKind(events, 'job-finished')[0]?.message ?? '';
+  assert.match(last, /^Catch 1 bug the tests missed in isSmall\(\) near line 4: merged\. The night /);
 });
 
 test('a crew that is killed right after it merged such a pull request says so once', async (t) => {
