@@ -144,7 +144,7 @@ test('a renovation runs all nine steps and is merged when every bug is still cau
   const keys = SMALL_HOLES.map((bug) => bug.key);
   assert.deepEqual(of('proof').at(-1), { green: true, caught: keys, stillOpen: [], caughtBy: {}, attempt: 1 });
   const [pull] = town.github().pulls;
-  assert.equal(pull?.title, 'Fix javascript:S117 in isSmall() near line 3');
+  assert.equal(pull?.title, 'Fix isSmall(): Rename <this>');
   assert.match(pull?.body ?? '', /`javascript:S117`: Rename &lt;this>\./);
 });
 
@@ -298,13 +298,13 @@ test('a spent quota and a lost connection are waited out, and no try is lost', a
 });
 
 test('a clock-out finishes the current step, and the next run continues after it', async (t) => {
-  const stop = new AbortController();
-  const { town, tools, job, run } = await openJob(t, wire(SMALL_HOLES), {}, { stop: stop.signal });
+  let isOver = false;
+  const { town, tools, job, run } = await openJob(t, wire(SMALL_HOLES), {}, { isOver: () => isOver });
   const { log } = tools;
   const stopping: JobTools = {
     ...tools,
     log: (role, message, data) => {
-      if (data?.['step'] === 'fit') stop.abort();
+      if (data?.['step'] === 'fit') isOver = true;
       log(role, message, data);
     },
   };
@@ -312,9 +312,55 @@ test('a clock-out finishes the current step, and the next run continues after it
   assert.deepEqual(finishedSteps(tools.ledger.events()), ['case', 'fit']);
   assert.deepEqual(nextStep(job, tools.ledger.events()), { step: 'prove', number: 3, of: 7 });
   assert.equal(await run(), undefined, 'a shift that is over starts no step');
-  assert.equal((await runJob(job, { ...tools, stop: new AbortController().signal }))?.outcome, 'merged');
+  isOver = false;
+  assert.equal((await run())?.outcome, 'merged');
   assert.deepEqual(finishedSteps(tools.ledger.events()), WIRE_STEPS);
   assert.equal(town.launches().length, 1);
+});
+
+test('a job that passed its gate is merged and closed, even when its time is up', async (t) => {
+  let hasGate = false;
+  const { town, tools, job } = await openJob(t, wire(SMALL_HOLES), {}, { isOver: (hasPassed) => hasGate && !hasPassed });
+  const { log } = tools;
+  const listening: JobTools = {
+    ...tools,
+    log: (role, message, data) => {
+      hasGate ||= data?.kind === 'gate';
+      log(role, message, data);
+    },
+  };
+  assert.equal((await runJob(job, listening))?.outcome, 'merged');
+  assert.equal(town.github().pulls[0]?.state, 'MERGED');
+});
+
+test('Tirion is stopped when the last of the time is up, and the job stays unfinished', async (t) => {
+  const { of, run } = await openJob(t, wire(SMALL_HOLES), {}, { cutOff: AbortSignal.abort() });
+  assert.equal(await run(), undefined);
+  assert.equal(of('tirion').length, 1);
+  assert.notEqual(of('tirion')[0]?.['result'], 'done');
+  assert.deepEqual(of('proof'), []);
+});
+
+test('a condition that was turned round is told in words, not as two long lines', async (t) => {
+  const [turned] = inFunction('clamp').filter(({ kind }) => kind === 'negated-if');
+  assert.ok(turned);
+  const { town, run } = await openJob(t, wire([...SMALL_HOLES, turned], null));
+  addTest(town, 'test/rules.js', "require('../lib/rules.js');\n");
+  assert.match((await run())?.reason ?? '', /^2 of 3 planted bugs caught, 1 called harmless/);
+  const body = town.github().pulls[0]?.body ?? '';
+  assert.match(body, /^- `lib\/rules\.js:8` the condition `value < low` was turned round: both sides/m);
+  assert.doesNotMatch(body, /!\(/);
+});
+
+test('the title of a renovation is the sentence of SonarQube, shortened at a word', () => {
+  const title = (message: string, name: string | null = 'matcher'): string => titleOf({ ...RENOVATE, function: name, issue: { ...ISSUE, message } });
+  const sentence = 'This function expects no arguments, but 1 was provided';
+  assert.equal(title(`${sentence}.`), `Fix matcher(): ${sentence}`);
+  assert.equal(title('Rename\n this.', null), 'Fix lib/rules.js: Rename this');
+  assert.equal(title(' '), 'Fix matcher(): javascript:S117');
+  const long = title('Word, '.repeat(40));
+  assert.match(long, /^Fix matcher\(\): (?:Word, )+Word…$/);
+  assert.ok(long.length > 90 && long.length <= 100, `${long.length} characters`);
 });
 
 function runUntilDone(town: Town, payload: JobPayload): { kills: number; events: LedgerEvent[] } {

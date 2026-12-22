@@ -2,8 +2,19 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { findWaysIn } from '../../src/burglar/mutate.ts';
 import type { SonarIssue } from '../../src/coder.ts';
-import { breaksTheRules, bugsToLookAt, jobsAfterLook, jobsInOrder, nextIssue, sortFindings } from '../../src/crew/plan.ts';
+import {
+  breaksTheRules,
+  bugsToLookAt,
+  jobsAfterLastLook,
+  jobsAfterLook,
+  jobsInOrder,
+  nextIssue,
+  secondOpinions,
+  sortFindings,
+} from '../../src/crew/plan.ts';
 import type { PlannedJob, SurveyedFile } from '../../src/crew/plan.ts';
+
+const NIGHT = { id: 'night', holesPerJob: 4 };
 
 /** `isAbove` has one bug for each comparison and number, so `size` decides how many holes it can have. */
 const compare = (name: string, size: number): string =>
@@ -39,8 +50,8 @@ const lineOf = (name: string): number => A.text.split('\n').findIndex((line) => 
 const ISSUES = ['three', 'one', 'none'].map((name) => issue('a.js', lineOf(name)));
 
 test('functions with an issue come first, each with its alarms before its renovation, and then the other files', () => {
-  const batch = sortFindings([A, C, B], ISSUES, 'night');
-  assert.deepEqual(inShort(jobsInOrder(batch, [], 'night')), [
+  const batch = sortFindings([A, C, B], ISSUES, NIGHT);
+  assert.deepEqual(inShort(jobsInOrder(batch, [], NIGHT)), [
     'renovate a.js none',
     'wire a.js one 2',
     'renovate a.js one',
@@ -55,13 +66,13 @@ test('functions with an issue come first, each with its alarms before its renova
 });
 
 test('the Scout can reorder the functions and the files, and nothing else', () => {
-  const batch = sortFindings([A, B, C], ISSUES, 'night');
+  const batch = sortFindings([A, B, C], ISSUES, NIGHT);
   const idOf = (name: string): string => {
     const units = [...batch.renovations, ...batch.rests].map(({ unit }) => unit);
     return units.find((unit) => (unit.function ?? unit.file) === name)?.id ?? '';
   };
   const picked = ['c.js', 'three', 'a.js', 'none'].map(idOf);
-  const order = inShort(jobsInOrder(batch, ['made-up', ...picked], 'night'));
+  const order = inShort(jobsInOrder(batch, ['made-up', ...picked], NIGHT));
   assert.deepEqual(order.filter((job) => job.startsWith('renovate')), ['renovate a.js three', 'renovate a.js none', 'renovate a.js one']);
   assert.deepEqual(order.slice(6), ['wire c.js large 4', 'wire c.js large 4', 'wire a.js other 2', 'wire b.js small 2']);
   assert.equal(order[2], 'renovate a.js three', 'a renovation follows its own alarms');
@@ -71,26 +82,55 @@ test('the Scout can reorder the functions and the files, and nothing else', () =
 });
 
 test('planning twice gives the same jobs, and another night gives others', () => {
-  const ids = (night: string): string[] => jobsInOrder(sortFindings([A, B, C], ISSUES, night), [], night).map(({ id }) => id);
+  const ids = (id: string): string[] => {
+    const night = { ...NIGHT, id };
+    return jobsInOrder(sortFindings([A, B, C], ISSUES, night), [], night).map((job) => job.id);
+  };
   assert.deepEqual(ids('one'), ids('one'));
   assert.equal(new Set([...ids('one'), ...ids('two')]).size, 2 * ids('one').length);
   for (const id of ids('one')) assert.match(id, /^(?:wire|renovate)-\w+-\d+-[\da-f]{10}$/);
+});
+
+test('the setting decides how many holes a job gets', () => {
+  const sizes = (holesPerJob: number): number[] => {
+    const night = { ...NIGHT, holesPerJob };
+    return jobsInOrder(sortFindings([C], [], night), [], night).map(({ payload }) => payload.bugs.length);
+  };
+  assert.deepEqual([sizes(10), sizes(3), sizes(1).length], [[8], [3, 3, 2], 8]);
+});
+
+test('a second opinion is a new job with the first reasons, for up to four bugs of one function', () => {
+  const first = jobsInOrder(sortFindings([B, C], [], NIGHT), [], NIGHT);
+  const claims = first.flatMap(({ payload }) => payload.bugs.map((bug) => ({ payload, bug, reason: `about ${bug.line}` })));
+  const jobs = secondOpinions([...claims, ...claims], { ...NIGHT, holesPerJob: 10 });
+  assert.deepEqual(inShort(jobs), ['wire b.js small 2', 'wire c.js large 4', 'wire c.js large 4']);
+  assert.equal(jobs[0]?.title, 'Doubt 2 bugs called harmless in small() near line 2');
+  assert.deepEqual(Object.values(jobs[0]?.payload.doubted ?? {}), ['about 2', 'about 2']);
+  assert.ok(jobs.every(({ id }) => !first.some((job) => job.id === id)));
+});
+
+test('after the last look only holes that nobody has settled become jobs, in the code as it is now', () => {
+  const moved = surveyed('b.js', `// moved\n${B.text}\n${compare('newer', 1)}`);
+  const other = surveyed('c.js', `// moved\n${C.text}`);
+  const jobs = jobsAfterLastLook([other, moved], [...B.waysIn, ...C.waysIn.slice(0, 5)], NIGHT);
+  assert.deepEqual(inShort(jobs), ['wire b.js newer 2', 'wire c.js large 3']);
+  assert.ok(jobs[1]?.payload.bugs.every((bug) => other.text.slice(bug.start, bug.end) === bug.original));
 });
 
 test('nothing inside a function above 60 is renovated, and one job tells the human', () => {
   const text = ['function big() {', '  const inner = (n) => n > 1;', '  return inner(2);', '}', compare('fine', 1)].join('\n');
   const file = surveyed('big.js', text);
   const found = [issue('big.js', 1, complexity(61), 'c'), issue('big.js', 2), issue('big.js', 3), issue('big.js', 5, complexity(60), 'f')];
-  const { renovations, refusals } = sortFindings([file], found, 'night');
+  const { renovations, refusals } = sortFindings([file], found, NIGHT);
   assert.deepEqual(renovations.map(({ unit }) => unit.function), ['fine']);
   assert.deepEqual(refusals.map(({ issue: { line } }) => line), [1, 2, 3]);
-  assert.deepEqual(refusals.map(({ job }) => job?.title), ['Fix javascript:S1 in big() near line 1', undefined, undefined]);
+  assert.deepEqual(refusals.map(({ job }) => job?.title), [`Fix big(): ${complexity(61).slice(0, -1)}`, undefined, undefined]);
   assert.match(refusals[0]?.why ?? '', /^The complexity of big\(\) is 61\./);
 });
 
 test('an issue where no bug can be planted is left alone', () => {
   const file = surveyed('a.js', `const list = [];\nfunction empty() {}\n${compare('f', 1)}`);
-  const { renovations, refusals } = sortFindings([file], [issue('a.js', 1), issue('a.js', 2), { ...issue('a.js', 3), line: undefined }], 'night');
+  const { renovations, refusals } = sortFindings([file], [issue('a.js', 1), issue('a.js', 2), { ...issue('a.js', 3), line: undefined }], NIGHT);
   assert.deepEqual(renovations, []);
   assert.equal(refusals.length, 3);
   assert.ok(refusals.every(({ job, why }) => job === undefined && why.startsWith('No bug can be planted')));
@@ -98,8 +138,8 @@ test('an issue where no bug can be planted is left alone', () => {
 
 test('the holes of a function inside another one with an issue are wired once', () => {
   const file = surveyed('a.js', 'function outer(a) {\n  const inner = (n) => n > 1;\n  return inner(a) && a;\n}');
-  const batch = sortFindings([file], [issue('a.js', 1), issue('a.js', 2)], 'night');
-  assert.deepEqual(inShort(jobsInOrder(batch, [], 'night')), [
+  const batch = sortFindings([file], [issue('a.js', 1), issue('a.js', 2)], NIGHT);
+  assert.deepEqual(inShort(jobsInOrder(batch, [], NIGHT)), [
     'wire a.js inner 2',
     'renovate a.js inner',
     'wire a.js outer 2',
@@ -110,7 +150,7 @@ test('the holes of a function inside another one with an issue are wired once', 
 test('after a renovation its new holes go first, then the next issue, with the bugs of the new code', () => {
   const text = `${compare('f', 1)}\n${compare('g', 1)}`;
   const file = surveyed('a.js', text);
-  const jobs = jobsInOrder(sortFindings([file], [issue('a.js', 1), issue('a.js', 2)], 'night'), [], 'night');
+  const jobs = jobsInOrder(sortFindings([file], [issue('a.js', 1), issue('a.js', 2)], NIGHT), [], NIGHT);
   const renovation = jobs[1]?.payload;
   assert.equal(renovation?.later?.length, 1);
 
@@ -121,13 +161,13 @@ test('after a renovation its new holes go first, then the next issue, with the b
   assert.deepEqual([...new Set(waysIn.map((bug) => bug.function?.name))], ['helper', 'f']);
 
   const looked = { file: 'a.js', text: newer, suiteHash: 'suite', waysIn, missed: new Set(waysIn.map(({ key }) => key)) };
-  const next = jobsAfterLook(renovation, looked, renovation.bugs, 'night');
+  const next = jobsAfterLook(renovation, looked, renovation.bugs, NIGHT);
   // Both old bugs of `f` were called harmless, so only the new line needs alarms.
   assert.deepEqual(inShort(next), ['wire a.js helper 2', 'wire a.js f 2', 'renovate a.js f']);
   const last = next.at(-1)?.payload;
   assert.deepEqual([last?.issue?.line, last?.bugs.length, last?.harmless.length, last?.later], [2, 4, 2, []]);
   assert.ok(last?.bugs.every((bug) => newer.slice(bug.start, bug.end) === bug.original));
 
-  assert.deepEqual(inShort(nextIssue(renovation, 'night')), ['renovate a.js f']);
-  assert.deepEqual(last && nextIssue(last, 'night'), []);
+  assert.deepEqual(inShort(nextIssue(renovation, NIGHT)), ['renovate a.js f']);
+  assert.deepEqual(last && nextIssue(last, NIGHT), []);
 });

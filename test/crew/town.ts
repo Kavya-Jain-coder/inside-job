@@ -67,6 +67,8 @@ export type Play =
   | 'lazy'
   /** The Locksmith writes a test that is red on the real code. */
   | 'red'
+  /** The Locksmith writes no test and calls every bug harmless. */
+  | 'shy'
   /** As `good`, but it changes the source too. */
   | 'stray'
   /** As `good`, but it rewrites the first alarm that was in the file. */
@@ -102,6 +104,10 @@ export type Script = Readonly<{
   openIssues?: readonly OpenIssue[];
   /** The Scout turns the order around and adds a job that does not exist. Without it, the model gives no answer at all. */
   scout?: 'backwards';
+  /** The merge of this pull request also loses this file, as a careless resolution of a conflict would. */
+  loses?: Readonly<{ pull: number; file: string }>;
+  /** SonarQube has not analysed any pull request yet. */
+  holdsGate?: true;
 }>;
 
 const STAND_IN_TIRION = `#!${process.execPath}
@@ -131,7 +137,8 @@ const launchesFile = path.join(home, 'launches.jsonl');
 const launches = fs.existsSync(launchesFile) ? fs.readFileSync(launchesFile, 'utf8').trim().split('\\n').map((line) => JSON.parse(line)) : [];
 const plays = script[role] ?? ['good'];
 const play = plays[Math.min(launches.filter((launch) => launch.role === role).length, plays.length - 1)];
-fs.appendFileSync(launchesFile, JSON.stringify({ role, session, play, task }) + '\\n');
+const model = args.includes('--build-base-model') ? flag('--build-base-model') : null;
+fs.appendFileSync(launchesFile, JSON.stringify({ role, session, play, model, task }) + '\\n');
 if (play === 'quota') {
   process.stderr.write('stand-in tirion: usage limit reached');
   process.exit(1);
@@ -154,7 +161,7 @@ const alarm = /The only file you may write:\\n<[^>]+>\\n(.+)\\n/.exec(task)[1];
 const bugs = [...task.matchAll(/^Bug (\\d+) of \\d+:\\n[\\s\\S]*?^Function: (\\w+)\\n[\\s\\S]*?with the bug:\\n(.*)/gm)]
   .map(([, bug, name, after]) => ({ bug: Number(bug), name, after }));
 // Beyond 1000 a grown function answers the same with its new line and without it.
-const isTested = ({ name, after }) => (name === 'isSmall' && !/>= 1000|1001|1000[)] ;/.test(after)) || name === 'isBig';
+const isTested = ({ name, after }) => (name === 'isSmall' && !/>= 1000|1001|1000[)] (?:[{] )?;/.test(after)) || name === 'isBig';
 const known = [...new Set(bugs.filter(isTested).map(({ name }) => name))];
 const checks = { isSmall: ['rules', '[9, 10, 5000]', '[true, false, false]'], isBig: ['more', '[100, 101]', '[false, true]'] };
 // The new line of a grown function was not there when its first alarm was written.
@@ -164,7 +171,7 @@ const lines = known.map((name) => {
   const [module, numbers, answers] = checks[name];
   return 'assert.deepStrictEqual(' + numbers + ".map(require('../lib/" + module + ".js')." + name + '), ' + answers + ');';
 });
-if (play !== 'nothing') {
+if (play !== 'nothing' && play !== 'shy') {
   // It replaces its own lines from an earlier try, and adds the new ones at the end.
   const blocks = fs.readFileSync(alarm, 'utf8').split(/^(?=[/][/] Written on launch)/m).filter((block) => !block.includes('for ' + session + '.'));
   if (!blocks[0].includes('const assert')) blocks[0] += "'use strict';\\nconst assert = require('node:assert');\\n";
@@ -177,11 +184,11 @@ if (play !== 'nothing') {
   fs.writeFileSync(alarm, blocks.join('') + own.join('\\n'));
 }
 if (play === 'stray') edit('return value;', 'return value; // stray');
-const verdicts = bugs.map((bug) => ({
-  bug: bug.bug,
-  test: isTested(bug) ? 'ten is not | small' : null,
-  harmless: isTested(bug) ? null : 'both sides give the same <value>',
-}));
+const excuse = play === 'shy' ? 'nobody would ask about ten' : 'both sides give the same <value>';
+const verdicts = bugs.map((bug) => {
+  const hasTest = play !== 'shy' && isTested(bug);
+  return { bug: bug.bug, test: hasTest ? 'ten is not | small' : null, harmless: hasTest ? null : excuse };
+});
 const answer = play === 'lazy' || play === 'nothing' ? 'stand-in tirion: no idea' : JSON.stringify(verdicts);
 answerWith('stand-in tirion: done\\n\\n\`\`\`json\\n' + answer + '\\n\`\`\`\\n');
 `;
@@ -208,7 +215,7 @@ export type GitHubState = {
   outages: number;
 };
 
-export type Launch = { role: string; session: string; play: Play; task: string };
+export type Launch = { role: string; session: string; play: Play; model: string | null; task: string };
 
 export type Town = Readonly<{
   directory: string;

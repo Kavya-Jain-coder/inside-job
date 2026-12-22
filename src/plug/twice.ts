@@ -23,6 +23,13 @@ export function doneTwice(before: Deeds, after: Deeds): Record<Kind, number> {
 /** The part of the work that the ledger records. */
 export function deedsInLedger(ledger: Ledger): Pick<Deeds, 'steps' | 'break-ins' | 'Tirion sessions'> {
   const events = ledger.events().map(({ id, job, kind, data }) => ({ id, job, kind, data: data as Record<string, unknown> }));
+  // The crew looks again on purpose, after a renovation and at the end of the night. Each of these looks is work of its own.
+  const looks = events.flatMap(({ kind, data }) => {
+    const { breakInsBefore: start, waysIn, alreadyKnown, renovation = 'last' } = data;
+    if (!kind.endsWith('-started') || typeof start !== 'number') return [];
+    return [{ name: String(renovation), start, end: start + Number(waysIn) - Number(alreadyKnown) }];
+  });
+  const lookAt = (index: number): string => looks.find(({ start, end }) => start <= index && index < end)?.name ?? 'first';
   const deeds = (kind: string, detail: string): Deed[] =>
     events
       .filter((event) => event.kind === kind && !NOTHING_DONE.has(event.data['result']))
@@ -30,8 +37,8 @@ export function deedsInLedger(ledger: Ledger): Pick<Deeds, 'steps' | 'break-ins'
   return {
     steps: deeds('step-finished', 'step'),
     // The key also stands for the tests, so the same bug planted by a second survey has another one.
-    'break-ins': ledger.breakIns().map(({ key, boot, file, line, original, replacement }) => ({
-      what: JSON.stringify([file, line, original, replacement]),
+    'break-ins': ledger.breakIns().map(({ key, boot, file, line, original, replacement }, index) => ({
+      what: JSON.stringify([lookAt(index), file, line, original, replacement]),
       id: `${key} ${boot}`,
     })),
     'Tirion sessions': deeds('tirion', 'attempt'),

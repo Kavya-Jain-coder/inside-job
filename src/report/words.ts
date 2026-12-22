@@ -1,7 +1,7 @@
 import { decisions } from './decisions.ts';
 import type { EditorFacts, Template } from './desk.ts';
-import type { Hole, JobFacts, LaterLook, NightFacts, Restart, Wait } from './facts.ts';
-import { count, dollars, duration, figure, list, listSome, times } from './phrases.ts';
+import type { Hole, JobFacts, LaterLook, NightFacts, Rest, Restart, Wait } from './facts.ts';
+import { clip, count, dollars, duration, figure, list, listSome, times } from './phrases.ts';
 import type { Clock } from './phrases.ts';
 
 /** The template sentences. Every number in them comes from the facts. */
@@ -45,15 +45,18 @@ function doors(missed: number, wired: number): string {
 const MOST_LOOKS = 3;
 
 /** Says that the last big number rests on a later survey, and when that was. Null when it does not. */
-export function laterLookNote({ laterLooks }: NightFacts, clock: Clock): string | null {
+export function laterLookNote({ laterLooks, lastLook }: NightFacts, clock: Clock): string | null {
+  if (lastLook !== null && 'at' in lastLook) {
+    return `“Missed now” comes from the last look at every file, which ended at ${clock.time(lastLook.at)}.`;
+  }
   const [first] = laterLooks;
   const last = laterLooks.at(-1);
   if (first === undefined || last === undefined) return null;
-  const place = ({ file, at }: LaterLook): string => `${file} at ${clock.time(at)}`;
+  const place = ({ file, function: name, at }: LaterLook): string => `${name ? `${name}() in ` : ''}${file} at ${clock.time(at)}`;
   const where =
     laterLooks.length <= MOST_LOOKS
       ? list(laterLooks.map(place))
-      : `${count(laterLooks.length, 'file')} between ${clock.time(first.at)} and ${clock.time(last.at)}`;
+      : `${count(laterLooks.length, laterLooks.some((look) => look.function) ? 'place' : 'file')} between ${clock.time(first.at)} and ${clock.time(last.at)}`;
   return `“Missed now” counts the newest look at each file. The crew looked again at ${where}.`;
 }
 
@@ -95,10 +98,15 @@ const MOST_BREAK_INS = 8;
 
 /**
  * One break-in from each function before a second from any. Where there is a
- * choice, between functions or inside one, a break-in that got an alarm wins.
+ * choice, between functions or inside one, a break-in that got an alarm wins,
+ * and first of all one that had been called harmless.
  */
 export function bestBreakIns(facts: NightFacts): Hole[] {
-  const alarmFirst = (a: Hole, b: Hole): number => Number(a.alarm === null) - Number(b.alarm === null);
+  const worth = (hole: Hole): number => {
+    if (hole.alarm === null) return hole.caughtByNow === null ? 0 : 1;
+    return wasDoubted(hole) ? 3 : 2;
+  };
+  const alarmFirst = (a: Hole, b: Hole): number => worth(b) - worth(a);
   // A hole that a later look found again was already in the paper under its first key.
   const candidates = facts.holes.filter((hole) => hole.look === 0 || hole.alarm !== null);
   const rooms = Map.groupBy(candidates, (hole) => JSON.stringify([hole.file, hole.function]));
@@ -108,6 +116,11 @@ export function bestBreakIns(facts: NightFacts): Hole[] {
     .slice(0, MOST_BREAK_INS)
     .map(({ hole }) => hole)
     .toSorted((a, b) => (a.foundAt ?? '').localeCompare(b.foundAt ?? ''));
+}
+
+/** Tirion called it harmless, and then a second opinion found a test that catches it. */
+export function wasDoubted({ alarm, harmless }: Hole): boolean {
+  return alarm !== null && harmless !== null;
 }
 
 const QUIET_ESCAPES = ['and left without a sound', 'and was not stopped by a single test', 'and slipped out again'];
@@ -126,6 +139,7 @@ export function crashes(facts: NightFacts): Restart[] {
 export function corrections(facts: NightFacts, desk: Readonly<{ cut: number; editorFailed: boolean }>, clock: Clock): string[] {
   const wrong = [
     ...processTroubles(facts, clock),
+    ...restLines(facts.rests, clock),
     ...jobTroubles(facts),
     ...reviewTroubles(facts),
     ...planningTroubles(facts),
@@ -173,6 +187,28 @@ function waitLines(waits: readonly Wait[]): string[] {
   });
 }
 
+const MOST_RESTS = 3;
+const LONGEST_REASON = 140;
+
+function restLines(rests: readonly Rest[], clock: Clock): string[] {
+  const more = rests.slice(MOST_RESTS);
+  const ms = more.reduce((sum, rest) => sum + rest.ms, 0);
+  return [
+    ...rests.slice(0, MOST_RESTS).map((rest) => {
+      const failed = `At ${clock.time(rest.at)}, ${count(rest.failures, 'job')} in a row had failed`;
+      return `${failed}, so the crew rested for ${duration(rest.ms)}. ${commonGround(rest.common)}`;
+    }),
+    said(more.length, (n) => `It rested ${times(n)} more, for ${duration(ms)} in all.`),
+  ];
+}
+
+function commonGround({ reason, step, file }: Rest['common']): string {
+  const where = file === null ? '' : `, in ${file}`;
+  if (reason !== null) return `They failed for the same reason${where}: “${clip(reason, LONGEST_REASON)}”`;
+  if (step !== null) return `All of them stopped at the step “${step}”${where}.`;
+  return file === null ? 'The ledger shows nothing that they had in common.' : `All of them were in ${file}.`;
+}
+
 function jobTroubles(facts: NightFacts): string[] {
   const { mishaps, sessions } = facts;
   return [
@@ -197,8 +233,10 @@ function reviewTroubles({ gates, mishaps, openIssues }: NightFacts): string[] {
   ];
 }
 
-function planningTroubles({ mishaps, surveyUnfinished }: NightFacts): string[] {
+function planningTroubles({ mishaps, surveyUnfinished, lastLook }: NightFacts): string[] {
+  const skipped = lastLook !== null && 'skipped' in lastLook ? lastLook.skipped : null;
   return [
+    skipped === null ? '' : `There was no last look at every file, because ${skipped}. “Missed now” rests on earlier looks.`,
     said(mishaps.plansWithoutModel, (n) => `The Scout made no usable plan ${times(n)}, so the jobs ran in the standard order.`),
     surveyUnfinished ? 'The last survey was not finished, so there may be more holes than this paper knows of.' : '',
   ];
@@ -258,6 +296,7 @@ export function shiftNotes(facts: NightFacts, clock: Clock): Note[] {
     { name: 'Steps cut off and run again', value: figure(repeated.interrupted.length) },
     { name: 'Finished steps that ran twice', value: figure(repeated.finished.length) },
     { name: 'Waits', value: waitNote(facts.waits) },
+    ...(facts.rests.length === 0 ? [] : [{ name: 'Rests after failures', value: waitNote(facts.rests) }]),
     { name: 'Tirion sessions', value: figure(sessions.count) },
     { name: 'At list prices', value: sessions.costUsd.known ? dollars(sessions.costUsd.value) : `Left out. ${sessions.costUsd.why}` },
     { name: 'Jobs never started', value: figure(facts.jobsNeverStarted) },
@@ -273,7 +312,7 @@ function restartNote(facts: NightFacts): string {
   return `${figure(total)}, ${drills === 0 ? 'none' : figure(drills)} of them planned`;
 }
 
-function waitNote(waits: readonly Wait[]): string {
+function waitNote(waits: ReadonlyArray<Pick<Wait, 'ms'>>): string {
   const ms = waits.reduce((sum, wait) => sum + wait.ms, 0);
   return waits.length === 0 ? '0' : `${figure(waits.length)}, ${duration(ms)} in all`;
 }

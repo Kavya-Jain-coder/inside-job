@@ -44,7 +44,14 @@ export type Refusal = Readonly<{
 
 export type Batch = Readonly<{ renovations: readonly Renovation[]; rests: readonly Rest[]; refusals: readonly Refusal[] }>;
 
-const HOLES_PER_JOB = 4;
+/** Tells this night's jobs from those of every other night. */
+export type Night = Readonly<{ id: string; holesPerJob: number }>;
+
+/** A bug that Tirion called harmless, in the job that asked about it. */
+export type Claim = Readonly<{ payload: JobPayload; bug: WayIn; reason: string }>;
+
+/** To prove a reason wrong takes more care than to write a test, so these jobs stay small. */
+const MOST_CLAIMS_PER_JOB = 4;
 /** In a function more complex than this, a change is too large for a night without anyone watching. */
 const HIGHEST_COMPLEXITY = 60;
 
@@ -52,7 +59,7 @@ const HIGHEST_COMPLEXITY = 60;
 const COMPLEXITY = /complexity from (\d+) to the \d+ allowed/i;
 
 /** Sorts what a survey and SonarQube found into functions to renovate, other holes, and issues to leave alone. */
-export function sortFindings(files: readonly SurveyedFile[], issues: readonly SonarIssue[], night: string): Batch {
+export function sortFindings(files: readonly SurveyedFile[], issues: readonly SonarIssue[], night: Night): Batch {
   const perFile = files.map((surveyed) =>
     sortIssues(surveyed, issues.filter((issue) => issue.file === surveyed.file), night),
   );
@@ -60,7 +67,7 @@ export function sortFindings(files: readonly SurveyedFile[], issues: readonly So
   const rests = files.flatMap((surveyed) => {
     const claimed = renovations.filter((renovation) => renovation.surveyed === surveyed).flatMap(({ bugs }) => bugs);
     const holes = holesAmong(surveyed.waysIn, surveyed).filter((hole) => !claimed.includes(hole));
-    const id = `file-${digest(night, surveyed.file)}`;
+    const id = `file-${digest(night.id, surveyed.file)}`;
     const unit = { id, kind: 'wire' as const, file: surveyed.file, function: null, holes: holes.length };
     return holes.length === 0 ? [] : [{ unit, surveyed, holes }];
   });
@@ -73,7 +80,7 @@ export function sortFindings(files: readonly SurveyedFile[], issues: readonly So
  * renovation, and then the other holes, file by file. `picked` can change the order of the functions and the order
  * of the files, and nothing else, whatever ids it names. Without it, the fewest holes come first.
  */
-export function jobsInOrder({ renovations, rests }: Batch, picked: readonly string[], night: string): PlannedJob[] {
+export function jobsInOrder({ renovations, rests }: Batch, picked: readonly string[], night: Night): PlannedJob[] {
   const wired = new Set<string>();
   const first = inOrder(renovations, picked).flatMap((renovation) => {
     // A function inside another one with an issue belongs to both. Its holes are wired once.
@@ -106,7 +113,7 @@ export function jobsAfterLook(
   payload: JobPayload,
   looked: SurveyedFile,
   called: readonly WayIn[],
-  night: string,
+  night: Night,
 ): PlannedJob[] {
   const { file, text, suiteHash } = looked;
   const harmless = new Set(called.flatMap((bug) => findAgain(bug, text, suiteHash)?.key ?? []));
@@ -120,12 +127,41 @@ export function jobsAfterLook(
 }
 
 /** The next issue of a function whose code did not change, because the renovation before it was not merged. */
-export function nextIssue(payload: JobPayload, night: string): PlannedJob[] {
+export function nextIssue(payload: JobPayload, night: Night): PlannedJob[] {
   const [issue, ...later] = payload.later ?? [];
   return issue === undefined ? [] : [plannedJob({ ...payload, issue, later }, night)];
 }
 
-function sortIssues(surveyed: SurveyedFile, issues: readonly SonarIssue[], night: string): Pick<Batch, 'renovations' | 'refusals'> {
+/** Asks about every harmless bug once more. The bugs keep the keys and the places they had when they were called harmless. */
+export function secondOpinions(claims: readonly Claim[], night: Night): PlannedJob[] {
+  // A renovation can lie between two claims in one file, and then their lines do not belong to the same text.
+  const perText = Map.groupBy(claims, ({ payload }) => JSON.stringify([payload.file, payload.fileHash]));
+  return [...perText.values()].flatMap((group) => {
+    const reasons = new Map(group.map(({ bug, reason }) => [bug.key, reason]));
+    const bugs = [...new Map(group.map(({ bug }) => [bug.key, bug])).values()];
+    const { file = '', fileHash = '' } = group[0]?.payload ?? {};
+    return inShares(bugs, Math.min(night.holesPerJob, MOST_CLAIMS_PER_JOB)).map((share) => {
+      const doubted = Object.fromEntries(share.map(({ key }) => [key, reasons.get(key) ?? '']));
+      return plannedJob({ file, function: share[0]?.function?.name ?? null, fileHash, bugs: share, harmless: [], doubted }, night);
+    });
+  });
+}
+
+/**
+ * Jobs for the holes that the last look found, without a renovation, because that would change what was just measured.
+ * `settled` holds the bugs that Tirion called harmless and those of jobs that failed or are still under way, each in
+ * the code it was found in.
+ */
+export function jobsAfterLastLook(files: readonly SurveyedFile[], settled: readonly WayIn[], night: Night): PlannedJob[] {
+  const open = files.map((looked) => {
+    const own = settled.filter(({ file }) => file === looked.file);
+    const known = new Set(own.flatMap((bug) => findAgain(bug, looked.text, looked.suiteHash)?.key ?? []));
+    return { ...looked, missed: new Set([...looked.missed].filter((key) => !known.has(key))) };
+  });
+  return jobsInOrder(sortFindings(open, [], night), [], night);
+}
+
+function sortIssues(surveyed: SurveyedFile, issues: readonly SonarIssue[], night: Night): Pick<Batch, 'renovations' | 'refusals'> {
   const functions = functionsIn(surveyed.file, surveyed.text);
   const around = (issue: SonarIssue): FunctionPlace[] => functionsAround(issue.line, functions);
   const complexity = new Map<FunctionPlace, number>();
@@ -170,7 +206,7 @@ function refuseComplex(
   place: FunctionPlace,
   complexity: number,
   earlier: readonly Refusal[],
-  night: string,
+  night: Night,
 ): Refusal {
   const why =
     `The complexity of ${placeName({ file, function: place.name })} is ${complexity}. ` +
@@ -184,12 +220,12 @@ function toRenovation(
   surveyed: SurveyedFile,
   place: FunctionPlace,
   issues: readonly SonarIssue[],
-  night: string,
+  night: Night,
 ): Renovation {
   const { file } = surveyed;
   const bugs = surveyed.waysIn.filter((bug) => isInside(bug, place));
   const unit = {
-    id: `function-${digest(night, file, place.name, place.startLine)}`,
+    id: `function-${digest(night.id, file, place.name, place.startLine)}`,
     kind: 'renovate' as const,
     file,
     function: place.name,
@@ -207,23 +243,28 @@ function inOrder<T extends Readonly<{ unit: PlannableJob }>>(units: readonly T[]
   );
 }
 
-/** Up to four holes of one function in each job, nearest lines together. */
-function wireJobs(holes: readonly WayIn[], { file, text }: SurveyedFile, night: string): PlannedJob[] {
-  const perFunction = Map.groupBy(holes, (hole) => JSON.stringify([hole.function?.name, hole.function?.startLine]));
+/** The holes of one function go together, nearest lines first. */
+function wireJobs(holes: readonly WayIn[], { file, text }: SurveyedFile, night: Night): PlannedJob[] {
+  const fileHash = hashText(text);
+  return inShares(holes, night.holesPerJob).map((bugs) =>
+    plannedJob({ file, function: bugs[0]?.function?.name ?? null, fileHash, bugs, harmless: [] }, night),
+  );
+}
+
+/** Shares of at most `size` bugs, each from one function. */
+function inShares(bugs: readonly WayIn[], size: number): WayIn[][] {
+  const perFunction = Map.groupBy(bugs, (bug) => JSON.stringify([bug.function?.name, bug.function?.startLine]));
   return [...perFunction.values()].flatMap((group) => {
     const sorted = group.toSorted((a, b) => a.start - b.start);
-    const starts = sorted.map((_, index) => index).filter((index) => index % HOLES_PER_JOB === 0);
-    return starts.map((start) => {
-      const bugs = sorted.slice(start, start + HOLES_PER_JOB);
-      return plannedJob({ file, function: bugs[0]?.function?.name ?? null, fileHash: hashText(text), bugs, harmless: [] }, night);
-    });
+    const starts = sorted.map((_, index) => index).filter((index) => index % size === 0);
+    return starts.map((start) => sorted.slice(start, start + size));
   });
 }
 
 function renovateJob(
   { surveyed, place, bugs, issues }: Omit<Renovation, 'unit'>,
   harmless: readonly string[],
-  night: string,
+  night: Night,
 ): PlannedJob[] {
   const [issue, ...later] = issues;
   const { file, text } = surveyed;
@@ -235,13 +276,15 @@ function renovateJob(
  * The id says what the job is about, so planning twice gives the same job. It also holds the night, because an
  * earlier night's branch, pull request and Tirion session of the same name must not be taken for this one's.
  */
-function plannedJob(payload: JobPayload, night: string): PlannedJob {
-  const { file, function: name, bugs, issue } = payload;
+function plannedJob(payload: JobPayload, night: Night): PlannedJob {
+  const { file, function: name, bugs, issue, doubted } = payload;
   const kind = issue === undefined ? 'wire' : 'renovate';
-  const about = issue === undefined ? bugs.map(({ key }) => key) : [issue.key];
+  const keys = bugs.map(({ key }) => key);
+  const wanted = doubted === undefined ? keys : ['second opinion', ...keys];
+  const about = issue === undefined ? wanted : [issue.key];
   const place = (name ?? '').replaceAll(/\W+/g, '-').replaceAll(/^-+|-+$/g, '').slice(0, 40);
   const line = issue?.line ?? bugs[0]?.line ?? 0;
-  const id = `${kind}-${place === '' ? 'code' : place}-${line}-${digest(night, file, name, ...about)}`;
+  const id = `${kind}-${place === '' ? 'code' : place}-${line}-${digest(night.id, file, name, ...about)}`;
   return { id, kind, title: titleOf(payload), payload };
 }
 

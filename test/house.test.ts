@@ -8,6 +8,7 @@ import {
   ALARM_COMMENT,
   House,
   alarmFile,
+  alarmThatFailed,
   changes,
   commit,
   enforce,
@@ -111,6 +112,36 @@ test('a house that belongs to another target is refused', async (t) => {
   const { target, house } = makeTarget(t);
   await house.prepare(target);
   await assert.rejects(house.prepare(makeTarget(t).target), /another target/);
+});
+
+test('locks that a cut-off git command left are removed, and nothing outside the crew\'s own clone is touched', async (t) => {
+  const { target, house } = makeTarget(t);
+  assert.deepEqual(await house.removeStaleLocks(0), [], 'there is no clone yet');
+  await house.prepare(target);
+  const workbench = await house.openWorkbench('job-1');
+  const own = ['index.lock', 'packed-refs.lock', 'refs/heads/main.lock'].map((name) => join(house.path, '.git', name));
+  own.push(join(workbench.gitDir, 'index.lock'));
+  const others = [join(target, '.git/index.lock'), join(workbench.path, 'lib/door.lock'), join(house.path, 'yarn.lock')];
+  for (const file of [...own, ...others]) writeFileSync(file, '');
+  symlinkSync(join(target, '.git'), join(house.path, '.git', 'elsewhere'));
+  await assert.rejects(commit(workbench, 'Blocked'), /index\.lock/);
+
+  assert.equal((await house.removeStaleLocks(10)).length, own.length);
+  assert.deepEqual(own.filter((file) => existsSync(file)), []);
+  assert.deepEqual(others.filter((file) => !existsSync(file)), []);
+  assert.ok(await commit(workbench, 'Add a lock to the door'));
+});
+
+test('a lock that a git command still holds or renews is left alone', async (t) => {
+  const { target, house } = makeTarget(t);
+  await house.prepare(target);
+  const [finished, renewed] = ['index.lock', 'config.lock'].map((name) => join(house.path, '.git', name)) as [string, string];
+  for (const file of [finished, renewed]) writeFileSync(file, '');
+  const removing = house.removeStaleLocks(200);
+  rmSync(finished);
+  writeFileSync(renewed, 'a newer command');
+  assert.deepEqual(await removing, []);
+  assert.ok(existsSync(renewed));
 });
 
 test('opening a workbench twice keeps the work', async (t) => {
@@ -365,6 +396,15 @@ test('an alarm without a usable name or place is refused', async (t) => {
     await assert.rejects(alarmFile(workbench, name), /cannot be the name/);
   }
   await assert.rejects(alarmFile(workbenchWith(t, { 'lib/a.js': '\n' }), 'alarm'), /no test files/);
+});
+
+test('the alarm file that failed is known by a place in it, and only when the crew wrote it', async (t) => {
+  const files = { 'test/alarm.add.js': `${ALARM_COMMENT}\n`, 'test/alarm.old.js': '// Not from the crew.\n' };
+  const workbench = workbenchWith(t, files);
+  const failed = (output: string): Promise<string | undefined> => alarmThatFailed(workbench, output);
+  assert.equal(await failed('at Context.<anonymous> (/night/copy-1/test/alarm.add.js:12:3)'), 'test/alarm.add.js');
+  assert.equal(await failed('PASS test/alarm.add.js\nat test/add.test.js:3:1'), undefined);
+  assert.equal(await failed('at test/alarm.old.js:1:1'), undefined);
 });
 
 test('the supported versions of Node come from the branch point', async (t) => {
