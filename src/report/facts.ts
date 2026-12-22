@@ -145,12 +145,14 @@ export type NightFacts = Readonly<{
     clockedOut: boolean;
   }>;
   unattendedMs: Known<number>;
+  /** Every place for a bug counts once: `planted` is always `caught` and `missedBefore` together. */
   bugs: Readonly<{
+    /** Bugs planted in the first look at each file. */
     planted: number;
-    /** Includes `timedOut`, because a test run that hangs is noticed. */
+    /** How many of `planted` the tests caught. Includes `timedOut`, because a test run that hangs is noticed. */
     caught: number;
     timedOut: number;
-    /** How many of `planted` were planted in a later look at a file. */
+    /** Bugs planted in any later look, at a function or at the whole file. None of them is in `planted`. */
     plantedAgain: number;
     /** Holes found by the first look at each file. */
     missedBefore: Known<number>;
@@ -414,6 +416,8 @@ type Survey = Readonly<{
   endedAt: string;
   /** How many of its bugs the ledger already knew when it started. */
   alreadyKnown: number;
+  /** True when an earlier try was given up and this one started from scratch. */
+  isFresh: boolean;
   planted: number;
   /** The keys of all bugs that it missed. Null in a ledger from before the crew wrote them down. */
   missed: readonly string[] | null;
@@ -443,12 +447,37 @@ function functionLooks(events: Events): FunctionLook[] {
   });
 }
 
-/** How many bugs the looks at single functions planted. One that was killed and started again counts once. */
-function plantedInFunctions(events: Events): number {
-  const starts = Map.groupBy(ofKind(events, 'look-started').map(dataOf), (data) => textIn(data, 'renovation'));
-  return [...starts.values()].reduce((sum, [first = {}]) => {
-    return sum + (numberIn(first, 'waysIn') ?? 0) - (numberIn(first, 'alreadyKnown') ?? 0);
-  }, 0);
+/**
+ * The break-ins of the first look at each file. The ledger keeps break-ins in
+ * the order in which they were planted, so once a file has been surveyed, all
+ * that follow in it belong to a later look.
+ */
+function plantedFirst(events: Events, surveys: readonly Survey[], breakIns: readonly BreakIn[]): BreakIn[] {
+  const laterFrom = laterStarts(events, surveys);
+  const early = breakIns.filter(({ file }, index) => index < (laterFrom.get(file) ?? Infinity));
+  const bySurvey = Map.groupBy(early, ({ file }) => surveys.find(({ files }) => files.includes(file)));
+  return [...bySurvey].flatMap(([survey, own]) => {
+    if (survey === undefined) return own;
+    // The bugs of a try that was given up come first. The first real shift logged a later look only as a note, and its bugs come last.
+    return survey.isFresh ? own.slice(-survey.planted) : own.slice(0, survey.planted);
+  });
+}
+
+/** For each file that was looked at again, how many break-ins the ledger held when that began. */
+function laterStarts(events: Events, surveys: readonly Survey[]): Map<string, number> {
+  const laterFrom = new Map<string, number>();
+  for (const event of events.filter(({ kind }) => kind === 'survey-started' || kind === 'look-started')) {
+    const data = dataOf(event);
+    const before = surveys.filter(({ end }) => end < event.id);
+    // An older ledger does not give the number, but its surveys say how many bugs each of them planted.
+    const start =
+      numberIn(data, 'breakInsBefore') ?? before.reduce((sum, { planted, alreadyKnown }) => sum + planted - alreadyKnown, 0);
+    for (const file of [...textsIn(data, 'files'), textIn(data, 'file') ?? '']) {
+      const isLater = before.some(({ files }) => files.includes(file));
+      if (isLater && !laterFrom.has(file)) laterFrom.set(file, start);
+    }
+  }
+  return laterFrom;
 }
 
 function lastLookOf(events: Events): LastLook | null {
@@ -478,9 +507,10 @@ function finishedSurveys(events: Events): Survey[] {
       (event) => event.id > since && event.id < finish.id && JSON.stringify(filesOf(event)) === name,
     );
     const start = tries.findLast((event) => knownAt(event) === 0) ?? tries[0] ?? last;
+    const isFresh = start !== (tries[0] ?? last);
     const planted = numberIn(dataOf(finish), 'planted') ?? 0;
     const missed = Array.isArray(dataOf(finish)['missed']) ? textsIn(dataOf(finish), 'missed') : null;
-    return [{ files, start: start.id, end: finish.id, endedAt: finish.time, alreadyKnown: knownAt(start), planted, missed }];
+    return [{ files, start: start.id, end: finish.id, endedAt: finish.time, alreadyKnown: knownAt(start), isFresh, planted, missed }];
   });
 }
 
@@ -491,12 +521,13 @@ function finishedSurveys(events: Events): Survey[] {
  */
 class Looks {
   readonly unfinished: boolean;
+  /** What the first look at each file planted. */
+  readonly first: readonly BreakIn[];
   readonly #byFile = new Map<string, Survey[]>();
   /** The looks at single functions since the newest survey of the file. */
   readonly #functions = new Map<string, FunctionLook[]>();
   /** The keys of the bugs that the newest looks missed, for each file that a survey has finished. */
   readonly #missed = new Map<string, Set<string>>();
-  #plantedAgain: number;
 
   constructor(events: Events, breakIns: readonly BreakIn[]) {
     const fileOf = new Map<string | null, string>(breakIns.map((breakIn) => [breakIn.key, breakIn.file]));
@@ -504,8 +535,9 @@ class Looks {
       const key = textIn(dataOf(event), 'key') ?? '';
       return { id: event.id, key, file: fileOf.get(key) };
     });
-    this.#plantedAgain = plantedInFunctions(events);
-    const looks = [...finishedSurveys(events), ...functionLooks(events)].toSorted((a, b) => a.end - b.end);
+    const surveys = finishedSurveys(events);
+    this.first = plantedFirst(events, surveys, breakIns);
+    const looks = [...surveys, ...functionLooks(events)].toSorted((a, b) => a.end - b.end);
     for (const look of looks) {
       if ('replaces' in look) {
         this.#lookAtFunction(look);
@@ -517,8 +549,6 @@ class Looks {
       const files = [...new Set(look.files)].filter(
         (file) => look.missed !== null || !this.#byFile.has(file) || look.alreadyKnown === 0 || foundIn.some((hole) => hole.file === file),
       );
-      const allSeenBefore = files.length > 0 && files.every((file) => this.#byFile.has(file));
-      if (allSeenBefore) this.#plantedAgain += look.planted - look.alreadyKnown;
       for (const file of files) {
         this.#byFile.set(file, [...this.#of(file), look]);
         this.#missed.set(file, new Set(missed.filter((key) => fileOf.get(key) === file)));
@@ -531,10 +561,6 @@ class Looks {
 
   #of(file: string): Survey[] {
     return this.#byFile.get(file) ?? [];
-  }
-
-  get plantedAgain(): number {
-    return this.#plantedAgain;
   }
 
   /** Which look at the file an event belongs to. Null when that survey was given up and started afresh. */
@@ -655,17 +681,18 @@ function alarmsOf(events: Events, jobs: readonly JobFacts[]): Map<string, Alarm>
 }
 
 function bugCounts(breakIns: readonly BreakIn[], holes: readonly Hole[], looks: Looks): NightFacts['bugs'] {
-  const planted = breakIns.length;
+  const { first } = looks;
+  const missedFirst = new Set(first.filter(({ verdict }) => verdict === 'got-away').map(({ key }) => key));
   const wired = holes.filter(setsOffAlarm);
-  const firstWired = wired.filter((hole) => hole.look === 0).length;
+  const firstWired = wired.filter(({ key }) => missedFirst.has(key)).length;
   const count = (value: number): Known<number> =>
-    planted === 0 ? unknown('No bug was planted, so nothing is known about the tests.') : known(value);
+    breakIns.length === 0 ? unknown('No bug was planted, so nothing is known about the tests.') : known(value);
   return {
-    planted,
-    caught: planted - holes.length,
-    timedOut: breakIns.filter((breakIn) => breakIn.verdict === 'timed-out').length,
-    plantedAgain: looks.plantedAgain,
-    missedBefore: count(holes.filter((hole) => hole.look === 0).length),
+    planted: first.length,
+    caught: first.length - missedFirst.size,
+    timedOut: first.filter(({ verdict }) => verdict === 'timed-out').length,
+    plantedAgain: breakIns.length - first.length,
+    missedBefore: count(missedFirst.size),
     wired: firstWired,
     wiredLater: wired.length - firstWired,
     missedNow: count(holes.filter((hole) => hole.open).length),

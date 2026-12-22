@@ -48,11 +48,11 @@ test('a sentence with an invented number is replaced by the template, and the pa
   const editor: Editor = () =>
     Promise.resolve({
       headline: 'Doors rattled in 9 places',
-      paragraphs: ['The crew planted 150 bugs. It also saved 4,321 kittens. Nobody was hurt.'],
+      paragraphs: ['The crew planted 104 bugs. It also saved 4,321 kittens. Nobody was hurt.'],
     });
   const { html, markdown } = await print(night, editor);
   assert.match(html, /<h2>Doors rattled in 9 places<\/h2>/);
-  assert.match(html, /<p>The crew planted 150 bugs\. The crew planted 150 small bugs \(46 .+ go unnoticed\. Nobody was hurt\.<\/p>/);
+  assert.match(html, /<p>The crew planted 104 bugs\. The crew planted 104 small bugs; the tests .+ go unnoticed\. Nobody was hurt\.<\/p>/);
   assert.doesNotMatch(html + markdown, /4,321|kittens/);
   assert.match(section(html, 'corrections'), /The Night Editor wrote 1 sentence with a number nobody could source\. Cut\./);
 });
@@ -341,6 +341,28 @@ test('an alarm names its test, the suspect passes the whole suite by number, and
   const older = await printed([undefined, undefined]);
   assert.match(section(older, 'blotter'), /walked past the whole test suite\. Alarm fitted at 22:20: the test that catches it is in/);
   assert.match(section(older, 'weather'), /left out, because the ledger does not record SonarQube&#39;s total\./);
+});
+
+test('what a later look planted is in the shift notes and nowhere else', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], [{ key: 'a' }, { key: 'b' }], 53);
+  assert.doesNotMatch((await print(night)).html, /Planted again/);
+  surveyFiles(night, ['23:01', '23:02'], ['lib/door.js'], [{ key: 'c' }], 76);
+
+  let told: EditorFacts = {};
+  const { html, markdown, bulletin } = await print(night, (facts) => {
+    told = facts;
+    return Promise.reject(new Error('no copy'));
+  });
+  assert.deepEqual([told['bugs planted'], told['bugs the tests caught'], told['bugs the tests missed before the night']], [55, 53, 2]);
+  assert.match(section(html, 'notes'), /Planted again to check77/);
+  assert.match(html, /<dt>Bugs planted<\/dt><dd>55<\/dd>/);
+  assert.match(html, /The crew planted 55 small bugs; the tests missed 2 before the night/);
+  assert.match(markdown, /55 planted, 2 missed before the night, 1 missed now\./);
+  assert.match(bulletin, /It planted 55 small bugs\. Your tests missed 2 before the night, and miss 1 now\./);
+  const text = html.replace(/<style>[\s\S]*<\/style>|<svg[\s\S]*<\/svg>|Planted again to check.*/g, '').replace(/<[^>]+>/g, '');
+  assert.doesNotMatch(text + markdown + bulletin, /\b(?:77|132)\b/);
 });
 
 test('the page says when the later looks were', async (t) => {

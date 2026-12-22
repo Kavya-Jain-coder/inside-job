@@ -20,19 +20,18 @@ export function leadTemplate({ bugs, holes }: NightFacts): Template {
     };
   }
   const missed = bugs.missedBefore.value;
-  const again = bugs.plantedAgain === 0 ? '' : ` (${figure(bugs.plantedAgain)} of them in a later look at the same files)`;
   if (missed === 0) {
     return {
       headline: `Burglar finds every door shut, then gets in ${times(holes.length)} on a later round`,
       sentence:
-        `The crew planted ${count(planted, 'small bug')}${again}; the tests missed none in the first look, ` +
+        `The crew planted ${count(planted, 'small bug')}; the tests missed none in the first look, ` +
         `and ${figure(bugs.missedNow.value)} would go unnoticed now.`,
     };
   }
   return {
     headline: `Burglar gets in ${times(missed)}; ${doors(missed, wired)}`,
     sentence:
-      `The crew planted ${count(planted, 'small bug')}${again}; the tests missed ${figure(missed)} before the night, ` +
+      `The crew planted ${count(planted, 'small bug')}; the tests missed ${figure(missed)} before the night, ` +
       `${figure(wired)} of those now set off an alarm, and ${figure(bugs.missedNow.value)} would still go unnoticed.`,
   };
 }
@@ -328,6 +327,7 @@ export function shiftNotes(facts: NightFacts, clock: Clock): Note[] {
     { name: 'Jobs never started', value: figure(facts.jobsNeverStarted) },
     ...earlierNote(facts),
     { name: 'Bugs that hung the tests', value: `${figure(bugs.timedOut)}${bugs.timedOut === 0 ? '' : ', counted as caught'}` },
+    ...(bugs.plantedAgain === 0 ? [] : [{ name: 'Planted again to check', value: figure(bugs.plantedAgain) }]),
     ...(bugs.wiredLater === 0 ? [] : [{ name: 'Alarms for holes found later', value: figure(bugs.wiredLater) }]),
   ];
 }
