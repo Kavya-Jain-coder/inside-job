@@ -52,10 +52,10 @@ export class JobLease {
   }
 
   /** Call this only while `lockOut` keeps other crews out. Waits for any holder but an earlier boot of this night. */
-  async take(renewEveryMs: number, stop: AbortSignal): Promise<void> {
+  async take(renewEveryMs: number, isOver: () => boolean): Promise<void> {
     this.#takeOver();
     while (!this.#lease()) {
-      if (stop.aborted) throw new ShiftOver();
+      if (isOver()) throw new ShiftOver();
       await sleep(TRY_AGAIN_MS);
     }
     this.#timer = setInterval(() => this.#renew(), renewEveryMs);

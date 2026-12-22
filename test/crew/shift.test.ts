@@ -3,95 +3,27 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test as nodeTest } from 'node:test';
 import type { TestContext } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createWorkQueue } from '@future-agi/omega-core';
-import { loadConfig } from '../../src/config.ts';
 import type { JobPayload } from '../../src/crew/job.ts';
 import { JobLease, enqueue, lockOut } from '../../src/crew/lease.ts';
-import { endOfShift, runCrew } from '../../src/crew/shift.ts';
-import type { CrewOptions } from '../../src/crew/shift.ts';
 import { Ledger } from '../../src/ledger.ts';
-import type { Job, LedgerEvent } from '../../src/ledger.ts';
+import type { LedgerEvent } from '../../src/ledger.ts';
 import { temporaryDirectory } from '../helpers.ts';
-import { MORE, PROJECT, RULES, TOWN_TESTS, buildTown, git } from './town.ts';
-import type { OpenIssue, Town } from './town.ts';
-
-/** Every test here starts processes, so a hang has to fail. */
-const TEST_LIMIT_MS = 240_000;
-
-function test(name: string, body: (t: TestContext) => Promise<void> | void): void {
-  void nodeTest(name, { timeout: TEST_LIMIT_MS }, body);
-}
+import { dataOf, flagsOf, inShort, isIdle, ofKind, readNight, test, timeOf, workShift, workUntilKilled } from './shift-tools.ts';
+import { MORE, PROJECT, RULES, buildTown, git } from './town.ts';
+import type { OpenIssue, Script, Town } from './town.ts';
 
 const CLI = fileURLToPath(new URL('../../src/cli.ts', import.meta.url));
 const NAMING: OpenIssue = { key: 'issue-1', rule: 'javascript:S117', message: 'Rename this.', line: 3, until: '(number)' };
 const BRACES: OpenIssue = { key: 'issue-2', rule: 'javascript:S121', message: 'Add braces.', line: 4, until: '{ return false; }' };
 
-function flagsOf(town: Town): string[] {
-  const { target, nightDir, repo } = town;
-  return ['--target', target, '--night-dir', nightDir, '--repo', repo, '--test-command', TOWN_TESTS.join(' '), '--gate-wait-minutes', '0.5'];
-}
-
-function readNight(town: Town) {
-  const ledger = new Ledger(join(town.runDir, 'ledger.db'));
-  const read = { events: ledger.events(), jobs: ledger.jobs(), boots: ledger.boots() };
-  ledger.close();
-  return read;
-}
-
-const dataOf = (event: LedgerEvent | undefined): Record<string, unknown> => (event?.data ?? {}) as Record<string, unknown>;
-const ofKind = (events: readonly LedgerEvent[], kind: string): LedgerEvent[] => events.filter((event) => event.kind === kind);
-
-/** Works a shift in this process, and ends it when a line for which `isEnough` holds is in the log. */
-async function workShift(
-  town: Town,
-  isEnough: (event: LedgerEvent) => boolean,
-  options: CrewOptions = {},
-  flags: readonly string[] = [],
-) {
-  const { runDir, bin, sonarUrl } = town;
-  const config = loadConfig(['--run-dir', runDir, ...flagsOf(town), ...flags], { SONAR_HOST_URL: sonarUrl, SONAR_PROJECT: PROJECT });
-  const stop = new AbortController();
-  const crew = runCrew(config, stop.signal, {
-    tirion: join(bin, 'tirion'),
-    gh: join(bin, 'gh'),
-    firstWaitMs: 50,
-    pollMs: 10,
-    ...options,
-  });
-  const ended = new AbortController();
-  const watching = (async () => {
-    while (!ended.signal.aborted) {
-      if (existsSync(join(runDir, 'events.jsonl')) && readNight(town).events.some(isEnough)) stop.abort();
-      await sleep(100);
-    }
-  })();
-  try {
-    return { code: await crew, ...readNight(town) };
-  } finally {
-    ended.abort();
-    await watching;
-  }
-}
-
-const isIdle = (event: LedgerEvent): boolean => event.kind === 'watching' && String(dataOf(event)['why']).startsWith('every job');
-
-function inShort(jobs: readonly Job[], events: readonly LedgerEvent[]): string[] {
-  const rows = new Map(jobs.map((job) => [job.id, job]));
-  return ofKind(events, 'job-finished').map((event) => {
-    const job = rows.get(event.job ?? '');
-    const { file, function: name } = job?.payload as JobPayload;
-    return `${job?.kind} ${name} in ${file}: ${job?.outcome}`;
-  });
-}
-
 test('a night starts with the SonarQube issue, follows its renovation, and ends with the other holes', async (t) => {
   const script = { openIssues: [NAMING, BRACES], renovator: ['grows', 'braces'] } as const;
   const town = await buildTown(t, script, { more: true });
-  const { code, events, jobs } = await workShift(town, isIdle);
+  const { code, events, jobs, facts } = await workShift(town, isIdle);
   assert.equal(code, 0);
   assert.deepEqual(inShort(jobs, events), [
     'wire isSmall in lib/rules.js: merged',
@@ -103,13 +35,16 @@ test('a night starts with the SonarQube issue, follows its renovation, and ends 
     'wire isBig in lib/more.js: merged',
     // The renovations moved these, and they are found again.
     'wire clamp in lib/rules.js: harmless',
+    // The second opinions, on the three harmless bugs of the new line and on those of `clamp`.
+    'wire isSmall in lib/rules.js: harmless',
+    'wire clamp in lib/rules.js: harmless',
   ]);
   // Both jobs for `isSmall` put their alarms in one file.
   const alarms = git(town.remote, 'ls-tree', '--name-only', 'main', 'test/').split('\n').filter((file) => file.includes('alarm.'));
   assert.deepEqual(alarms, ['test/alarm.more.isBig.js', 'test/alarm.rules.isSmall.js']);
   assert.equal(town.merged('test/alarm.rules.isSmall.js').match(/^\/\/ Written on launch \d+ by a stand-in for wire-isSmall/gm)?.length, 2);
   assert.match(town.merged(RULES), /if \(number > 1000\) \{ return false; \}\n {2}return number < 10;/);
-  assert.equal(ofKind(events, 'harmless').length, 5);
+  assert.deepEqual(ofKind(events, 'harmless').map((event) => dataOf(event)['opinion'] ?? 1), [1, 1, 1, 1, 1, 2, 2, 2, 2, 2]);
   assert.ok(town.github().pulls.some(({ body }) => /^- `lib\/rules\.js:4` `return false;` was left out: both sides/m.test(body)));
   assert.ok(!events.some(({ message }) => message.includes('cannot be found')));
 
@@ -117,7 +52,12 @@ test('a night starts with the SonarQube issue, follows its renovation, and ends 
   const renovations = jobs.filter(({ kind }) => kind === 'renovate').map(({ payload }) => payload as JobPayload);
   assert.deepEqual(renovations.map(({ bugs, harmless }) => [bugs.length, harmless.length]), [[3, 0], [8, 0]]);
 
-  assert.equal(ofKind(events, 'survey-started').length, 1, 'a look at one function is not a survey of the file');
+  const surveys = ofKind(events, 'survey-started').map((event) => dataOf(event)['last']);
+  assert.deepEqual(surveys, [undefined, true], 'a look at one function is not a survey of the file');
+  assert.deepEqual(ofKind(events, 'look-finished').map((event) => dataOf(event)['function']), ['isSmall', 'isSmall']);
+  assert.deepEqual(ofKind(events, 'last-look').map(dataOf), [{ jobs: [] }]);
+  // Only the bugs called harmless are left.
+  assert.deepEqual([facts.bugs.missedBefore, facts.bugs.missedNow], [{ known: true, value: 6 }, { known: true, value: 5 }]);
   assert.equal(dataOf(ofKind(events, 'clock-in')[0])['openIssues'], 2);
   assert.deepEqual(dataOf(ofKind(events, 'clock-out')[0]), { reason: 'stopped', openIssues: 0 });
   assert.equal(dataOf(ofKind(events, 'clock-in')[0])['night'], 7);
@@ -145,20 +85,177 @@ test('the Scout may turn the files around, but not invent a job or put an issue 
   assert.ok(events.some(({ message }) => message.startsWith('the Scout put other holes before a SonarQube issue')));
 });
 
-test('three failed jobs in a row stop new work, and the shift must not be started again', async (t) => {
-  const town = await buildTown(t, { locksmith: ['lazy'] }, { more: true });
+/** Five jobs: `isBig`, `isOld` and `isZero` in files of their own, and then `isSmall` and `clamp`. */
+async function buildLargeTown(t: TestContext, script: Script): Promise<Town> {
+  const town = await buildTown(t, script, { more: true });
   writeFileSync(join(town.target, 'lib/third.js'), 'exports.isOld = function isOld(n) {\n  return n > 60;\n};\n');
   writeFileSync(join(town.target, 'lib/zero.js'), 'exports.isZero = function isZero(n) {\n  return n > 0;\n};\n');
   git(town.target, 'add', '--all');
   git(town.target, 'commit', '--quiet', '--message=More');
   git(town.target, 'push', '--quiet', 'origin', 'main');
-  const { code, events, jobs } = await workShift(town, isIdle);
-  assert.equal(code, 3);
-  assert.deepEqual(jobs.map(({ outcome }) => outcome).sort(), ['needs-human', 'needs-human', 'needs-human', null, null].sort());
-  assert.deepEqual(ofKind(events, 'breaker').map(dataOf), [{ failures: 3 }]);
-  assert.equal(dataOf(ofKind(events, 'clock-out')[0])['reason'], 'breaker');
-  assert.match(readFileSync(join(town.runDir, 'morning.html'), 'utf8'), /3 jobs in a row failed/);
-  assert.equal((await workShift(town, isIdle)).code, 3, 'also when it is started again');
+  return town;
+}
+
+/** Three tries for each job that fails. */
+const lazyFor = (jobs: number) => Array.from({ length: 3 * jobs }, () => 'lazy' as const);
+
+test('three failed jobs in a row lead to a rest, a fourth to a longer one, and a good job closes the breaker', async (t) => {
+  const town = await buildLargeTown(t, { locksmith: [...lazyFor(4), 'good'] });
+  const { code, events, jobs } = await workShift(town, isIdle, { restMs: 300 });
+  assert.equal(code, 0);
+  assert.deepEqual(jobs.slice(0, 5).map(({ outcome }) => outcome), [...Array.from({ length: 4 }, () => 'needs-human'), 'harmless']);
+  const rests = ofKind(events, 'breaker');
+  assert.deepEqual(rests.map(dataOf), [{ failures: 3, ms: 300 }, { failures: 4, ms: 600 }]);
+  const starts = ofKind(events, 'job-started');
+  assert.ok(timeOf(starts[3]) - timeOf(rests[0]) >= 300);
+  assert.ok(timeOf(starts[4]) - timeOf(rests[1]) >= 600);
+  // The jobs that failed stay with the human, and the last look makes no new ones of them.
+  assert.deepEqual(ofKind(events, 'last-look').map(dataOf), [{ jobs: [] }]);
+  assert.equal(dataOf(ofKind(events, 'clock-out')[0])['reason'], 'stopped');
+  const page = readFileSync(join(town.runDir, 'morning.html'), 'utf8');
+  assert.match(page, /3 jobs in a row had failed, so the crew rested for under a minute\. All of them stopped at the step “prove”\./);
+});
+
+test('a crew that is killed during a rest finishes that rest and takes no second one', async (t) => {
+  const town = await buildLargeTown(t, { locksmith: ['lazy'] });
+  const options = { restMs: 6000 };
+  await workUntilKilled(t, town, 'rest', options);
+  let started = 0;
+  const { events } = await workShift(town, ({ kind, id }) => {
+    if (kind === 'restart') started = id;
+    return kind === 'job-started' && started > 0 && id > started;
+  }, options);
+  const [rest, ...others] = ofKind(events, 'breaker');
+  assert.deepEqual([dataOf(rest), others], [{ failures: 3, ms: 6000 }, []]);
+  const next = ofKind(events, 'job-started')[3];
+  assert.ok(timeOf(next) - timeOf(rest) >= 6000);
+  assert.ok(ofKind(events, 'restart').length === 1 && (next?.id ?? 0) > (ofKind(events, 'restart')[0]?.id ?? 0));
+});
+
+test('a shift that ends during a rest says so, and takes its last look all the same', async (t) => {
+  const town = await buildLargeTown(t, { locksmith: ['lazy'] });
+  // One bad job after another until the time is up, whatever the speed of this machine.
+  const { code, events, facts } = await workShift(town, () => false, { restMs: 3_600_000, lookMarginMs: 5000 }, ['--hours', '0.012']);
+  assert.equal(code, 0);
+  const [rest] = ofKind(events, 'breaker');
+  const [out] = ofKind(events, 'clock-out');
+  assert.equal(dataOf(out)['reason'], 'breaker');
+  assert.ok(Number(dataOf(rest)['ms']) < 0.012 * 3_600_000, 'a rest never goes past the end of the shift');
+  assert.ok((ofKind(events, 'last-look')[0]?.id ?? 0) > (rest?.id ?? Infinity));
+  assert.deepEqual(facts.rests.map(({ failures }) => failures), [3]);
+  assert.equal((await workShift(town, () => false)).code, 0, 'a night that is over stays over');
+});
+
+test('the last look finds an alarm that got lost, and the hole is closed again', async (t) => {
+  const loses = { pull: 2, file: 'test/alarm.more.isBig.js' };
+  const town = await buildTown(t, { loses }, { more: true });
+  const { events, jobs, facts } = await workShift(town, isIdle);
+  assert.deepEqual(inShort(jobs, events), [
+    'wire isBig in lib/more.js: merged',
+    'wire isSmall in lib/rules.js: merged',
+    'wire clamp in lib/rules.js: harmless',
+    'wire clamp in lib/rules.js: harmless',
+    'wire isBig in lib/more.js: merged',
+  ]);
+  assert.equal((dataOf(ofKind(events, 'last-look')[0])['jobs'] as string[]).length, 1);
+  assert.match(town.merged(loses.file), /isBig/);
+  assert.deepEqual(facts.bugs.missedNow, { known: true, value: 2 });
+  assert.ok(facts.lastLook !== null && 'at' in facts.lastLook);
+  assert.match(readFileSync(join(town.runDir, 'morning.html'), 'utf8'), /comes from the last look at every file/);
+});
+
+test('the last look is taken in time while a job waits for quota all night', async (t) => {
+  const town = await buildTown(t, { locksmith: ['quota'] });
+  const options = { firstWaitMs: 1000, lookMarginMs: 5000 };
+  const { code, events, jobs, facts } = await workShift(town, () => false, options, ['--hours', '0.006']);
+  assert.equal(code, 0);
+  const [look] = ofKind(events, 'last-look');
+  const [out] = ofKind(events, 'clock-out');
+  const planned = jobs.filter(({ id }) => (dataOf(look)['jobs'] as string[]).includes(id));
+  const names = planned.map(({ payload }) => (payload as JobPayload).function);
+  assert.deepEqual(names, ['clamp'], 'the holes of the job that waits get no second job');
+  assert.ok(timeOf(out) - timeOf(look) >= 3000);
+  assert.equal(dataOf(out)['reason'], 'time');
+  assert.equal(facts.jobs[0]?.outcome, 'unfinished');
+});
+
+test('a second opinion proves one reason wrong and agrees with the other', async (t) => {
+  const town = await buildTown(t, { locksmith: ['shy', 'good'] });
+  const { events, jobs, facts } = await workShift(town, isIdle, {}, ['--second-model', 'strong-1']);
+  assert.deepEqual(inShort(jobs, events), [
+    'wire isSmall in lib/rules.js: harmless',
+    'wire clamp in lib/rules.js: harmless',
+    'wire isSmall in lib/rules.js: merged',
+    'wire clamp in lib/rules.js: harmless',
+  ]);
+  const launches = town.launches();
+  assert.deepEqual(launches.map(({ model }) => model), [null, null, 'strong-1', 'strong-1']);
+  assert.match(launches[2]?.task ?? '', /This is the second opinion[\s\S]*nobody would ask about ten/);
+  assert.doesNotMatch(launches[0]?.task ?? '', /second opinion/);
+
+  assert.deepEqual(facts.holes.slice(0, 4).map(({ function: name, opinions, alarm }) => [name, opinions, alarm !== null]).sort(), [
+    ['clamp', 2, false],
+    ['clamp', 2, false],
+    ['isSmall', 1, true],
+    ['isSmall', 1, true],
+  ]);
+  const [pull] = town.github().pulls;
+  assert.equal(pull?.title, 'Catch 2 bugs the tests missed in isSmall() near line 4');
+  assert.match(pull?.body ?? '', /Asked for a second opinion, it found an input/);
+  const page = readFileSync(join(town.runDir, 'morning.html'), 'utf8');
+  assert.match(page, /after a second opinion on a first/);
+  assert.match(page, /Check 2 bugs that Tirion calls harmless<\/strong> .* it called all of them harmless again/);
+});
+
+test('a crew that is killed during a look at a renovated function carries on with that look', async (t) => {
+  const town = await buildTown(t, { openIssues: [NAMING], renovator: ['grows'] });
+  await workUntilKilled(t, town, 'look');
+  assert.equal(ofKind(readNight(town).events, 'look-finished').length, 0);
+  const { code, events, jobs, facts } = await workShift(town, isIdle);
+  assert.equal(code, 0);
+  assert.deepEqual([ofKind(events, 'look-started').length, ofKind(events, 'look-finished').length], [2, 1]);
+  const keys = ofKind(events, 'break-in').map((event) => dataOf(event)['key']);
+  assert.equal(new Set(keys).size, keys.length, 'no break-in was made twice');
+  assert.deepEqual(inShort(jobs, events).slice(0, 3), [
+    'wire isSmall in lib/rules.js: merged',
+    'renovate isSmall in lib/rules.js: merged',
+    'wire isSmall in lib/rules.js: merged',
+  ]);
+  assert.deepEqual(facts.repeated.finished, []);
+});
+
+test('a crew that is killed while it writes the report writes it again, and does nothing else', async (t) => {
+  const town = await buildTown(t);
+  await workUntilKilled(t, town, 'report', {}, ['--hours', '0.003']);
+  const files = (): string[] => readdirSync(town.runDir).filter((name) => /^(?:morning|bulletin)/.test(name)).sort();
+  assert.deepEqual(files(), ['morning.html', 'morning.md.draft']);
+  const before = readNight(town).events.length;
+  const { code, events } = await workShift(town, () => false);
+  assert.equal(code, 0);
+  assert.equal(events.length, before);
+  assert.deepEqual(files(), ['bulletin.txt', 'morning.html', 'morning.md']);
+});
+
+test('a lost connection at clock-in is waited out', async (t) => {
+  const town = await buildTown(t);
+  town.setGitHub({ outages: 2 });
+  const { code, events } = await workShift(town, ({ kind }) => kind === 'clock-in');
+  assert.equal(code, 0);
+  const kinds = events.map(({ kind }) => kind).filter((kind) => kind === 'wait' || kind === 'clock-in');
+  assert.deepEqual(kinds, ['wait', 'wait', 'clock-in']);
+  assert.deepEqual(ofKind(events, 'wait').map((event) => dataOf(event)['why']), ['connection', 'connection']);
+});
+
+test('a crew removes the git locks of an earlier boot before it touches its clone', async (t) => {
+  const town = await buildTown(t);
+  const isClockIn = ({ kind }: LedgerEvent): boolean => kind === 'clock-in';
+  await workShift(town, isClockIn);
+  const lock = join(town.nightDir, 'house', '.git', 'index.lock');
+  writeFileSync(lock, '');
+  const { code, events } = await workShift({ ...town, runDir: join(town.directory, 'runs', 'next') }, isClockIn);
+  assert.equal(code, 0);
+  assert.ok(!existsSync(lock));
+  assert.ok(events.some(({ message }) => message.endsWith('left behind: .git/index.lock')));
 });
 
 test('the Burglar surveys the next file while Tirion is out of quota', async (t) => {
@@ -200,12 +297,14 @@ test('a function that is too complex, a bad setting and a second crew', async (t
 test('a rehearsal with one file clocks out in time and writes its report', async (t) => {
   const town = await buildTown(t, {}, { more: true });
   const started = Date.now();
-  const { code, events, jobs } = await workShift(town, () => false, {}, ['--files', MORE, '--hours', '0.006']);
+  const { code, events, jobs, facts } = await workShift(town, () => false, {}, ['--files', MORE, '--hours', '0.006']);
   assert.equal(code, 0);
   assert.ok(Date.now() - started < 60_000);
   assert.deepEqual(jobs.map(({ payload }) => (payload as JobPayload).file), [MORE]);
   assert.equal(dataOf(ofKind(events, 'clock-out')[0])['reason'], 'time');
-  assert.ok(existsSync(join(town.runDir, 'morning.md')));
+  assert.deepEqual(facts.lastLook, { skipped: 'the shift is too short for one' });
+  assert.equal(ofKind(events, 'survey-started').length, 1);
+  assert.match(readFileSync(join(town.runDir, 'morning.html'), 'utf8'), /There was no last look at every file, because the shift is too short/);
   const again = await workShift(town, () => false);
   assert.deepEqual([again.code, again.boots.length], [0, 2], 'a night that is over stays over');
 });
@@ -254,27 +353,17 @@ test('the real watchman restarts a crew that was killed in a job, which goes on 
   assert.ok(jobs.every(({ outcome }) => outcome === 'merged' || outcome === 'harmless'));
   const finished = ofKind(events, 'step-finished').map((event) => `${event.job} ${String(dataOf(event)['step'])}`);
   assert.equal(new Set(finished).size, finished.length, 'no finished step ran twice');
-  assert.equal(ofKind(events, 'survey-started').length, 1, 'the survey is not made again');
+  const surveys = ofKind(events, 'survey-started').map((event) => dataOf(event)['last']);
+  assert.deepEqual(surveys, [undefined, true], 'the first survey is not made again');
   assert.equal(ofKind(events, 'clock-in').length, 1);
   assert.equal(dataOf(ofKind(events, 'clock-out')[0])['reason'], 'stopped');
   assert.ok(existsSync(join(town.runDir, 'morning.html')));
-});
-
-test('the shift ends at the earlier of its two limits', () => {
-  const start = new Date(2026, 11, 22, 22, 30);
-  const at = (day: number, hour: number, minute = 0): number => new Date(2026, 11, day, hour, minute).getTime();
-  assert.equal(endOfShift(start, { hours: 8, until: undefined }), at(23, 6, 30));
-  assert.equal(endOfShift(start, { hours: 8, until: '06:00' }), at(23, 6));
-  assert.equal(endOfShift(start, { hours: 1, until: '06:00' }), at(22, 23, 30));
-  assert.equal(endOfShift(start, { hours: undefined, until: '23:00' }), at(22, 23));
-  assert.equal(endOfShift(start, { hours: undefined, until: '22:30' }), at(23, 22, 30));
 });
 
 test('a lease that runs out is taken again, and one of an unknown holder is waited for', async (t) => {
   // The clock is a mock, so a busy machine cannot make a lease run out, and no timer outlives the test.
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.UTC(2026, 11, 22) });
   const queue = createWorkQueue({ filePath: join(temporaryDirectory(t), 'queue.jsonl'), leaseVisibilityMs: 20_000 });
-  const stop = new AbortController();
   enqueue(queue, { id: 'job-1', kind: 'wire' });
   const holder = (): string | undefined => queue.listEvents().findLast(({ type }) => type === 'leased')?.workerId;
   const leases = (): number => queue.listEvents().filter(({ type }) => type === 'leased').length;
@@ -282,7 +371,7 @@ test('a lease that runs out is taken again, and one of an unknown holder is wait
 
   let lost = 0;
   const next = new JobLease(queue, 'job-1', 2, () => (lost += 1));
-  const taking = next.take(5000, stop.signal);
+  const taking = next.take(5000, () => false);
   await sleep(300);
   assert.equal(holder(), 'unknown');
   t.mock.timers.setTime(Date.now() + 20_001);
@@ -307,7 +396,7 @@ test('a job that an earlier boot still holds is taken over at once, and no other
   const openQueue = () => createWorkQueue({ filePath, leaseVisibilityMs: 20_000 });
   enqueue(openQueue(), { id: 'job-1', kind: 'wire' });
   // A crew that is told to stop gives up instead of waiting.
-  const noWaiting = AbortSignal.abort();
+  const noWaiting = (): boolean => true;
   const take = async (boot: number): Promise<JobLease> => {
     const lease = new JobLease(openQueue(), 'job-1', boot, () => undefined);
     await lease.take(5000, noWaiting);

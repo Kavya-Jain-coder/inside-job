@@ -226,12 +226,18 @@ test('a survey logs its start and its finish, and nothing when all is known', as
   assert.deepEqual([started.role, finished.role], ['burglar', 'burglar']);
   assert.deepEqual(started.data, { files: [UTILS], waysIn: 6, alreadyKnown: 2, tests: null });
   const { ms, ...counts } = finished.data as { ms: number };
-  assert.deepEqual(counts, { planted: 6, caught: 4, gotAway: 2, timedOut: 0 });
+  assert.deepEqual(counts, { planted: 6, caught: 4, gotAway: 2, timedOut: 0, missed: HOLES.map((hole) => hole.key) });
   assert.ok(ms > 0);
 
   await survey(WAYS_IN, options(1));
   await survey([], options(1));
   assert.equal(ledger.events().length, events.length);
+
+  // As after a kill between the last break-in and the line that ends the survey.
+  await survey(WAYS_IN, { ...options(1), logEnd: true });
+  assert.deepEqual(ledger.events().slice(events.length).map(({ kind, data }) => [kind, data]), [
+    ['survey-finished', { ...counts, ms: 0 }],
+  ]);
 });
 
 /** The number of tests that a survey logs when the target's test command is this one. */

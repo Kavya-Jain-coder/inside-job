@@ -76,6 +76,33 @@ test('work that was finished and is done again is counted, and other new work is
   assert.equal(inWords(twice), '1 step, 1 break-in, 1 Tirion session, 1 commit, 1 pull request, 0 merges');
 });
 
+test('a planned last look plants the same bugs again without counting as a repeat, but only once', (t) => {
+  const ledger = new Ledger(join(temporaryDirectory(t), 'ledger.db'));
+  t.after(() => ledger.close());
+  const boot = ledger.recordBoot('clock-in');
+  const plant = (key: string, line: number): void =>
+    ledger.recordBreakIn({ key, line, file: 'a.js', function: null, original: '<', replacement: '<=', verdict: 'caught', durationMs: 1, boot });
+  const startLook = (alreadyKnown: number): number => {
+    const data = { waysIn: 2, alreadyKnown, last: true, breakInsBefore: ledger.breakIns().length };
+    return ledger.recordEvent({ time: '', role: 'burglar', job: null, kind: 'survey-started', message: '', data });
+  };
+  const deeds = (): Deeds => ({ ...deedsInLedger(ledger), commits: [], 'pull requests': [], merges: [] });
+  plant('one', 1);
+  plant('two', 2);
+  const before = deeds();
+  startLook(0);
+  plant('one, last', 1);
+  const cutOff = deeds();
+  startLook(1);
+  plant('two, last', 2);
+  assert.equal(doneTwice(before, deeds())['break-ins'], 0);
+  assert.equal(doneTwice(cutOff, deeds())['break-ins'], 0);
+  const whole = deeds();
+  startLook(0);
+  plant('one, a second last look', 1);
+  assert.equal(doneTwice(whole, deeds())['break-ins'], 1);
+});
+
 /** Makes the crew forget that the step `prove` of the job under way is finished. */
 function forgetAStep(ledgerFile: string): void {
   const ledger = new DatabaseSync(ledgerFile, { timeout: 5000 });

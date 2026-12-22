@@ -48,7 +48,7 @@ export function nightStrip(facts: NightFacts, clock: Clock): Html | undefined {
   return html`<svg class="strip${facts.jobs.length > CROWD ? ' crowded' : ''}" width="100%" height="${bottom + 24}" role="img" aria-labelledby="strip-title strip-words">
 <title id="strip-title">The night from ${clock.time(startedAt)} to ${clock.time(endedAt)}</title>
 <desc id="strip-words">${stripWords(facts, clock)}</desc>
-${facts.jobs.map((job) => bar(job, span, top, clock))}${facts.waits.map((wait) => {
+${facts.jobs.map((job) => bar(job, span, top, clock))}${[...facts.waits, ...facts.rests].map((wait) => {
   // On top of the bars, because a job that waits is not at work.
   const place = placeOn(span, wait.at, wait.endedAt);
   return html`<rect class="wait" x="${place.x}" y="${top}" width="${place.width}" height="${BAR_HEIGHT}"/>
@@ -88,6 +88,7 @@ export function stripWords(facts: NightFacts, clock: Clock): string {
     ...(left.length === 0 ? [] : [`Those left to you began at ${times(left)}.`]),
     ...marks,
     ...waits,
+    ...(facts.rests.length === 0 ? [] : [`${count(facts.rests.length, 'rest')} after failed jobs, at ${times(facts.rests)}.`]),
   ].join(' ');
 }
 

@@ -264,6 +264,29 @@ test('a skipped line was left out, in the blotter, the notice and the list of ha
   assert.doesNotMatch(section(html, 'blotter') + section(html, 'harmless') + markdown, /(?:became|for) ;/);
 });
 
+test('a condition that was turned round is told in words, and a hole that is caught by now says what did it', async (t) => {
+  const night = openNight(t);
+  const condition = 'key !== undefined && (door.isShut || door.isStuck)';
+  clockIn(night, '22:00');
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], [
+    { key: 'a', at: '22:01', original: condition, replacement: `!(${condition})` },
+    { key: 'b', function: 'lockDoor', line: 41 },
+    { key: 'c', function: 'knock', line: 50 },
+  ]);
+  const caught = { kind: 'caught-by-now', job: 'j' };
+  startJob(night, '22:10', { id: 'j', holes: ['b', 'c'] });
+  night.at('22:11', 'burglar', 'caught', { ...caught, key: 'b', by: 'test/alarm.door.js' });
+  night.at('22:11', 'burglar', 'caught', { ...caught, key: 'c' });
+
+  const { html, markdown } = await print(night);
+  const blotter = section(html, 'blotter');
+  assert.match(blotter, /Suspect turned round the condition key !== undefined &amp;&amp; \(door\.isShut \|\| door\.isStuck\) and /);
+  assert.doesNotMatch(blotter, /!\(/);
+  assert.match(blotter, /Caught by now, as a check at 22:11 showed: test\/alarm\.door\.js sets off an alarm for this one too\./);
+  assert.match(blotter, /showed\. The ledger does not say which alarm did it\./);
+  assert.match(markdown, /the condition key .+ was turned round \(no alarm yet\).+became .+ \(caught by now\)/);
+});
+
 test('an alarm names its test, the suspect passes the whole suite by number, and the weather counts the issues', async (t) => {
   async function printed(openIssues: readonly [unknown, unknown], tests?: number): Promise<string> {
     const night = openNight(t);

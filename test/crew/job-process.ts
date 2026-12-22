@@ -41,7 +41,8 @@ export function townTools(places: Places, changes: Partial<JobTools> = {}): JobT
     sonar: new SonarClient(loadConfig([], { SONAR_HOST_URL: sonarUrl }).sonar, { retryDelayMs: 1 }),
     thinkers: createThinkers({ model: 'tirion/ask', nightDir, command: tirion }),
     mailbox: new FileAgentMailboxStore(join(nightDir, 'mailbox.json')),
-    stop: new AbortController().signal,
+    isOver: () => false,
+    cutOff: new AbortController().signal,
     wait: async (why, _tries, detail) => {
       waits.push(why);
       if (waits.length > MOST_WAITS) throw new Error(`Waited ${MOST_WAITS} times, the last time for: ${detail}`);

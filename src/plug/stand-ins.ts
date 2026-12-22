@@ -30,6 +30,12 @@ const fail = (message) => {
   process.exit(1);
 };
 const git = (...words) => execFileSync('git', ['-C', path.join(home, 'remote.git'), ...words], { encoding: 'utf8' }).trim();
+const without = (lost, tree) => {
+  process.env.GIT_INDEX_FILE = path.join(home, 'stand-in-index');
+  git('read-tree', tree);
+  git('--work-tree=.', 'update-index', '--force-remove', lost);
+  return git('write-tree');
+};
 const pull = () => state.pulls.find((candidate) => String(candidate.number) === args[2]) ?? fail('no such pull request');
 const headOf = (branch) => git('rev-parse', 'refs/heads/' + branch);
 const checksOf = (head) => {
@@ -60,7 +66,8 @@ const steps = {
     const head = headOf(found.branch);
     if (flag('match-head-commit') !== head) fail('the head has changed');
     const base = headOf('main');
-    const tree = git('merge-tree', '--write-tree', base, head);
+    const merged = git('merge-tree', '--write-tree', base, head);
+    const tree = script.loses?.pull === found.number ? without(script.loses.file, merged) : merged;
     const oid = git('commit-tree', tree, '-p', base, '-p', head, '-m', 'Merge ' + found.branch);
     git('update-ref', 'refs/heads/main', oid);
     Object.assign(found, { state: 'MERGED', head, mergeCommit: { oid } });
@@ -120,7 +127,7 @@ const routes = {
     return { paging: { total: listed.length }, issues: listed };
   },
   '/api/project_pull_requests/list': () => ({
-    pullRequests: read('github.json').pulls.map((pull) => ({ key: String(pull.number), commit: { sha: headOf(pull) } })),
+    pullRequests: read('script.json').holdsGate ? [] : read('github.json').pulls.map((pull) => ({ key: String(pull.number), commit: { sha: headOf(pull) } })),
   }),
   '/api/qualitygates/project_status': (pull) => {
     const status = verdictOn(pull).gate ?? 'OK';

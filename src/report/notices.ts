@@ -1,5 +1,6 @@
-import { LEFT_OUT } from '../burglar/breakin.ts';
+import { sayChange } from '../burglar/words.ts';
 import { decisions } from './decisions.ts';
+import type { Hole } from './facts.ts';
 import { plain } from './html.ts';
 import type { PageParts } from './page.ts';
 import { clip, count, duration, figure, list } from './phrases.ts';
@@ -10,7 +11,7 @@ const LONGEST_NOTICE = 2_000;
 const MOST_DECISIONS = 3;
 const MOST_IN_A_LINE = 2;
 const MOST_CORRECTIONS = 3;
-const BRIEF_NOTES = new Set(['Restarts', 'Finished steps that ran twice', 'Waits', 'Tirion sessions', 'At list prices']);
+const BRIEF_NOTES = new Set(['Restarts', 'Finished steps that ran twice', 'Waits', 'Rests after failures', 'Tirion sessions', 'At list prices']);
 const LONGEST_CODE = 40;
 
 /** The paper in under 15 lines, for Slack or Discord. It names fewer decisions when three would make it too long. */
@@ -81,10 +82,14 @@ function notesLine({ facts, clock }: PageParts): string {
 function blotterLine({ facts, clock }: PageParts): string {
   const entries = bestBreakIns(facts).map((hole) => {
     const time = hole.foundAt === null ? '' : `${clock.time(hole.foundAt)} `;
-    const change = hole.replacement === LEFT_OUT ? 'was left out' : `became ${clip(hole.replacement, LONGEST_CODE)}`;
-    return `${time}${placeOf(hole)}, ${clip(hole.original, LONGEST_CODE)} ${change}${hole.alarm === null ? ' (no alarm yet)' : ' (alarm fitted)'}`;
+    return `${time}${placeOf(hole)}, ${sayChange(hole, (code) => clip(code, LONGEST_CODE))} (${stateOf(hole)})`;
   });
   return someOf(entries, 'No break-ins');
+}
+
+function stateOf({ alarm, caughtByNow }: Hole): string {
+  if (alarm !== null) return 'alarm fitted';
+  return caughtByNow === null ? 'no alarm yet' : 'caught by now';
 }
 
 function someOf(entries: readonly string[], none: string): string {

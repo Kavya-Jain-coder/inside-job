@@ -1,4 +1,4 @@
-import { LEFT_OUT } from '../burglar/breakin.ts';
+import { changeInWords } from '../burglar/words.ts';
 import type { Copy } from './desk.ts';
 import { HARMLESS_SECTION, decisions, harmlessByFunction } from './decisions.ts';
 import type { Decision, HarmlessGroup } from './decisions.ts';
@@ -16,6 +16,7 @@ import {
   placeOf,
   renovations,
   shiftNotes,
+  wasDoubted,
   weather,
 } from './words.ts';
 
@@ -152,11 +153,18 @@ function harmlessGroup({ file, name, holes }: HarmlessGroup): Html {
   return html`<h3>${name} in ${file}</h3>
 <ul>
 ${holes.map(
-  ({ line, original, replacement, harmless }) =>
-    html`<li>Line ${line}: ${code(original)} ${replacement === LEFT_OUT ? 'was left out' : html`became ${code(replacement)}`}. ${clip(harmless ?? '', LONGEST_TEXT)}</li>
+  ({ line, harmless, opinions, ...change }) =>
+    html`<li>Line ${line}: ${changeOf(change)}. ${opinions > 1 ? 'Said twice. ' : ''}${clip(harmless ?? '', LONGEST_TEXT)}</li>
 `,
 )}</ul>
 `;
+}
+
+type Change = Pick<Hole, 'original' | 'replacement'>;
+
+function changeOf(change: Change): Html {
+  const { before, after, newCode } = changeInWords(change);
+  return html`${before}${code(change.original)}${after}${newCode === null ? null : code(newCode)}`;
 }
 
 function code(text: string): Html {
@@ -185,7 +193,7 @@ ${legend(facts)}
 
 function legend(facts: NightFacts): Html {
   const entries = outcomeCounts(facts).map(({ outcome, jobs }) => entry(outcome, `${count(jobs, 'job')} ${OUTCOME_NAMES[outcome]}`));
-  if (facts.waits.length > 0) entries.push(entry('wait', 'Waiting'));
+  if (facts.waits.length + facts.rests.length > 0) entries.push(entry('wait', facts.rests.length === 0 ? 'Waiting' : 'Waiting or resting'));
   return html`<figcaption>${entries.length === 0 ? 'No job ran.' : entries}</figcaption>`;
 }
 
@@ -206,19 +214,34 @@ ${items}</ul>`}
 
 function blotterEntry(hole: Hole, index: number, clock: Clock): Html {
   const time = hole.foundAt === null ? 'Time not recorded' : clock.time(hole.foundAt);
-  const suspect =
-    hole.replacement === LEFT_OUT
-      ? html`Suspect left out ${code(hole.original)}`
-      : html`Suspect swapped ${code(hole.original)} for ${code(hole.replacement)}`;
-  return html`<li><strong>${time}.</strong> ${placeOf(hole)}${hole.function === null ? '' : `, in ${hole.function}`}. ${suspect} ${escapeLine(index, hole.tests)}. ${aftermath(hole, clock)}</li>
+  return html`<li><strong>${time}.</strong> ${placeOf(hole)}${hole.function === null ? '' : `, in ${hole.function}`}. Suspect ${deedOf(hole)} ${escapeLine(index, hole.tests)}. ${aftermath(hole, clock)}</li>
 `;
 }
 
-function aftermath({ alarm, harmless }: Hole, clock: Clock): Html {
+function deedOf(hole: Hole): Html {
+  switch (changeInWords(hole).kind) {
+    case 'left-out':
+      return html`left out ${code(hole.original)}`;
+    case 'turned-round':
+      return html`turned round the condition ${code(hole.original)}`;
+    case 'replaced':
+      return html`swapped ${code(hole.original)} for ${code(hole.replacement)}`;
+  }
+}
+
+function aftermath(hole: Hole, clock: Clock): Html {
+  const { alarm, caughtByNow, harmless } = hole;
   if (alarm !== null) {
-    const when = alarm.at === null ? '' : ` at ${clock.time(alarm.at)}`;
+    const when = `${alarm.at === null ? '' : ` at ${clock.time(alarm.at)}`}${wasDoubted(hole) ? ', after a second opinion on a first “harmless”' : ''}`;
     if (alarm.test === null) return html`Alarm fitted${when}: the test that catches it is in ${linkTo(alarm.pullRequest)}.`;
     return html`Alarm fitted${when}: caught by <q>${clip(alarm.test, LONGEST_TEXT)}</q> in ${linkTo(alarm.pullRequest)}.`;
+  }
+  if (caughtByNow !== null) {
+    const { at, file, pullRequest } = caughtByNow;
+    const since = html`Caught by now, as a check at ${clock.time(at)} showed`;
+    if (file !== null) return html`${since}: ${code(file)} sets off an alarm for this one too.`;
+    if (pullRequest !== null) return html`${since}: the alarm from ${linkTo(pullRequest)} works for this one too.`;
+    return html`${since}. The ledger does not say which alarm did it.`;
   }
   return harmless === null ? html`No alarm fitted yet.` : html`No alarm fitted: Tirion says it changes nothing.`;
 }
@@ -236,7 +259,9 @@ ${more <= 0 ? null : html`<p class="more">and ${count(more, 'more fix', 'more fi
 
 function renovation({ title, file, issue, pullRequest }: JobFacts): Html {
   const rule = issue?.rule ?? null;
-  const message = issue?.message ?? null;
+  const said = issue?.message ?? null;
+  // The title already holds SonarQube's sentence, unless it was too long for one or the night is an older one.
+  const message = said !== null && title.includes(said.replace(/\.$/, '')) ? null : said;
   return html`<li><strong>${title}.</strong> ${file === null ? '' : `${file}. `}${rule === null ? 'The ledger does not name the rule.' : html`Rule <code>${rule}</code>.`} ${message === null ? '' : html`SonarQube had said: <q>${clip(message, LONGEST_TEXT)}</q> `}Merged in ${linkTo(pullRequest)}.</li>
 `;
 }
