@@ -474,8 +474,10 @@ function totalCost(costs: ReadonlyArray<number | null>): Known<number> {
 }
 
 function mishapsOf(events: Events): NightFacts['mishaps'] {
+  // A bug that Tirion called harmless stays open without failing the proof.
+  const harmless = new Set(ofKind(events, 'harmless').map((event) => textIn(dataOf(event), 'key')));
   const failedProof = (event: LedgerEvent): boolean =>
-    dataOf(event)['green'] !== true || textsIn(dataOf(event), 'stillOpen').length > 0;
+    dataOf(event)['green'] !== true || textsIn(dataOf(event), 'stillOpen').some((key) => !harmless.has(key));
   const breaker = ofKind(events, 'breaker').at(-1);
   return {
     rejectedChanges: ofKind(events, 'rejected').length,

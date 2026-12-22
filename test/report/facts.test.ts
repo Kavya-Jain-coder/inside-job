@@ -168,6 +168,16 @@ test('a wait ends with the restart or the shift that cuts it short', (t) => {
   assert.deepEqual(nightFacts(night.ledger).waits.map((wait) => wait.ms), [600_000, 600_000]);
 });
 
+test('a bug called harmless stays open without failing the proof', (t) => {
+  const night = openNight(t);
+  const proof = { kind: 'proof', job: 'a', green: true, caught: [], attempt: 1 };
+  night.at('22:10', 'burglar', 'proved', { ...proof, stillOpen: ['harmless'] });
+  night.at('22:11', 'locksmith', 'harmless', { kind: 'harmless', job: 'a', key: 'harmless', reason: 'Never read.' });
+  assert.equal(nightFacts(night.ledger).mishaps.failedProofs, 0);
+  night.at('22:20', 'burglar', 'not proven', { ...proof, stillOpen: ['harmless', 'real'] });
+  assert.equal(nightFacts(night.ledger).mishaps.failedProofs, 1);
+});
+
 test('only the last verdict on a pull request is its state', (t) => {
   const night = openNight(t);
   gate(night, '22:10', 'a', 1, 'failed');
