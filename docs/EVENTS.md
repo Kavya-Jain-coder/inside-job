@@ -10,9 +10,9 @@ The contract between the crew, which writes events, and the report and the audit
 | `survey-started` | burglar | `files`, `waysIn`, `alreadyKnown`, `tests`: how many tests the target's runner reports, or null |
 | `break-in` | burglar | `key`, `original`, `replacement`: a planted bug that the tests missed. A `replacement` of `;` means that the statement was left out, and `!(…)` around the `original` that the condition was turned round |
 | `survey-finished` | burglar | `planted`, `caught`, `gotAway`, `timedOut`, `missed` (the keys of all bugs that got away, those known before included), `ms` |
-| `look-started` | burglar | `file`, `function`, `renovation` (the job), `waysIn`, `alreadyKnown`, `tests`: a look at one function after its renovation was merged |
+| `look-started` | burglar | `file`, `function`, `renovation` (the job), `waysIn`, `alreadyKnown`, `tests`, `breakInsBefore` (how many break-ins the ledger held): a look at one function after its renovation was merged |
 | `look-finished` | burglar | `file`, `function`, `renovation`, `replaces` (keys of the function's holes from before the renovation), and the counts, `missed` and `ms` of `survey-finished`. It replaces what was known about that function, and nothing else |
-| `last-look` | scout | `jobs` for the holes it found, or `skipped`: why there was none. Its survey logs `survey-started` and `survey-finished` like the first one, with `last: true`, unless nothing has changed since the first |
+| `last-look` | scout | `jobs` for the holes it found, or `skipped`: why there was none. Its survey logs `survey-started` and `survey-finished` like the first one, with `last: true` and `breakInsBefore`, unless nothing has changed since the first |
 | `plan` | scout | `jobs`, `source` (`model` or `fallback`) |
 | `job-started` | crew | `jobKind` (`wire` or `renovate`), `title`, `file`, `function`, `holes` (a list of break-in keys), `issue` when there is one, `opinion: 2` for a second opinion on bugs that were called harmless |
 | `caught-by-now` | burglar | `key`, and `by` when the failed tests name one of the crew's alarm files: a bug of the job that the tests catch before the job has done anything, so it is neither open nor harmless. The first real shift logged it as a `note` with the `key` |

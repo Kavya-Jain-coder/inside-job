@@ -12,6 +12,7 @@
     "night": "node --env-file-if-exists=.env src/cli.ts night",
     "survey": "node --env-file-if-exists=.env src/cli.ts survey",
     "audit": "node --env-file-if-exists=.env src/audit.ts",
+    "plug-test": "node src/plug-test.ts",
     "typecheck": "tsc",
     "test": "node --test \"test/**/*.test.ts\"",
     "test:coverage": "node -e \"fs.mkdirSync('coverage', { recursive: true })\" && node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"test/**/*.test.ts\"",

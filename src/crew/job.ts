@@ -259,6 +259,8 @@ type Progress = {
   findings?: string;
   /** Why Tirion stopped before it was done, when it did. */
   stoppedBecause?: string | undefined;
+  /** How long the target's full check took the last time. */
+  checkMs?: number;
   claims: Record<string, Pick<BugVerdict, 'test' | 'harmless'>>;
   caught: string[];
   harmless: string[];
@@ -565,8 +567,15 @@ class JobRun {
     const { attempt } = this.#progress;
     const { secondModel, cutOff } = this.#tools;
     const model = this.#payload.doubted === undefined || secondModel === undefined ? {} : { model: secondModel };
-    const task = await this.#task(bench);
-    const result = await this.#tools.coder.work({ workbench: bench, role: this.#worker, task, signal: cutOff, ...model });
+    const result = await this.#tools.coder.work({
+      workbench: bench,
+      role: this.#worker,
+      task: await this.#task(bench),
+      note: (line) => this.#log(this.#worker, line, 'note', { attempt }),
+      checkMs: this.#lastCheckMs(),
+      signal: cutOff,
+      ...model,
+    });
     const { outcome, sessionId, durationMs, sessionCostUsd, reason } = result;
     this.#log(this.#worker, `Tirion worked ${Math.round(durationMs / 1000)} s on try ${attempt}: ${outcome}`, 'tirion', {
       session: sessionId,
@@ -695,8 +704,19 @@ class JobRun {
     }
   }
 
-  #fullCheck(bench: Workbench): Promise<string | undefined> {
-    return fullCheck(bench.path, this.#tools.checkCommand, this.#tools.nightDir);
+  async #fullCheck(bench: Workbench): Promise<string | undefined> {
+    const started = performance.now();
+    const red = await fullCheck(bench.path, this.#tools.checkCommand, this.#tools.nightDir);
+    this.#progress.checkMs = performance.now() - started;
+    return red;
+  }
+
+  /** How long the full check took in this job, or else in another job of the night. Undefined until one has run. */
+  #lastCheckMs(): number | undefined {
+    if (this.#progress.checkMs !== undefined) return this.#progress.checkMs;
+    const { ledger } = this.#tools;
+    const saved = ledger.jobs().flatMap(({ id }) => ledger.checkpoints(id).map(({ body }) => (body as Saved).progress?.checkMs));
+    return saved.findLast((ms) => ms !== undefined);
   }
 
   /** Plants the bugs, and returns the keys of those the tests missed. */

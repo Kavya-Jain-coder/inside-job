@@ -400,7 +400,7 @@ class Shift {
   async #runJob(job: Job): Promise<void> {
     this.#pulse.doing = `at work on: ${job.title}`;
     enqueue(this.#queue, job);
-    const lease = new JobLease(this.#queue, job.id, `crew-${process.pid}`, () => {
+    const lease = new JobLease(this.#queue, job.id, this.#boot, () => {
       this.#log('crew', 'the hold on the job ran out, as it does when the computer sleeps; took the same job again', { job: job.id });
     });
     await lease.take(LEASE_MS / RENEWALS_PER_LEASE, () => this.#isOver());
@@ -492,8 +492,8 @@ class Shift {
         const log: Log = (role, message, { files: _, ...data } = {}) => {
           const kind = LOOK_KINDS[data.kind ?? ''];
           const place = { file, function: name, renovation: id };
-          const replaces = data.kind === 'survey-finished' ? { replaces: this.#missedAmong(payload.bugs) } : {};
-          this.#log(role, message, kind === undefined ? data : { ...data, kind, ...place, ...replaces });
+          const more = data.kind === 'survey-finished' ? { replaces: this.#missedAmong(payload.bugs) } : this.#breakInsBefore();
+          this.#log(role, message, kind === undefined ? data : { ...data, kind, ...place, ...more });
         };
         const logEnd = !this.#eventsOf('look-finished').some((event) => dataOf(event)['renovation'] === id);
         const missed = await this.#plant(bench, waysIn, { signal: this.#stop.signal, log, logEnd });
@@ -505,6 +505,11 @@ class Shift {
       this.#log('burglar', `could not look at ${file} again: ${error.message}`, { file });
       return [];
     }
+  }
+
+  /** Tells the break-ins of a planned look from the earlier ones, which can have planted the very same bugs. */
+  #breakInsBefore(): { breakInsBefore: number } {
+    return { breakInsBefore: this.#ledger.breakIns().length };
   }
 
   #missedAmong(bugs: readonly WayIn[]): string[] {
@@ -678,7 +683,8 @@ class Shift {
     const files = this.#plannedFiles().filter((file) => existsSync(join(bench.path, file)));
     const read = files.map((file) => this.#readFile(bench, file));
     const log: Log = (role, message, data = {}) => {
-      this.#log(role, message, data.kind?.startsWith('survey-') === true ? { ...data, last: true } : data);
+      const more = data.kind === 'survey-started' ? this.#breakInsBefore() : {};
+      this.#log(role, message, data.kind?.startsWith('survey-') === true ? { ...data, last: true, ...more } : data);
     };
     const logEnd = this.#lastSurveyEvents().at(-1)?.kind === 'survey-started';
     const waysIn = read.flatMap((file) => file.waysIn);

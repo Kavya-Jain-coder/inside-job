@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
@@ -105,55 +115,78 @@ test('an endless loop times out, leaves no process behind and counts as caught',
   assert.equal(readFileSync(join(night.copies[0]?.directory ?? '', UTILS), 'utf8'), UTILS_SOURCE);
 });
 
-/** Makes each run of the tests wait first: the first run for the first delay, and so on, round and round. */
-function delayTests(target: string, delays: readonly number[]) {
-  const starts = join(target, '..', 'starts');
+/**
+ * Puts the Burglar on a clock that only the test moves, so that the speed of the machine cannot change a verdict.
+ * Each run of the tests moves it by one of the durations, in their order, and ends once the clock has moved.
+ */
+function mockDurations(t: TestContext, target: string, durations: readonly number[]) {
+  const started = join(target, '..', 'started');
+  const released = join(target, '..', 'released');
+  for (const file of [started, released]) writeFileSync(file, '');
+  // Without the files `statSync` throws, so no run outlives a test that failed.
   const script = `
     const fs = require('node:fs');
-    fs.appendFileSync(${JSON.stringify(starts)}, '.');
-    const run = fs.statSync(${JSON.stringify(starts)}).size - 1;
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${JSON.stringify(delays)}[run % ${delays.length}]);
+    fs.appendFileSync(${JSON.stringify(started)}, '.');
+    const run = fs.statSync(${JSON.stringify(started)}).size;
+    const pause = new Int32Array(new SharedArrayBuffer(4));
+    while (fs.statSync(${JSON.stringify(released)}).size < run) Atomics.wait(pause, 0, 0, 10);
     require('./utils.js');
   `;
-  writeFileSync(join(target, 'test/delayed.js'), script);
-  return { command: [process.execPath, 'test/delayed.js'], runs: () => readFileSync(starts, 'utf8').length };
+  writeFileSync(join(target, 'test/timed.js'), script);
+
+  let now = 0;
+  let runs = 0;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const clock = t.mock.method(performance, 'now', () => now);
+  const timer = setInterval(() => {
+    if (statSync(started).size === runs) return;
+    const duration = durations[runs] ?? 0;
+    runs += 1;
+    now += duration;
+    // A run that is past its limit is killed in here, before it is released.
+    t.mock.timers.tick(duration);
+    appendFileSync(released, '.');
+  }, 10);
+  const restore = (): void => {
+    clearInterval(timer);
+    clock.mock.restore();
+    t.mock.timers.reset();
+  };
+  t.after(restore);
+  return { command: [process.execPath, 'test/timed.js'], runs: () => runs, restore };
 }
 
-test('a slow machine does not count as an alarm, in a survey or in a confirmation', async (t) => {
+test('a slow machine does not count as an alarm, in a survey or in a confirmation', { timeout: 240_000 }, async (t) => {
   const [hole] = HOLES;
   assert.ok(hole);
   const PAST_ANY_LIMIT = 60_000;
   // Baseline, the bug past its limit, the slower untouched tests, and the bug again,
   // which now takes longer than the first limit of 5 seconds but not than the new one.
-  const slower = [0, PAST_ANY_LIMIT, 3_000, 5_500];
+  const slower = [1_000, PAST_ANY_LIMIT, 2_001, 5_500];
 
-  async function surveyed(): Promise<void> {
+  async function surveyed(durations: readonly number[]) {
     const { target, options } = openNight(t);
-    const tests = delayTests(target.directory, slower);
+    const tests = mockDurations(t, target.directory, durations);
     const { breakIns } = await survey([hole!], options(1, tests.command));
-    assert.equal(breakIns[0]?.verdict, 'got-away');
-    assert.ok(breakIns[0].durationMs >= 5_500);
-    assert.equal(tests.runs(), 4);
+    tests.restore();
+    return { verdict: breakIns[0]?.verdict, durationMs: breakIns[0]?.durationMs, runs: tests.runs() };
   }
 
-  async function confirmed(delays: readonly number[]) {
+  async function confirmed(durations: readonly number[]) {
     const { target, night } = openNight(t);
-    const tests = delayTests(target.directory, delays);
+    const tests = mockDurations(t, target.directory, durations);
     const [copy] = openScratchCopies(target.directory, 1, night);
     const [confirmation] = await confirm(copy!, [hole!], { testCommand: tests.command });
-    return { verdict: confirmation?.verdict, runs: tests.runs() };
+    tests.restore();
+    return { verdict: confirmation?.verdict, durationMs: confirmation?.durationMs, runs: tests.runs() };
   }
 
-  const [onSlowMachine, endless] = await Promise.all([
-    confirmed(slower),
-    // The untouched tests stay as fast as they were, so the bug is to blame.
-    confirmed([1_000, PAST_ANY_LIMIT]),
-    surveyed(),
-  ]);
-  assert.deepEqual(onSlowMachine, { verdict: 'got-away', runs: 4 });
-  assert.equal(endless.verdict, 'timed-out');
-  // Three runs are enough, but noise on a busy machine can earn the bug another try.
-  assert.ok(endless.runs >= 3, 'the untouched tests were not timed again');
+  // One after the other, because they share the clock.
+  assert.deepEqual(await surveyed(slower), { verdict: 'got-away', durationMs: 5_500, runs: 4 });
+  assert.deepEqual(await confirmed(slower), { verdict: 'got-away', durationMs: 5_500, runs: 4 });
+  // The untouched tests are no more than twice as slow as they were, so the bug is to blame.
+  const endless = await confirmed([1_000, PAST_ANY_LIMIT, 2_000]);
+  assert.deepEqual(endless, { verdict: 'timed-out', durationMs: PAST_ANY_LIMIT, runs: 3 });
 });
 
 test('confirm returns each verdict in order and records nothing', async (t) => {

@@ -360,24 +360,23 @@ test('the real watchman restarts a crew that was killed in a job, which goes on 
   assert.ok(existsSync(join(town.runDir, 'morning.html')));
 });
 
-test('a lease that runs out is taken again, and one of a dead crew is waited for', async (t) => {
+test('a lease that runs out is taken again, and one of an unknown holder is waited for', async (t) => {
   // The clock is a mock, so a busy machine cannot make a lease run out, and no timer outlives the test.
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.UTC(2026, 11, 22) });
   const queue = createWorkQueue({ filePath: join(temporaryDirectory(t), 'queue.jsonl'), leaseVisibilityMs: 20_000 });
   enqueue(queue, { id: 'job-1', kind: 'wire' });
   const holder = (): string | undefined => queue.listEvents().findLast(({ type }) => type === 'leased')?.workerId;
   const leases = (): number => queue.listEvents().filter(({ type }) => type === 'leased').length;
-  const dead = new JobLease(queue, 'job-1', 'dead', () => undefined);
-  await dead.take(1_000_000, () => false);
+  queue.lease('unknown', { tenantId: 'night', idempotencyKey: 'job-1' });
 
   let lost = 0;
-  const next = new JobLease(queue, 'job-1', 'next', () => (lost += 1));
+  const next = new JobLease(queue, 'job-1', 2, () => (lost += 1));
   const taking = next.take(5000, () => false);
   await sleep(300);
-  assert.equal(holder(), 'dead');
+  assert.equal(holder(), 'unknown');
   t.mock.timers.setTime(Date.now() + 20_001);
   await taking;
-  assert.equal(holder(), 'next');
+  assert.equal(holder(), 'boot-2');
 
   // One long tick would show every timer the time at its end.
   for (let step = 0; step < 12; step += 1) t.mock.timers.tick(5000);
@@ -385,9 +384,36 @@ test('a lease that runs out is taken again, and one of a dead crew is waited for
   // While the computer sleeps the clock goes on and no timer fires.
   t.mock.timers.setTime(Date.now() + 3_600_000);
   t.mock.timers.tick(5000);
-  assert.deepEqual([lost, leases(), holder()], [1, 3, 'next']);
+  assert.deepEqual([lost, leases(), holder()], [1, 3, 'boot-2']);
   next.complete();
   assert.equal(queue.getLiveByIdempotencyKey('job-1', 'night')?.state, 'done');
+});
+
+test('a job that an earlier boot still holds is taken over at once, and no other', async (t) => {
+  // The clock stands still, so no lease runs out.
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.UTC(2026, 11, 22) });
+  const filePath = join(temporaryDirectory(t), 'queue.jsonl');
+  const openQueue = () => createWorkQueue({ filePath, leaseVisibilityMs: 20_000 });
+  enqueue(openQueue(), { id: 'job-1', kind: 'wire' });
+  // A crew that is told to stop gives up instead of waiting.
+  const noWaiting = (): boolean => true;
+  const take = async (boot: number): Promise<JobLease> => {
+    const lease = new JobLease(openQueue(), 'job-1', boot, () => undefined);
+    await lease.take(5000, noWaiting);
+    return lease;
+  };
+  await take(1);
+  await assert.rejects(take(1), { name: 'ShiftOver' }, 'the same boot');
+  const second = await take(2);
+  await assert.rejects(take(1), { name: 'ShiftOver' }, 'a later boot');
+  assert.deepEqual(openQueue().listEvents().map(({ type, workerId }) => workerId ?? type), [
+    'enqueued',
+    'boot-1',
+    'rescheduled',
+    'boot-2',
+  ]);
+  second.complete();
+  assert.equal(openQueue().getLiveByIdempotencyKey('job-1', 'night')?.state, 'done');
 });
 
 test('only one crew at a time gets into a directory', (t) => {

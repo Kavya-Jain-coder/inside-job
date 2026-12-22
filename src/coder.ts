@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import {
   FileSubagentSessionStore,
   LocalSandbox,
@@ -53,6 +55,10 @@ export type WorkOrder = Readonly<{
   task: string;
   /** Another model than the usual one, for this task only. */
   model?: string;
+  /** Writes one line in the night's log, in plain words. */
+  note: (line: string) => void;
+  /** How long the target's full check took the last time, when it is known. Tirion may run it too. */
+  checkMs?: number | undefined;
   signal?: AbortSignal;
 }>;
 
@@ -66,10 +72,24 @@ export type CoderOptions = Readonly<{
   maxModelRequests?: number;
   /** How long to wait before asking again for a session that another process still holds. */
   busyWaitMs?: number;
+  /** Tirion hangs when it does nothing but wait for a command for this long, or for three full checks. */
+  silenceMs?: number;
+  /** How long a Tirion that a former crew left behind may go on before it is ended. */
+  leftoverMs?: number;
 }>;
 
 /** Tirion finishes by itself when its time is up. Only a run that does not is killed, this much later. */
 const GRACE_MS = 60_000;
+
+const SILENCE_MS = 5 * 60_000;
+const CHECKS_OF_SILENCE = 3;
+const LEFTOVER_MS = 2 * 60_000;
+/** How long a leftover Tirion gets to save its session once it is told to end. */
+const ENDING_MS = 5000;
+const PS_LIMIT_MS = 30_000;
+
+/** Omega stores what it keeps of the output with the session, and standard output holds every event of the run. */
+const KEPT_OUTPUT_BYTES = 64 * 1024;
 
 /**
  * Not secrets. Tirion cannot find its sign-in without USER, and the others say where its settings are
@@ -85,6 +105,8 @@ export class Coder {
   readonly #timeoutSeconds: number;
   readonly #maxModelRequests: number;
   readonly #busyWaitMs: number;
+  readonly #silenceMs: number;
+  readonly #leftoverMs: number;
   readonly #supervisor: SubagentSupervisor;
 
   constructor(options: CoderOptions) {
@@ -94,6 +116,8 @@ export class Coder {
     this.#timeoutSeconds = options.timeoutSeconds ?? 30 * 60;
     this.#maxModelRequests = options.maxModelRequests ?? 100;
     this.#busyWaitMs = options.busyWaitMs ?? 5000;
+    this.#silenceMs = options.silenceMs ?? SILENCE_MS;
+    this.#leftoverMs = options.leftoverMs ?? LEFTOVER_MS;
     mkdirSync(this.#directory, { recursive: true });
     this.#supervisor = new SubagentSupervisor({
       store: new FileSubagentSessionStore(join(this.#directory, 'sessions.json')),
@@ -111,18 +135,63 @@ export class Coder {
   }
 
   /**
-   * Gives Tirion a task. The same job and role always reopen the same session. When a killed crew left a
-   * Tirion process that still holds the session, this waits for that process to end.
+   * Gives Tirion a task. The same job and role always reopen the same session. A Tirion that hangs is ended,
+   * and its session is opened once more to go on. A second hang counts as stopped short.
    */
   async work(order: WorkOrder): Promise<WorkerResult> {
+    const first = await this.#openSession(order);
+    if (!first.hung || order.signal?.aborted === true) return first.result;
+    const silence = inWords(this.#patienceMs(order));
+    order.note(`Tirion hung: nothing but waiting for ${silence}. Its run was ended, and the same session goes on with the task`);
+    const { result, hung } = await this.#openSession({ ...order, task: afterHang(order.task) });
+    const durationMs = first.result.durationMs + result.durationMs;
+    if (!hung) return { ...result, durationMs };
+    order.note(`Tirion hung again on the same try, after another ${silence} of waiting. Its run was ended, and the try counts as stopped short`);
+    return { ...result, durationMs, outcome: 'stopped-short', reason: 'Tirion hung twice while it waited for a command.' };
+  }
+
+  /** Runs Tirion once nobody else holds the session: a killed crew can have left a Tirion that still does. */
+  async #openSession(order: WorkOrder): Promise<Attempt> {
     const giveUpAt = performance.now() + this.#timeoutSeconds * 1000 + GRACE_MS;
+    let leftover: Leftover | undefined;
     let attempt = await this.#attempt(order);
-    while (attempt.sessionIsBusy && performance.now() < giveUpAt && order.signal?.aborted !== true) {
+    while (attempt.holder !== undefined && performance.now() < giveUpAt && order.signal?.aborted !== true) {
+      if (leftover === undefined || leftover.pid !== attempt.holder.pid) leftover = this.#meetLeftover(attempt.holder, order);
+      if (performance.now() >= leftover.endAt && (await this.#endLeftover(leftover, attempt.result.sessionId, order))) {
+        leftover = { ...leftover, endAt: Infinity };
+      }
       // An abort only cuts the wait short; the loop condition and the next attempt deal with it.
       await sleep(this.#busyWaitMs, undefined, { signal: order.signal }).catch(() => undefined);
       attempt = await this.#attempt(order);
     }
-    return attempt.result;
+    return attempt;
+  }
+
+  #meetLeftover({ pid }: Holder, order: WorkOrder): Leftover {
+    const name = pid === undefined ? '' : ` (process ${pid})`;
+    order.note(`waits for the Tirion that a former crew left behind${name}: it still holds the session`);
+    return { pid, endAt: performance.now() + this.#leftoverMs };
+  }
+
+  /** Returns whether the process was found and dealt with. It is not there when it has just ended by itself. */
+  async #endLeftover({ pid }: Leftover, sessionId: string, order: WorkOrder): Promise<boolean> {
+    const all = await processes();
+    const holder = all.find((candidate) => candidate.pid === pid);
+    if (pid === undefined || holder === undefined) return false;
+    if (!holdsSession(holder, sessionId)) {
+      order.note(`Process ${pid} is not the Tirion of this session, so it is left alone. The wait goes on`);
+      return true;
+    }
+    order.note(`The Tirion that a former crew left behind (process ${pid}) did not end within ${inWords(this.#leftoverMs)}, so it is ended now`);
+    const family = familyOf(holder, all);
+    send(pid, 'SIGTERM');
+    await untilGone(pid);
+    await endWhatIsLeft(family);
+    return true;
+  }
+
+  #patienceMs({ checkMs = 0 }: WorkOrder): number {
+    return Math.max(this.#silenceMs, CHECKS_OF_SILENCE * checkMs);
   }
 
   async #attempt(order: WorkOrder): Promise<Attempt> {
@@ -135,6 +204,17 @@ export class Coder {
       root: order.workbench.path,
       inheritEnv: false,
       secretEnv: PASSED_VARIABLES,
+      maxOutputBytes: KEPT_OUTPUT_BYTES,
+    });
+    const hang = new AbortController();
+    let family: readonly Process[] = [];
+    const watch = new SilenceWatch(this.#patienceMs(order), async (isStillSilent) => {
+      const all = await processes();
+      if (!isStillSilent()) return;
+      // Omega's cancel reaches only Tirion's own process group, and a process that lost its parent is hard to find.
+      const tirion = all.find((candidate) => candidate.parent === process.pid && holdsSession(candidate, sessionId));
+      family = tirion === undefined ? [] : familyOf(tirion, all);
+      hang.abort();
     });
     try {
       const started = await this.#supervisor.start({
@@ -150,12 +230,17 @@ export class Coder {
           timeoutMs: this.#timeoutSeconds * 1000 + GRACE_MS,
         }),
         metadata: { job: order.workbench.jobId, role: order.role },
-        ...(order.signal === undefined ? {} : { signal: order.signal }),
+        onStdoutChunk: (chunk) => watch.read(chunk),
+        signal: order.signal === undefined ? hang.signal : AbortSignal.any([order.signal, hang.signal]),
       });
       const record = await this.#supervisor.wait(started.id);
+      watch.stop();
+      await endWhatIsLeft(family);
       if (record.result === undefined) return notStarted(sessionId, record.message ?? record.error);
-      return readAttempt(order.role, sessionId, record.result, readReport(resultFile));
+      const attempt = readAttempt(order.role, sessionId, record.result, readReport(resultFile));
+      return { ...attempt, hung: hang.signal.aborted && record.result.cancelled };
     } finally {
+      watch.stop();
       await sandbox.dispose();
     }
   }
@@ -176,6 +261,8 @@ export class Coder {
       String(this.#timeoutSeconds),
       '--max-model-requests',
       String(this.#maxModelRequests),
+      '--format',
+      'jsonl',
       '--result-file',
       resultFile,
       ...workerArguments({ ...this.#worker, ...(model === undefined ? {} : { model }) }),
@@ -192,7 +279,123 @@ function workerArguments(worker: Partial<CoderConfig>): string[] {
   return flags.flatMap(([flag, value]) => (value === undefined ? [] : [flag, value]));
 }
 
-type Attempt = Readonly<{ result: WorkerResult; sessionIsBusy: boolean }>;
+/** Another process that has the session open. Tirion's message names its id. */
+type Holder = Readonly<{ pid: number | undefined }>;
+
+type Leftover = Holder & Readonly<{ endAt: number }>;
+
+type Attempt = Readonly<{ result: WorkerResult; holder: Holder | undefined; hung: boolean }>;
+
+type Process = Readonly<{ pid: number; parent: number; group: number; startedAt: string; command: string }>;
+
+/** Reads Tirion's events as they come, and calls `onSilence` when only heartbeats, or nothing, came for `limitMs`. */
+class SilenceWatch {
+  readonly #timer: NodeJS.Timeout;
+  #unfinishedLine = '';
+  #events = 0;
+  #stopped = false;
+
+  constructor(limitMs: number, onSilence: (isStillSilent: () => boolean) => Promise<void>) {
+    this.#timer = setTimeout(() => {
+      const before = this.#events;
+      // A computer that was busy or asleep can have events waiting that nobody has read yet.
+      void onSilence(() => !this.#stopped && this.#events === before);
+    }, limitMs);
+  }
+
+  read(chunk: string): void {
+    const lines = `${this.#unfinishedLine}${chunk}`.split('\n');
+    this.#unfinishedLine = lines.pop() ?? '';
+    if (this.#stopped || !lines.some(isProgress)) return;
+    this.#events += 1;
+    this.#timer.refresh();
+  }
+
+  stop(): void {
+    this.#stopped = true;
+    clearTimeout(this.#timer);
+  }
+}
+
+/** `tool_progress` ticks every second while a command runs, also when the command is long over. */
+function isProgress(line: string): boolean {
+  return line.trim() !== '' && field(parseJson(line), 'type') !== 'tool_progress';
+}
+
+function afterHang(task: string): string {
+  return [
+    'Your last command hung. The crew ended it, together with everything else that run had started. Your changes to',
+    'the files are still there. Look at what is done already, and go on with the task from there.',
+    'This is the task again, unchanged:',
+    '',
+    task,
+  ].join('\n');
+}
+
+function inWords(ms: number): string {
+  const [amount, unit] = ms < 60_000 ? [ms / 1000, 'second'] : [ms / 60_000, 'minute'];
+  const rounded = Math.round(amount * 10) / 10;
+  return `${rounded} ${unit}${rounded === 1 ? '' : 's'}`;
+}
+
+const execute = promisify(execFile);
+
+/** Every process that `ps` shows. Empty when `ps` fails: then nothing is known, and nothing is ended by its id. */
+async function processes(): Promise<Process[]> {
+  // The start time is written in the language of the environment.
+  const options = { env: { ...process.env, LC_ALL: 'C' }, timeout: PS_LIMIT_MS, maxBuffer: 64 * 1024 * 1024 };
+  const columns = 'pid=,ppid=,pgid=,lstart=,command=';
+  const { stdout } = await execute('ps', ['-axww', '-o', columns], options).catch(() => ({ stdout: '' }));
+  return stdout.split('\n').flatMap((line) => {
+    const [, pid, parent, group, startedAt = '', command = ''] =
+      /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*)$/.exec(line) ?? [];
+    return pid === undefined ? [] : [{ pid: Number(pid), parent: Number(parent), group: Number(group), startedAt, command }];
+  });
+}
+
+/** Whether the process was started for this very session. An id alone proves nothing, because ids are used again. */
+function holdsSession({ command }: Process, sessionId: string): boolean {
+  const words = command.split(/\s+/);
+  return words.some((word, index) => word === '--session-id' && words[index + 1] === sessionId);
+}
+
+/** The process and everything it started: its children, theirs, and whoever shares a process group with one of them. */
+function familyOf(root: Process, all: readonly Process[]): Process[] {
+  const crew = all.find(({ pid }) => pid === process.pid);
+  const family = new Set([root]);
+  // A set also visits what is added to it on the way.
+  for (const member of family) {
+    for (const other of all) {
+      const isRelated = other.parent === member.pid || other.group === member.group;
+      if (isRelated && other.pid !== process.pid && other.group !== crew?.group) family.add(other);
+    }
+  }
+  return [...family];
+}
+
+/** Ends those of the family that still run. The start time tells them from a later process with the same id. */
+async function endWhatIsLeft(family: readonly Process[]): Promise<void> {
+  if (family.length === 0) return;
+  const known = new Set(family.map(({ pid, startedAt }) => `${pid} ${startedAt}`));
+  const left = (await processes()).filter(({ pid, startedAt }) => known.has(`${pid} ${startedAt}`));
+  for (const { pid } of left) send(pid, 'SIGKILL');
+}
+
+/** Returns whether there was a process to send it to. Signal 0 only asks. */
+function send(pid: number, signal: NodeJS.Signals | 0): boolean {
+  try {
+    return process.kill(pid, signal);
+  } catch (error) {
+    const code = field(error, 'code');
+    if (code === 'ESRCH' || code === 'EPERM') return false;
+    throw error;
+  }
+}
+
+async function untilGone(pid: number): Promise<void> {
+  const giveUpAt = performance.now() + ENDING_MS;
+  while (send(pid, 0) && performance.now() < giveUpAt) await sleep(50);
+}
 
 /** The parts of Tirion's result file that are used. */
 type Report = Readonly<{
@@ -205,6 +408,7 @@ type Report = Readonly<{
 }>;
 
 const SESSION_BUSY = /runs in another terminal|another Tirion process|try again once it ends there/i;
+const HOLDER_ID = /\bpid (\d+)/i;
 
 /** The words Tirion's guide lists for a spent plan or account, and for a provider that asks to come back later. */
 const NO_QUOTA: readonly RegExp[] = [
@@ -234,7 +438,7 @@ function notStarted(sessionId: string, reason = 'The run ended without a result.
     verdicts: [],
     reason,
   };
-  return { result, sessionIsBusy: false };
+  return { result, holder: undefined, hung: false };
 }
 
 function readAttempt(
@@ -243,7 +447,7 @@ function readAttempt(
   run: SubagentRunResult,
   report: Report | undefined,
 ): Attempt {
-  const answer = (report?.answer ?? run.stdout).trim();
+  const answer = (report?.answer ?? '').trim();
   const problem = report?.error || run.stderr;
   const outcome = outcomeOf(run, report?.classification, problem);
   const result: WorkerResult = {
@@ -256,7 +460,13 @@ function readAttempt(
     verdicts: role === 'locksmith' ? verdictsIn(answer) : [],
     reason: outcome === 'done' ? undefined : reasonOf(run, report),
   };
-  return { result, sessionIsBusy: outcome === 'failed' && SESSION_BUSY.test(`${problem}\n${run.stderr}`) };
+  return { result, holder: outcome === 'failed' ? holderIn(`${problem}\n${run.stderr}`) : undefined, hung: false };
+}
+
+function holderIn(problem: string): Holder | undefined {
+  if (!SESSION_BUSY.test(problem)) return undefined;
+  const pid = HOLDER_ID.exec(problem)?.[1];
+  return { pid: pid === undefined ? undefined : Number(pid) };
 }
 
 function outcomeOf(run: SubagentRunResult, classification: string | undefined, problem: string): WorkerOutcome {
