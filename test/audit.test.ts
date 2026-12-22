@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { delimiter, dirname, join } from 'node:path';
+import { test } from 'node:test';
+import type { TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { Ledger } from '../src/ledger.ts';
+import { EVENTS_FILE, openLog } from '../src/log.ts';
+import type { LogData } from '../src/log.ts';
+import { temporaryDirectory } from './helpers.ts';
+
+const AUDIT = fileURLToPath(new URL('../src/audit.ts', import.meta.url));
+const REPO = 'someone/picomatch';
+const TOKEN = 'not-a-real-token';
+const FIRST_HEAD = 'a'.repeat(40);
+const HEAD = 'b'.repeat(40);
+const MERGE_COMMIT = 'd'.repeat(40);
+const URL_7 = `https://github.com/${REPO}/pull/7`;
+
+/** A stand-in for gh that knows the pull requests in the file next to it. */
+const STAND_IN_GH = `#!${process.execPath}
+const pulls = JSON.parse(require('node:fs').readFileSync(__dirname + '/pulls.json', 'utf8'));
+const [group, action, number, repo] = process.argv.slice(2);
+const fail = (message) => { console.error(message); process.exit(1); };
+if (group + action !== 'prview' || repo !== '--repo=github.com/${REPO}') fail('stand-in gh: wrong call');
+if ('SONAR_TOKEN' in process.env) fail('stand-in gh: saw the SonarQube token');
+if (pulls.down) fail('error connecting to api.github.com');
+if (!pulls[number]) fail('GraphQL: Could not resolve to a PullRequest with the number of ' + number + '.');
+console.log(JSON.stringify(pulls[number]));
+`;
+
+const PULL = {
+  url: URL_7,
+  createdAt: '2026-12-23T01:00:00Z',
+  mergedAt: '2026-12-23T01:20:00Z' as string | null,
+  mergeCommit: { oid: MERGE_COMMIT } as { oid: string } | null,
+  headRefOid: HEAD,
+  commits: [{ oid: FIRST_HEAD }, { oid: HEAD }],
+};
+
+const ANALYSIS = {
+  key: '7',
+  analysisDate: '2026-12-23T03:15:00+0200',
+  status: { qualityGateStatus: 'OK' },
+  commit: { sha: HEAD },
+};
+
+type Entry = readonly [time: string, kind: string, data?: LogData];
+
+const OPENED: Entry = ['01:00:02', 'pull-request', { number: 7, url: URL_7, branch: 'inside-job/one', head: HEAD }];
+const GATE: Entry = ['01:16:00', 'gate', { number: 7, head: HEAD, status: 'passed' }];
+const MERGED: Entry = ['01:20:03', 'merged', { number: 7, head: HEAD, commit: MERGE_COMMIT }];
+
+type Outside = Readonly<{ pulls?: object; analyses?: object[]; sonarStatus?: number }>;
+
+/** Writes a log, and answers for GitHub and SonarQube with stand-ins. */
+async function night(t: TestContext, entries: readonly Entry[], outside: Outside = {}) {
+  const directory = temporaryDirectory(t);
+  const ledger = new Ledger(join(directory, 'ledger.db'));
+  t.after(() => ledger.close());
+  let time = '';
+  const log = openLog(ledger, directory, () => new Date(`2026-12-23T${time}Z`));
+  for (const [at, kind, data] of [['00:59:00', 'clock-in', { repo: REPO }] as const, ...entries]) {
+    time = at;
+    log('crew', kind, { kind, ...data });
+  }
+  writeFileSync(join(directory, 'gh'), STAND_IN_GH, { mode: 0o755 });
+  writeFileSync(join(directory, 'pulls.json'), JSON.stringify(outside.pulls ?? { 7: PULL }));
+
+  const asked: Array<string | undefined> = [];
+  const server = createServer((request, response) => {
+    asked.push(request.url, request.headers.authorization);
+    response.writeHead(outside.sonarStatus ?? 200, { 'x-stand-in': 'sonar' });
+    response.end(JSON.stringify({ pullRequests: outside.analyses ?? [ANALYSIS] }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const env = {
+    PATH: [directory, dirname(process.execPath), process.env['PATH']].join(delimiter),
+    SONAR_HOST_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    SONAR_PROJECT: 'someone_picomatch',
+    SONAR_TOKEN: TOKEN,
+  };
+  return { directory, env, asked, events: join(directory, EVENTS_FILE) };
+}
+
+/** Runs the audit as a program, because its exit code and its lines are what people use. */
+function audit(directory: string, env: NodeJS.ProcessEnv): Promise<{ code: number; lines: string[]; stderr: string }> {
+  return new Promise((resolve) => {
+    execFile(process.execPath, [AUDIT, directory], { env }, (error, stdout, stderr) => {
+      resolve({ code: Number(error?.code ?? 0), lines: stdout.trimEnd().split('\n'), stderr });
+    });
+  });
+}
+
+test('a true log is confirmed', async (t) => {
+  const { directory, env, asked } = await night(t, [OPENED, GATE, MERGED]);
+  const { code, lines, stderr } = await audit(directory, env);
+  assert.equal(code, 0, stderr);
+  assert.deepEqual(lines, [
+    `confirmed     2026-12-23T01:00:02Z pull request 7 opened with commit ${HEAD}`,
+    `confirmed     2026-12-23T01:16:00Z gate of pull request 7 was "passed" for commit ${HEAD}`,
+    `confirmed     2026-12-23T01:20:03Z pull request 7 merged as commit ${MERGE_COMMIT}`,
+    'Longest gap between log lines: 15 min 58 s, from 2026-12-23T01:00:02Z.',
+  ]);
+  assert.deepEqual(asked, ['/api/project_pull_requests/list?project=someone_picomatch', `Bearer ${TOKEN}`]);
+});
+
+test('a merge time that was edited in the log is found', async (t) => {
+  for (const edited of ['01:05:03', '04:20:03']) {
+    const { directory, env, events } = await night(t, [OPENED, GATE, MERGED]);
+    writeFileSync(events, readFileSync(events, 'utf8').replace('01:20:03', edited));
+    const { code, lines } = await audit(directory, env);
+    assert.equal(code, 1);
+    assert.match(lines[2] ?? '', /^differs .*: GitHub says it was merged at 2026-12-23T01:20:00Z$/);
+  }
+});
+
+test('a claim that GitHub or SonarQube contradicts differs, with the reason', async (t) => {
+  const change = ([time, kind, data]: Entry, changes: LogData): Entry => [time, kind, { ...data, ...changes }];
+  const cases: ReadonlyArray<readonly [Entry, RegExp, Outside?]> = [
+    [change(MERGED, { commit: HEAD }), /GitHub names merge commit d{40}$/],
+    [change(MERGED, { head: FIRST_HEAD }), /its head was a{40}, and GitHub says b{40}$/],
+    [MERGED, /GitHub says it is not merged$/, { pulls: { 7: { ...PULL, mergedAt: null, mergeCommit: null } } }],
+    [MERGED, /GitHub has no such pull request$/, { pulls: {} }],
+    [change(OPENED, { head: MERGE_COMMIT }), /GitHub does not list that commit in it$/],
+    [change(OPENED, { url: 'https://github.com/other/one/pull/7' }), /its address is https:.*, not https:/],
+    [['00:59:30', 'gate', GATE[2]], /SonarQube analysed it later, at 2026-12-23T01:15:00Z$/],
+    [GATE, /SonarQube says it failed$/, { analyses: [{ ...ANALYSIS, status: { qualityGateStatus: 'ERROR' } }] }],
+  ];
+  for (const [entry, reason, outside] of cases) {
+    const { directory, env } = await night(t, [entry], outside);
+    const { code, lines } = await audit(directory, env);
+    assert.match(lines[0] ?? '', /^differs /);
+    assert.match(lines[0] ?? '', reason);
+    assert.equal(code, 1);
+  }
+});
+
+test('what the outside world no longer says cannot be checked, and is no error', async (t) => {
+  const cases: ReadonlyArray<readonly [Entry, RegExp, Outside?]> = [
+    [GATE, /SonarQube no longer has this pull request$/, { analyses: [] }],
+    [GATE, /only has its gate for commit a{40}$/, { analyses: [{ ...ANALYSIS, commit: { sha: FIRST_HEAD } }] }],
+    [GATE, /SonarQube answered 401$/, { sonarStatus: 401 }],
+    [['01:16:00', 'gate', { ...GATE[2], status: 'none' }], /no gate was seen in time$/],
+    [MERGED, /gh pr view failed: error connecting to api\.github\.com$/, { pulls: { down: true } }],
+    [['01:20:03', 'merged', {}], /the entry names no pull request$/],
+  ];
+  for (const [entry, reason, outside] of cases) {
+    const { directory, env } = await night(t, [entry], outside);
+    const { code, lines } = await audit(directory, env);
+    assert.match(lines[0] ?? '', /^cannot check /);
+    assert.match(lines[0] ?? '', reason);
+    assert.equal(code, 0);
+  }
+});
+
+test('a late entry is fine after a crash, and so is a second try on the same pull request', async (t) => {
+  const { directory, env } = await night(t, [
+    ['01:05:00', 'restart', { cause: 'crash' }],
+    ['01:05:05', 'pull-request', { ...OPENED[2], head: FIRST_HEAD }],
+    ['01:12:00', 'pull-request', OPENED[2]],
+  ]);
+  const { code, lines } = await audit(directory, env);
+  assert.equal(code, 0, lines.join('\n'));
+  assert.equal(lines.filter((line) => line.startsWith('confirmed')).length, 2);
+});
+
+test('without SonarQube settings the gates cannot be checked, and the rest is', async (t) => {
+  const { directory, env } = await night(t, [GATE, MERGED]);
+  const { code, lines } = await audit(directory, { ...env, SONAR_PROJECT: '' });
+  assert.equal(code, 0);
+  assert.match(lines[0] ?? '', /^cannot check .*SONAR_PROJECT is not set$/);
+  assert.match(lines[1] ?? '', /^confirmed /);
+});
+
+test('a line cut short by a crash is reported, and the others are still checked', async (t) => {
+  const { directory, env, events } = await night(t, [MERGED]);
+  appendFileSync(events, '{"id":3,"time":"2026-');
+  const { code, lines } = await audit(directory, env);
+  assert.equal(code, 0);
+  assert.match(lines[0] ?? '', /^cannot check {2}line 3 of events\.jsonl: it is not a complete event$/);
+  assert.match(lines[1] ?? '', /^confirmed /);
+});
+
+test('a night without a log is refused', async (t) => {
+  const { code, stderr } = await audit(temporaryDirectory(t), { PATH: process.env['PATH'] });
+  assert.equal(code, 2);
+  assert.match(stderr, /^There is no log at /);
+});
