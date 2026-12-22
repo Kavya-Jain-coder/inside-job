@@ -140,6 +140,13 @@ test('a target must be inside the home, the current or the temporary directory o
   assert.equal(targetOf('target'), target);
 });
 
+test('a fresh start is a flag without a value, and no variable can make it last', () => {
+  assert.equal(loadConfig([], { INSIDE_JOB_FRESH: 'true' }).fresh, false);
+  const config = loadConfig(['--fresh', '--hours', '2'], {});
+  assert.deepEqual([config.fresh, config.hours], [true, 2]);
+  assert.throws(() => loadConfig(['--fresh=yes'], {}), { name: 'ConfigError', message: /--fresh/ });
+});
+
 test('an empty flag, an unknown flag and a stray argument are refused', () => {
   assert.throws(() => loadConfig(['--hours='], {}), /INSIDE_JOB_HOURS \(--hours\)/);
   assert.throws(() => loadConfig(['--hour', '2'], {}), { name: 'ConfigError', message: /--hour'/ });

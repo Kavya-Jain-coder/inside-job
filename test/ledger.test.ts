@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Ledger } from '../src/ledger.ts';
@@ -98,6 +98,24 @@ test('a recorded boot survives SIGKILL', (t) => {
   const ledger = new Ledger(path);
   t.after(() => ledger.close());
   assert.deepEqual(ledger.boots().map((boot) => boot.pid), [child.pid]);
+});
+
+test('a ledger that is only read must exist, stays as it is and gets no company', (t) => {
+  const directory = temporaryDirectory(t);
+  // The address of the file must not end at these signs.
+  const path = join(directory, 'night #1 100%?.db');
+  assert.throws(() => new Ledger(path, { readOnly: true }));
+  const writer = new Ledger(path);
+  const boot = writer.recordBoot('clock-in');
+  const during = new Ledger(path, { readOnly: true });
+  assert.equal(during.boots().length, 1, 'a night that is still open can be read');
+  during.close();
+  writer.close();
+  const reader = new Ledger(path, { readOnly: true });
+  assert.deepEqual(reader.boots().map(({ id }) => id), [boot]);
+  assert.throws(() => reader.recordBoot('restart'), /readonly/);
+  reader.close();
+  assert.deepEqual(readdirSync(directory), ['night #1 100%?.db']);
 });
 
 test('adding a job twice keeps the first one and its progress', (t) => {

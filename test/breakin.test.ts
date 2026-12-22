@@ -8,6 +8,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -304,20 +305,36 @@ const SURVEY_PROCESS = `
   await survey(JSON.parse(waysIn), { copies, testCommand: JSON.parse(command), ledger, boot, log() {} });
 `;
 
-test('a survey killed half way carries on without repeating a finished break-in', async (t) => {
-  const { target, night, ledger, options } = openNight(t);
+test('a survey killed half way carries on without repeating a finished break-in', { timeout: 240_000 }, async (t) => {
+  const { parent, target, night, ledger, options } = openNight(t);
+  // From the third bug on, the tests do not end before the survey is killed. Without the file they always end.
+  const held = join(parent, 'held');
+  const script = `
+    const fs = require('node:fs');
+    const held = ${JSON.stringify(held)};
+    if (fs.readFileSync(${JSON.stringify(UTILS)}, 'utf8') === ${JSON.stringify(planted(WAYS_IN[2]!))}) fs.writeFileSync(held, '');
+    const pause = new Int32Array(new SharedArrayBuffer(4));
+    while (fs.existsSync(held)) Atomics.wait(pause, 0, 0, 10);
+    require('./utils.js');
+  `;
+  writeFileSync(join(target.directory, 'test/held.js'), script);
+  const command = [process.execPath, 'test/held.js'];
   const modules = ['breakin.ts', '../ledger.ts'].map((name) => new URL(`../src/burglar/${name}`, import.meta.url).href);
-  const data = [target.directory, night, JSON.stringify(WAYS_IN), JSON.stringify(TEST_COMMAND)];
+  const data = [target.directory, night, JSON.stringify(WAYS_IN), JSON.stringify(command)];
   const child = spawn(process.execPath, ['--input-type=module', '-e', SURVEY_PROCESS, ...modules, ...data], {
     stdio: ['ignore', 'inherit', 'inherit'],
   });
   const ended = once(child, 'exit');
   t.after(() => child.kill('SIGKILL'));
-  await until(() => ledger.breakIns().length >= 2, 'two break-ins');
+  while (!existsSync(held)) {
+    assert.equal(child.exitCode, null, 'the survey ended before it could be killed');
+    await wait(20);
+  }
   child.kill('SIGKILL');
   assert.deepEqual(await ended, [null, 'SIGKILL']);
+  rmSync(held);
   const finished = new Set(ledger.breakIns().map((entry) => entry.key));
-  assert.ok(finished.size < WAYS_IN.length, 'the survey ended before it could be killed');
+  assert.deepEqual([...finished], WAYS_IN.slice(0, 2).map(({ key }) => key));
 
   const result = await survey(WAYS_IN, options(1));
   assert.deepEqual([result.planted, result.caught, result.missed], [6, 4, 2]);

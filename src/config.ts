@@ -46,6 +46,8 @@ export type Config = Readonly<{
   /** The only GitHub repository the crew may touch, as owner/name. */
   repo: string | undefined;
   gateWaitMinutes: number;
+  /** Works as if no other night had been there. */
+  fresh: boolean;
   sonar: SonarConfig;
 }>;
 
@@ -168,6 +170,9 @@ const SETTINGS = {
 /** Every environment variable the project reads, for checking `.env.example`. */
 export const CONFIG_VARIABLES: readonly string[] = Object.values(SETTINGS).map((setting) => setting.variable);
 
+/** A flag without a value. It has no variable, because one that stays set would make the crew forget every night. */
+const FRESH = 'fresh';
+
 const DEFAULT_HOURS = 8;
 const DEFAULT_HOLES_PER_JOB = 4;
 
@@ -176,7 +181,7 @@ const DEFAULT_HOLES_PER_JOB = 4;
  * over its variable, and an empty variable counts as unset.
  */
 export function loadConfig(args: readonly string[], env: Environment): Config {
-  const flags = readFlags(args);
+  const { fresh, flags } = readFlags(args);
 
   function read<T>(setting: Setting, parse: (text: string) => T | undefined): T | undefined {
     const flag = setting.flag === undefined ? undefined : flags[setting.flag];
@@ -214,6 +219,7 @@ export function loadConfig(args: readonly string[], env: Environment): Config {
     holesPerJob: Number(read(SETTINGS.holesPerJob, matching(/^(?:[1-9]|10)$/)) ?? DEFAULT_HOLES_PER_JOB),
     repo: read(SETTINGS.repo, matching(/^[A-Za-z\d][A-Za-z\d-]*\/(?!\.{1,2}$)[\w.-]+$/)),
     gateWaitMinutes: read(SETTINGS.gateWaitMinutes, numberUpTo(120)) ?? 15,
+    fresh,
     sonar: sonarConfig(
       read(SETTINGS.sonarHostUrl, serviceUrl) ?? 'https://sonarcloud.io',
       read(SETTINGS.sonarProject, matching(/^(?=.*[^\d])[\w.:-]+$/)),
@@ -228,15 +234,17 @@ function invalid(setting: Setting): ConfigError {
   return new ConfigError(`${setting.variable}${flag} is not valid. It accepts ${setting.accepts}.`);
 }
 
-function readFlags(args: readonly string[]): Readonly<Record<string, string | undefined>> {
+function readFlags(args: readonly string[]): Readonly<{ fresh: boolean; flags: Readonly<Record<string, string | undefined>> }> {
   const settings: readonly Setting[] = Object.values(SETTINGS);
   const names = settings.flatMap((setting) => setting.flag ?? []);
   const options = Object.fromEntries(names.map((name) => [name, { type: 'string' as const }]));
   try {
-    return parseArgs({ args: [...args], options, strict: true }).values as Record<string, string | undefined>;
+    const { values } = parseArgs({ args: [...args], options: { ...options, [FRESH]: { type: 'boolean' } }, strict: true });
+    const { [FRESH]: fresh, ...flags } = values;
+    return { fresh: fresh === true, flags: flags as Record<string, string | undefined> };
   } catch (error) {
     const problem = error instanceof Error ? error.message : String(error);
-    throw new ConfigError(`${problem}\nFlags: ${names.map((name) => `--${name}`).join(', ')}.`, { cause: error });
+    throw new ConfigError(`${problem}\nFlags: ${[...names, FRESH].map((name) => `--${name}`).join(', ')}.`, { cause: error });
   }
 }
 

@@ -10,6 +10,14 @@ export type PullRequest = {
   headCommit: string;
 };
 
+/** Whether a pull request is still as the crew left it. */
+export type PullRequestState = Readonly<{
+  state: 'OPEN' | 'CLOSED' | 'MERGED';
+  headCommit: string;
+  /** The crew writes none, so every review is from somebody else. */
+  reviews: number;
+}>;
+
 export type NewPullRequest = Readonly<{ branch: string; title: string; body: string }>;
 
 export type MergeRequest = Readonly<{
@@ -134,6 +142,13 @@ export class GitHub {
     const number = /^\/pull\/(\d+)$/.exec(this.#pathInRepository(created.trim()) ?? '')?.[1];
     if (number === undefined) throw new GitHubError(`gh pr create did not name a pull request in ${this.#repo}.`);
     return this.#pullRequest(Number(number));
+  }
+
+  /** Only looks, and changes nothing. */
+  async stateOf(pullRequest: number): Promise<PullRequestState> {
+    const output = await this.#run(['pr', 'view', String(pullRequest), '--json=state,headRefOid,reviews']);
+    const { state, headRefOid, reviews } = JSON.parse(output) as Pick<PullRequestView, 'state' | 'headRefOid'> & { reviews: unknown[] | null };
+    return { state, headCommit: headRefOid, reviews: reviews?.length ?? 0 };
   }
 
   /** Marks a pushed commit as proven. GitHub shows only the latest status of a name, so a repeat changes nothing. */

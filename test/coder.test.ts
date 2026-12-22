@@ -5,7 +5,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { FileSubagentSessionStore } from '@future-agi/omega-core';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { FileSubagentSessionStore, SubagentSupervisor } from '@future-agi/omega-core';
+import type { SubagentRunInput } from '@future-agi/omega-core';
 import { Coder, locksmithTask, readProcess, renovatorTask } from '../src/coder.ts';
 import type { AlarmPlace, CoderOptions, Hole, SonarIssue, WorkOrder, WorkerOutcome, WorkerResult } from '../src/coder.ts';
 import type { CoderConfig } from '../src/config.ts';
@@ -26,8 +28,8 @@ type Reply = Readonly<{
   stuckLaunches?: number;
   /** Run a command for this long before the answer, with nothing but ticks. */
   commandMs?: number;
-  /** Say something every moment for this long before the answer. */
-  talkMs?: number;
+  /** Say something every moment until the test has heard enough, and only then answer. */
+  talks?: boolean;
 }>;
 
 /** What the stand-in saw on its last launch. */
@@ -63,12 +65,20 @@ const finish = () => {
   process.stderr.write(reply.stderr ?? '');
   process.exitCode = reply.exitCode ?? 0;
 };
-const keepUp = (step, ms) => {
-  const timer = setInterval(step, 40);
+const work = (ms) => {
+  const timer = setInterval(tick, 40);
   setTimeout(() => {
     clearInterval(timer);
     setTimeout(finish, 40);
   }, ms);
+};
+const talk = () => {
+  const timer = setInterval(() => {
+    say('text_delta', { text: 'fake-tirion' });
+    if (!fs.existsSync(path.join(__dirname, 'enough'))) return;
+    clearInterval(timer);
+    finish();
+  }, 40);
 };
 const refused = reply.busyLaunches === undefined ? reply.holder !== undefined && isRunning(reply.holder) : launches <= reply.busyLaunches;
 if (refused) {
@@ -84,16 +94,21 @@ if (refused) {
   fs.appendFileSync(path.join(__dirname, 'helpers.txt'), helper.pid + '\\n');
   setInterval(tick, 40);
 } else if (reply.commandMs !== undefined) {
-  keepUp(tick, reply.commandMs);
-} else if (reply.talkMs !== undefined) {
-  keepUp(() => say('text_delta', { text: 'fake-tirion' }), reply.talkMs);
+  work(reply.commandMs);
+} else if (reply.talks) {
+  talk();
 } else {
   finish();
 }
 `;
 
 /** Every test here starts processes, and a hang must fail the test instead of holding up the run. */
-const LIMIT = { timeout: 60_000 };
+const LIMIT = { timeout: 240_000 };
+
+/** Has no limit of its own, because a slow machine is no failure. The limit of the test ends a wait for nothing. */
+async function until(condition: () => boolean): Promise<void> {
+  while (!condition()) await sleep(10);
+}
 
 function isRunning(pid: number): boolean {
   try {
@@ -103,18 +118,73 @@ function isRunning(pid: number): boolean {
   }
 }
 
-/** A process with a session id on its command line, as a Tirion of a former crew has. It is deaf to SIGTERM. */
-async function leaveBehind(t: TestContext, sessionId: string, endsAfterMs?: number): Promise<number> {
-  const life = endsAfterMs === undefined ? 'setInterval(() => {}, 1000)' : `setTimeout(() => process.exit(), ${endsAfterMs})`;
+/**
+ * A process with a session id on its command line, as a Tirion of a former crew has. It is deaf to SIGTERM, and
+ * ends by itself after `finish` is called.
+ */
+async function leaveBehind(t: TestContext, sessionId: string): Promise<{ holder: number; finish: () => void }> {
+  const life = "process.stdin.resume().on('end', () => process.exit())";
   const code = `process.on('SIGTERM', () => {}); ${life}; console.log('fake-tirion: ready')`;
   const child = spawn(process.execPath, ['-e', code, '--', '--session-id', sessionId], {
     detached: true,
-    stdio: ['ignore', 'pipe', 'ignore'],
+    stdio: ['pipe', 'pipe', 'ignore'],
   });
   t.after(() => child.kill('SIGKILL'));
   await once(child.stdout, 'data');
   assert.ok(child.pid !== undefined);
-  return child.pid;
+  return { holder: child.pid, finish: () => child.stdin.end() };
+}
+
+const SILENCE_MS = 4000;
+
+/**
+ * Puts the limit on silence on a clock that only the test moves, so that a slow machine never looks like a Tirion
+ * that hangs. It is known by its length, `SILENCE_MS`. Every other timer is real.
+ */
+function mockSilence(t: TestContext) {
+  let now = 0;
+  let endsAt = Infinity;
+  let expire = (): void => undefined;
+  const { setTimeout: startTimer } = globalThis;
+  const stubTimer = (callback: () => void, ms?: number, ...rest: []): unknown => {
+    if (ms !== SILENCE_MS) return startTimer(callback, ms, ...rest);
+    expire = callback;
+    const timer = {
+      refresh() {
+        endsAt = now + SILENCE_MS;
+        return timer;
+      },
+    };
+    return timer.refresh();
+  };
+  t.mock.method(globalThis, 'setTimeout', stubTimer as typeof setTimeout);
+
+  let output = '';
+  const { start } = SubagentSupervisor.prototype;
+  t.mock.method(SubagentSupervisor.prototype, 'start', function (this: SubagentSupervisor, input: SubagentRunInput) {
+    const onStdoutChunk = (chunk: string): void => {
+      void input.onStdoutChunk?.(chunk);
+      output += chunk;
+    };
+    return start.call(this, { ...input, onStdoutChunk });
+  });
+  /** How many whole events of this type the crew has read, over all launches. */
+  const heard = (type: string): number =>
+    output.split('\n').slice(0, -1).filter((line) => line.includes(`"type":"${type}"`)).length;
+  return {
+    heard,
+    /** Waits until the crew has read one more event of this type. */
+    async more(type: string): Promise<void> {
+      const before = heard(type);
+      await until(() => heard(type) > before);
+    },
+    pass(ms: number): void {
+      now += ms;
+      if (now < endsAt) return;
+      endsAt = Infinity;
+      expire();
+    },
+  };
 }
 
 function hire(t: TestContext, reply: Reply, options: Partial<CoderOptions> = {}) {
@@ -154,6 +224,8 @@ function hire(t: TestContext, reply: Reply, options: Partial<CoderOptions> = {})
     /** The lines for the night's log. */
     notes,
     helpers,
+    /** Lets a stand-in that talks come to its answer. */
+    hasHeardEnough: () => writeFileSync(join(directory, 'enough'), ''),
     work: (more: Pick<Partial<WorkOrder>, 'signal' | 'checkMs' | 'role'> = {}): Promise<WorkerResult> =>
       coder.work({ workbench, role: 'locksmith', task: 'Add a test.\n', note: (line) => notes.push(line), ...more }),
     seen: () => JSON.parse(readFileSync(join(directory, 'seen.json'), 'utf8')) as Seen,
@@ -363,11 +435,20 @@ test('a session that a killed crew left running is waited for', async (t) => {
 
 test('a Tirion that only ticks is ended with its helpers, and the same session goes on', LIMIT, async (t) => {
   const report = { final_text: 'fake-tirion: went on' };
-  // The second launch has to speak up within the limit too, also on a busy computer.
-  const { work, seen, notes, helpers } = hire(t, { stuckLaunches: 1, report }, { silenceMs: 4000 });
-  const { outcome, answer, reason, durationMs } = await work();
+  const { nightDir, work, seen, notes, helpers } = hire(t, { stuckLaunches: 1, report }, { silenceMs: SILENCE_MS });
+  const tirion = mockSilence(t);
+  const working = work();
+  // The ticks in between must not start the limit again.
+  for (let half = 0; half < 2; half += 1) {
+    await tirion.more('tool_progress');
+    tirion.pass(SILENCE_MS / 2);
+  }
+  const { outcome, answer, reason, durationMs } = await working;
   assert.deepEqual({ outcome, answer, reason }, { outcome: 'done', answer: 'fake-tirion: went on', reason: undefined });
-  assert.ok(durationMs >= 4000, `${durationMs} ms include the run that hung`);
+  const runs = await new FileSubagentSessionStore(join(nightDir, 'coder', 'sessions.json')).list();
+  const durations = runs.map(({ result }) => result?.durationMs ?? 0);
+  assert.equal(durations.length, 2);
+  assert.equal(durationMs, durations.reduce((sum, ms) => sum + ms, 0), 'the run that hung counts too');
   const { launches, args, stdin } = seen();
   assert.equal(launches, 2);
   assert.equal(args[args.indexOf('--session-id') + 1], 'job-1-locksmith');
@@ -379,8 +460,14 @@ test('a Tirion that only ticks is ended with its helpers, and the same session g
 });
 
 test('a Tirion that hangs twice on one try is stopped short', LIMIT, async (t) => {
-  const { work, seen, notes, helpers } = hire(t, { stuckLaunches: 9 }, { silenceMs: 1500 });
-  const { outcome, reason } = await work();
+  const { work, seen, notes, helpers } = hire(t, { stuckLaunches: 9 }, { silenceMs: SILENCE_MS });
+  const tirion = mockSilence(t);
+  const working = work();
+  for (const launch of [1, 2]) {
+    await until(() => tirion.heard('stream_header') === launch && helpers().length === launch);
+    tirion.pass(SILENCE_MS);
+  }
+  const { outcome, reason } = await working;
   assert.equal(outcome, 'stopped-short');
   assert.match(reason ?? '', /hung twice/);
   assert.equal(seen().launches, 2);
@@ -397,22 +484,34 @@ test('a slow command may take three times as long as the last full check', LIMIT
 });
 
 test('a Tirion that keeps talking may work for longer than the limit', LIMIT, async (t) => {
-  const { work, seen, notes } = hire(t, { talkMs: 5000 }, { silenceMs: 4000 });
-  assert.equal((await work()).outcome, 'done');
+  const { work, seen, notes, hasHeardEnough } = hire(t, { talks: true }, { silenceMs: SILENCE_MS });
+  const tirion = mockSilence(t);
+  const working = work();
+  for (let round = 0; round < 3; round += 1) {
+    await tirion.more('text_delta');
+    tirion.pass(SILENCE_MS - 1);
+  }
+  hasHeardEnough();
+  assert.equal((await working).outcome, 'done');
   assert.equal(seen().launches, 1);
   assert.deepEqual(notes, []);
 });
 
 test('a leftover Tirion that ends by itself is waited for and not touched', LIMIT, async (t) => {
-  const holder = await leaveBehind(t, 'job-1-locksmith', 1500);
+  const { holder, finish } = await leaveBehind(t, 'job-1-locksmith');
   const { work, seen, notes } = hire(t, { holder });
-  assert.equal((await work()).outcome, 'done');
+  const { mock: launch } = t.mock.method(SubagentSupervisor.prototype, 'start');
+  const working = work();
+  // By the next launch the crew has decided what to do about the leftover.
+  await until(() => launch.callCount() > 2);
+  finish();
+  assert.equal((await working).outcome, 'done');
   assert.ok(seen().launches > 1);
   assert.deepEqual(notes, [`waits for the Tirion that a former crew left behind (process ${holder}): it still holds the session`]);
 });
 
 test('a leftover Tirion that never ends is ended, and the session is opened again', LIMIT, async (t) => {
-  const holder = await leaveBehind(t, 'job-1-locksmith');
+  const { holder } = await leaveBehind(t, 'job-1-locksmith');
   const { work, notes } = hire(t, { holder }, { leftoverMs: 200 });
   assert.equal((await work()).outcome, 'done');
   assert.equal(isRunning(holder), false);
@@ -422,7 +521,7 @@ test('a leftover Tirion that never ends is ended, and the session is opened agai
 
 test('a process that is not the Tirion of this very session is never touched', LIMIT, async (t) => {
   // Another session whose id starts with the same letters is the closest that a different program can come.
-  const holder = await leaveBehind(t, 'job-1-locksmith-2');
+  const { holder } = await leaveBehind(t, 'job-1-locksmith-2');
   const { work, seen, notes } = hire(t, { holder, busyLaunches: 5 }, { leftoverMs: 1 });
   assert.equal((await work()).outcome, 'done');
   assert.equal(seen().launches, 6);

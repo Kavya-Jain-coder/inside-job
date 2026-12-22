@@ -1,5 +1,7 @@
 import { decisions } from './decisions.ts';
+import type { Decision } from './decisions.ts';
 import type { EditorFacts, Template } from './desk.ts';
+import { totalsOf } from './facts.ts';
 import type { Hole, JobFacts, LaterLook, NightFacts, Rest, Restart, Wait } from './facts.ts';
 import { clip, count, dollars, duration, figure, list, listSome, times } from './phrases.ts';
 import type { Clock } from './phrases.ts';
@@ -58,6 +60,24 @@ export function laterLookNote({ laterLooks, lastLook }: NightFacts, clock: Clock
       ? list(laterLooks.map(place))
       : `${count(laterLooks.length, laterLooks.some((look) => look.function) ? 'place' : 'file')} between ${clock.time(first.at)} and ${clock.time(last.at)}`;
   return `“Missed now” counts the newest look at each file. The crew looked again at ${where}.`;
+}
+
+/** The totals of all nights, from the second one on. */
+export function storySoFar(facts: NightFacts): string | null {
+  const { earlier } = facts;
+  if (earlier === null || earlier.count === 0) return null;
+  const tonight = totalsOf(facts);
+  const [closed, fixes, merged] = (['closed', 'fixes', 'merged'] as const).map((part) => earlier.totals[part] + tonight[part]);
+  return (
+    `The story so far, after ${figure(earlier.count + 1)} nights: ` +
+    `${count(closed ?? 0, 'bug no longer gets', 'bugs no longer get')} past the tests, ` +
+    `${count(fixes ?? 0, 'SonarQube fix is', 'SonarQube fixes are')} in, and ${count(merged ?? 0, 'pull request is', 'pull requests are')} merged.`
+  );
+}
+
+/** Such as `Waiting since Tuesday 22 December 2026. `, or nothing for something new. */
+export function waitingSince({ since }: Pick<Decision, 'since'>, clock: Clock): string {
+  return since === null ? '' : `Waiting since ${clock.date(since)}. `;
 }
 
 /** What the Night Editor is told. A number that is not known is not mentioned. */
@@ -168,7 +188,13 @@ function processTroubles(facts: NightFacts, clock: Clock): string[] {
       (n) => `${count(n, 'finished step')} ran again after a restart, which should never happen: ${stepNames(facts)}.`,
     ),
     ...waitLines(facts.waits),
+    unreadableLine(facts.earlier?.unreadable ?? []),
   ];
+}
+
+function unreadableLine(nights: readonly string[]): string {
+  const names = listSome(nights, MOST_IN_A_SENTENCE);
+  return said(nights.length, (n) => `The crew could not use the ${n === 1 ? 'ledger' : 'ledgers'} of ${names}, so this paper leaves out what ${n === 1 ? 'it knows' : 'they know'}.`);
 }
 
 function stepNames(facts: NightFacts): string {
@@ -300,9 +326,15 @@ export function shiftNotes(facts: NightFacts, clock: Clock): Note[] {
     { name: 'Tirion sessions', value: figure(sessions.count) },
     { name: 'At list prices', value: sessions.costUsd.known ? dollars(sessions.costUsd.value) : `Left out. ${sessions.costUsd.why}` },
     { name: 'Jobs never started', value: figure(facts.jobsNeverStarted) },
+    ...earlierNote(facts),
     { name: 'Bugs that hung the tests', value: `${figure(bugs.timedOut)}${bugs.timedOut === 0 ? '' : ', counted as caught'}` },
     ...(bugs.wiredLater === 0 ? [] : [{ name: 'Alarms for holes found later', value: figure(bugs.wiredLater) }]),
   ];
+}
+
+function earlierNote({ jobs }: NightFacts): Note[] {
+  const merged = jobs.filter(({ earlier, outcome }) => earlier !== null && outcome === 'merged').length;
+  return merged === 0 ? [] : [{ name: 'Merged for earlier nights', value: count(merged, 'pull request') }];
 }
 
 function restartNote(facts: NightFacts): string {

@@ -26,6 +26,7 @@ import type { Job, LedgerEvent } from '../ledger.ts';
 import { openLog } from '../log.ts';
 import type { Log } from '../log.ts';
 import { writeReport } from '../report/edition.ts';
+import { textsIn } from '../report/read.ts';
 import { createThinkers } from './agents.ts';
 import type { Thinkers } from './agents.ts';
 import { ShiftOver, nextStep, runJob, whyWait } from './job.ts';
@@ -33,6 +34,8 @@ import type { JobPayload, JobTools, WaitReason } from './job.ts';
 import { JobLease, enqueue, lockOut } from './lease.ts';
 import { Heartbeat, breakerOf, dataOf, endOfShift, lookMs, sleepUntil, slowestJobMs } from './pace.ts';
 import type { Breaker } from './pace.ts';
+import { readPast } from './past.ts';
+import type { Past } from './past.ts';
 import {
   breaksTheRules,
   bugsToLookAt,
@@ -44,7 +47,9 @@ import {
   sortFindings,
 } from './plan.ts';
 import type { Claim, Night, PlannedJob, Refusal, SurveyedFile } from './plan.ts';
-import { RESTART_CAUSE_VARIABLE } from './watchman.ts';
+import { LEDGER_FILE, RESTART_CAUSE_VARIABLE } from './watchman.ts';
+import { finishPullRequests, recallFiles, tellWhatWaits, withPast } from './yesterday.ts';
+import type { YesterdayTools } from './yesterday.ts';
 
 /** Tests put stand-ins and short times here. */
 export type CrewOptions = Readonly<{
@@ -119,7 +124,7 @@ export async function runCrew(config: Config, signal: AbortSignal, options: Crew
       if (release === undefined) throw new ConfigError(`Another crew is at work in ${directory}.`);
       unlock.push(release);
     }
-    const ledger = new Ledger(join(settings.runDir, 'ledger.db'));
+    const ledger = new Ledger(join(settings.runDir, LEDGER_FILE));
     try {
       return await new Shift(config, settings, ledger, signal, options).run();
     } finally {
@@ -164,6 +169,7 @@ class Shift {
   readonly #overtimeEndsAt: number;
   readonly #queue: WorkQueue;
   readonly #tools: JobTools;
+  readonly #past: Past;
   #endReason: EndReason = 'time';
   #nothingLeft = false;
   #isLooking = false;
@@ -190,6 +196,7 @@ class Shift {
     this.#overtimeEndsAt = this.#endsAt + (options.overtimeMs ?? OVERTIME_MS);
     this.#pulse = new Heartbeat(openLog(ledger, runDir), this.#endsAt, () => this.#timeIsUp());
     this.#log = this.#pulse.log;
+    this.#past = readPast({ runDir, repo, before: startedAt, ...this.#nightsToRead() });
     const papers = join(nightDir, 'nights', this.#night.id);
     this.#queue = createWorkQueue({
       filePath: join(papers, 'queue.jsonl'),
@@ -228,6 +235,7 @@ class Shift {
     try {
       this.#logRestart();
       await this.#clockIn();
+      await this.#lookBack();
       await this.#work();
     } catch (error) {
       if (error instanceof ConfigError) this.#log('crew', `cannot go on. ${error.message}`, {});
@@ -317,6 +325,44 @@ class Shift {
       baseCommit: commit,
       openIssues: await this.#countIssues(),
     });
+  }
+
+  // Earlier nights
+
+  /** A crew that was killed goes on with the nights it knew at clock-in. */
+  #nightsToRead(): Readonly<{ only?: readonly string[] }> {
+    const [known] = this.#eventsOf('earlier-nights');
+    if (known !== undefined) return { only: textsIn(dataOf(known), 'nights') };
+    return this.#config.fresh ? { only: [] } : {};
+  }
+
+  /** Finishes what earlier nights left open and tells what still waits for the human, before anything new begins. */
+  async #lookBack(): Promise<void> {
+    if (this.#eventsOf('earlier-nights').length > 0) return;
+    const { nights, unreadable, totals } = this.#past;
+    this.#pulse.doing = 'looking at what earlier nights left';
+    for (const { night, why } of unreadable) this.#log('crew', `goes on without the ledger of ${night}: ${why}`, { night });
+    const { project, ledger, log, github, sonar, gateWaitMinutes, pollMs } = this.#tools;
+    const tools: YesterdayTools = {
+      ...{ project, ledger, log, github, sonar, gateWaitMinutes, ...(pollMs === undefined ? {} : { pollMs }) },
+      patiently: (work) => this.#patiently(work),
+      checkClock: () => this.#checkClock(),
+    };
+    await finishPullRequests(this.#past, tools);
+    await tellWhatWaits(this.#past, (files) => this.#patiently(() => this.#textsNow(files)), tools);
+    const { fresh } = this.#config;
+    const message = fresh ? 'starts afresh and reads no earlier night' : `knows ${count(nights.length, 'earlier night')}`;
+    this.#log('crew', message, { kind: 'earlier-nights', nights, unreadable: unreadable.map(({ night }) => night), fresh, totals });
+  }
+
+  /** The files as they are on the default branch, after the pull requests of earlier nights were merged. */
+  async #textsNow(files: readonly string[]): Promise<Map<string, string>> {
+    const name = `before-${this.#night.id}`;
+    const { path } = await this.#house.openWorkbench(name);
+    const there = files.filter((file) => existsSync(join(path, file)));
+    const texts = new Map(there.map((file) => [file, readFileSync(join(path, file), 'utf8')]));
+    await this.#house.closeWorkbench(name);
+    return texts;
   }
 
   /** Works until the shift is over, which arrives as `ShiftOver`. */
@@ -544,7 +590,8 @@ class Shift {
   }
 
   async #plan({ batch, issues }: Batch, files: readonly SurveyedFile[]): Promise<void> {
-    const found = sortFindings(files, issues, this.#night);
+    const recalled = recallFiles(files, this.#past, { ledger: this.#ledger, log: this.#log });
+    const found = sortFindings(recalled, issues, this.#night);
     const units = [...found.renovations, ...found.rests].map(({ unit }) => unit);
     const { order, source } = await this.#thinkers.planShift(units);
     // The Scout's own fallback starts with the most holes. The crew starts with the fewest.
@@ -696,7 +743,8 @@ class Shift {
     const jobs = this.#ledger.jobs();
     const isSettled = ({ state, outcome }: Job): boolean => outcome === 'needs-human' || (outcome === null && state === 'running');
     const settled = jobs.filter((job) => job.kind === 'wire' && isSettled(job)).flatMap((job) => (job.payload as JobPayload).bugs);
-    const ids = this.#queueJobs(jobsAfterLastLook(files, [...this.#calledHarmless(), ...settled], this.#night));
+    const recalled = files.map((file) => withPast(file, this.#past, this.#ledger));
+    const ids = this.#queueJobs(jobsAfterLastLook(recalled, [...this.#calledHarmless(), ...settled], this.#night));
     for (const { id, kind, state, outcome } of jobs) {
       // Its holes are in the new jobs, as they are in today's code.
       if (kind === 'wire' && state === 'queued' && outcome === null && !ids.includes(id)) this.#ledger.updateJob(id, { state: 'replaced' });

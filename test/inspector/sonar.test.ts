@@ -158,15 +158,21 @@ test('a passed gate still names the issues the pull request adds', async (t) => 
   assert.equal(requests.find((request) => request.path === ISSUES)?.query.get('pullRequest'), '7');
 });
 
-test('an analysis of an older commit is never accepted', async (t) => {
+test('an analysis of an older commit is never accepted', { timeout: 240_000 }, async (t) => {
+  // The limit passes on the third question, however long the first two took.
+  const limit = new AbortController();
+  const startLimit = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => (ms === 60 * 60_000 ? limit.signal : startLimit(ms)));
   const { client, requests } = await standInSonar(t, {
-    [PULL_REQUESTS]: () => analysed(OLD_COMMIT),
+    [PULL_REQUESTS]: (_query, call) => {
+      if (call === 3) limit.abort();
+      return analysed(OLD_COMMIT);
+    },
     [GATE]: () => gateIs('OK'),
   });
-  const gate = await client.waitForGate(PROJECT, 7, HEAD_COMMIT, { limitMinutes: 0.03, pollMs: 5 });
+  const gate = await client.waitForGate(PROJECT, 7, HEAD_COMMIT, { limitMinutes: 60, pollMs: 1 });
   assert.deepEqual(gate, { status: 'none', conditions: [], issues: [], pullRequest: 7, commit: HEAD_COMMIT });
-  assert.ok(requests.length > 0, 'it never asked');
-  assert.ok(requests.every((request) => request.path !== GATE));
+  assert.deepEqual(requests.map(({ path }) => path), [PULL_REQUESTS, PULL_REQUESTS, PULL_REQUESTS]);
 });
 
 test('a gate and issues that another analysis may have replaced are not accepted', async (t) => {

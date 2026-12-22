@@ -10,6 +10,7 @@ import type { WatchOptions } from '../../src/crew/watchman.ts';
 import { Ledger } from '../../src/ledger.ts';
 import type { LedgerEvent } from '../../src/ledger.ts';
 import { openLog } from '../../src/log.ts';
+import type { LogData } from '../../src/log.ts';
 import { temporaryDirectory } from '../helpers.ts';
 
 const NIGHTFALL = new Date(2026, 11, 22, 22, 0, 0);
@@ -72,6 +73,9 @@ function standInCrew(t: TestContext) {
     nights: () => readdirSync(runs).sort(),
     boots: (night = '2026-12-22-1') => read(night, (ledger) => ledger.boots()),
     events: (night = '2026-12-22-1') => read(night, (ledger) => ledger.events()),
+    /** Writes a line as the crew of the first night. */
+    log: (message: string, data: LogData) =>
+      read('2026-12-22-1', (ledger) => openLog(ledger, join(runs, '2026-12-22-1'))('crew', message, data)),
     /** Runs the watchman with a crew that follows the plan. */
     watch(plan: string, changes: Partial<WatchOptions> = {}): Promise<number> {
       return watchNight({
@@ -95,10 +99,22 @@ function standInCrew(t: TestContext) {
       }
       assert.fail(`The event never came. The screen shows:\n${shown}`);
     },
+    /**
+     * Waits until the watchman shows, once more than `before`, that the crew is at work. It decides about a drill
+     * right after that, before a test can go on.
+     */
+    async untilWatched(before = 0): Promise<void> {
+      while (timesAtWork(shown) <= before) await sleep(10);
+    },
   };
 }
 
+/** A wait for a drill that never comes has to fail. */
+const LIMIT = { timeout: 240_000 };
+
+const timesAtWork = (shown: string): number => shown.match(/ (?:working|surveying)$/gm)?.length ?? 0;
 const working = (event: LedgerEvent): boolean => event.job === 'job-1';
+const isDrill = (event: LedgerEvent): boolean => event.kind === 'drill';
 const kinds = (events: readonly LedgerEvent[]): string[] => events.map((event) => event.kind);
 const launches = (events: readonly LedgerEvent[]) =>
   events.filter((event) => event.kind === 'clock-in' || event.kind === 'restart').map((event) => event.data);
@@ -146,7 +162,7 @@ test('exit codes 0 and 3 are final', async (t) => {
   }
 });
 
-test('the drill happens once, also when the watchman is started again', async (t) => {
+test('the drill happens once, also when the watchman is started again', LIMIT, async (t) => {
   const night = standInCrew(t);
   const config = { runDir: undefined, drillAt: '22:00' };
   assert.equal(await night.watch('job,3', { config }), 3);
@@ -158,9 +174,10 @@ test('the drill happens once, also when the watchman is started again', async (t
   assert.deepEqual(launches(first).map((data) => (data as { cause: string }).cause), ['crash', 'drill']);
 
   const stop = new AbortController();
-  const again = night.watch('job,3,job', { config, signal: stop.signal });
-  await night.until((event) => event.kind === 'step-started');
-  await sleep(200);
+  t.after(() => stop.abort());
+  const before = timesAtWork(night.shown());
+  const again = night.watch('job,3,job,job', { config, signal: stop.signal });
+  await night.untilWatched(before);
   stop.abort();
   assert.equal(await again, 0);
   const all = night.events();
@@ -168,16 +185,26 @@ test('the drill happens once, also when the watchman is started again', async (t
   assert.equal((launches(all)[2] as { cause: string }).cause, 'crash');
 });
 
-test('a drill waits for its time and for a job', async (t) => {
-  for (const [plan, drillAt] of [['survey', '22:00'], ['job', '22:01'], ['job', '21:59']] as const) {
+test('a drill waits for its time and for a job', LIMIT, async (t) => {
+  const cases = [
+    { plan: 'survey,0', drillAt: '22:00', comesAt: NIGHTFALL },
+    { plan: 'job,0', drillAt: '22:01', comesAt: new Date(2026, 11, 22, 22, 1) },
+    { plan: 'job,0', drillAt: '21:59', comesAt: new Date(2026, 11, 23, 21, 59) },
+  ];
+  for (const { plan, drillAt, comesAt } of cases) {
     const night = standInCrew(t);
     const stop = new AbortController();
-    const watching = night.watch(plan, { config: { runDir: undefined, drillAt }, signal: stop.signal });
-    await night.until((event) => working(event) || event.kind === 'survey-started');
-    await sleep(200);
-    stop.abort();
+    t.after(() => stop.abort());
+    let now = NIGHTFALL;
+    const config = { runDir: undefined, drillAt };
+    const watching = night.watch(plan, { config, signal: stop.signal, now: () => now });
+    await night.untilWatched();
+    assert.ok(!night.events().some(isDrill), `${plan} at ${drillAt} is too early`);
+
+    now = comesAt;
+    if (plan === 'survey,0') night.log('working', { kind: 'job-started', job: 'job-1' });
     assert.equal(await watching, 0, `${plan} at ${drillAt}`);
-    assert.ok(!kinds(night.events()).includes('drill'), `${plan} at ${drillAt}`);
+    assert.equal(night.events().filter(isDrill).length, 1, `${plan} at ${drillAt}`);
   }
 });
 
@@ -207,6 +234,15 @@ test('the tenth night of a day is newer than the ninth', async (t) => {
   }
   await night.watch('0');
   assert.ok(night.nights().includes('2026-12-22-11'));
+});
+
+test('a newest night whose ledger is damaged does not keep the next one from starting', async (t) => {
+  const night = standInCrew(t);
+  mkdirSync(join(night.runs, '2026-12-22-1'));
+  writeFileSync(join(night.runs, '2026-12-22-1', 'ledger.db'), 'This is no ledger. '.repeat(400));
+  assert.equal(await night.watch('0'), 0);
+  assert.deepEqual(night.nights(), ['2026-12-22-1', '2026-12-22-2']);
+  assert.match(night.shown(), /^Starts a new night, because the ledger in .*2026-12-22-1 cannot be used: file is not a database$/m);
 });
 
 test('a given run directory is used, unless its night is over', async (t) => {
