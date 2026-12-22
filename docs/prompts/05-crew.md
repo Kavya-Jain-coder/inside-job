@@ -34,13 +34,20 @@ One Omega workflow per job, one step per role:
 - A second process on the same ledger refuses to start.
 
 ## `src/crew/watchman.ts`
-`node src/cli.ts night` starts the watchman, a small parent process that starts the crew and starts it again when it dies. Five deaths within ten minutes stop it, with the reason in the log. `--drill-at HH:MM` makes it kill the crew once with SIGKILL while a job is running, after logging a `drill` event. A drill that already happened is never repeated. SIGINT and SIGTERM stop the crew after its current step and write the report. The watchman does no other work, so there is little in it that can fail.
+Another session builds the watchman, the small parent process that starts the crew and restarts it (`docs/prompts/05b-watchman-and-audit.md`). It runs `node src/cli.ts crew --run-dir <directory>` with the same settings, so add that command. Exit codes: 0 after a normal clock-out or a stop by signal, 3 when the shift must not be started again (the breaker, a bad setting, or another crew on the same ledger), and anything else is a crash.
 
-## Commands
-`npm run night` runs `node --env-file-if-exists=.env src/cli.ts night`. `npm run survey` does the same for `survey`. Logs, the ledger and the report of a night go to `runs/<date>-<n>/`; scratch copies, clones and sessions stay in `.night`.
+## Where things go
+The ledger, both log files and the report go to `config.runDir`. Scratch copies, clones and sessions stay in `config.nightDir`. The report itself comes from another branch: call `writeReport(ledger, runDir, editor)` from `src/report/edition.ts` when that file exists on `main`, and until then write the facts as plain text.
+
+## What the parts give you
+- `House.prepare` returns `{ name, commit }`. `alarmFile(workbench, 'alarm.parse-1208')` names the Locksmith's one file. `enforce(changes, [file], { newFilesOnly: true })` checks it. `supportedNode(workbench)` goes into both tasks.
+- `Coder.work` returns `verdicts`. Ignore verdicts for bugs you did not give it. Its costs are running totals for the session, so do not add them up.
+- `locksmithTask` takes `findings`, as `renovatorTask` does.
+- `waitForGate` returns `issues`; when the gate is `none`, an empty list may mean that they were never read.
+- A thinker that fell back returns `source: 'fallback'`. Log the source.
 
 ## Tests
-Use the tiny target and the stand-ins from earlier briefs, with labels that say they are stand-ins. Cover: a whole job from hole to merge; SIGKILL during each step followed by a restart, with no finished step run twice; a gate that fails once and passes after the fix; the watchman restarting a killed crew; one drill and no second one; a gate that never passes ends with the human; a quota pause; the circuit breaker; the Scout inventing a job id.
+Use the tiny target and the stand-ins from earlier briefs, with labels that say they are stand-ins. Cover: a whole job from hole to merge; SIGKILL during each step followed by a restart, with no finished step run twice; a gate that fails once and passes after the fix; a gate that never passes ends with the human; a quota pause; the circuit breaker; the Scout inventing a job id.
 
 ## Done when
-`npm run check` passes, and `node src/cli.ts night --hours 0.05` on the tiny target ends with a report.
+`npm run check` passes, and `node src/cli.ts crew --run-dir <dir> --hours 0.05` on the tiny target ends with a report.
