@@ -7,7 +7,12 @@ export type Known<T> = Readonly<{ known: true; value: T } | { known: false; why:
 
 export type PullRequest = Readonly<{ number: number | null; url: string | null }>;
 
-export type Alarm = Readonly<{ at: string | null; pullRequest: PullRequest | null }>;
+export type Alarm = Readonly<{
+  at: string | null;
+  pullRequest: PullRequest | null;
+  /** The name of the test that catches the bug. Null when the ledger does not give it. */
+  test: string | null;
+}>;
 
 /** A planted bug that the tests missed. */
 export type Hole = Readonly<{
@@ -18,8 +23,15 @@ export type Hole = Readonly<{
   original: string;
   replacement: string;
   foundAt: string | null;
-  /** 0 before any renovation of the file was merged, 1 after the first one, and so on. */
-  look: number;
+  /** How many tests the bug got past. Null when the ledger does not say. */
+  tests: number | null;
+  /**
+   * 0 when the first survey of the file found it, 1 for the second, and so on.
+   * Null when it comes from a survey that was given up and started afresh.
+   */
+  look: number | null;
+  /** True when the newest look at the file missed it and no alarm was fitted. */
+  open: boolean;
   /** Set when a merged pull request holds a test that was proven to catch this bug. */
   alarm: Alarm | null;
   /** Tirion's reason for calling the bug harmless. A human has not confirmed it. */
@@ -36,6 +48,8 @@ export type JobFacts = Readonly<{
   title: string;
   file: string | null;
   function: string | null;
+  /** The keys of the holes the job was given. */
+  holes: readonly string[];
   issue: SonarIssue | null;
   outcome: JobOutcome;
   reason: string | null;
@@ -44,8 +58,6 @@ export type JobFacts = Readonly<{
   endedAt: string;
   mergedAt: string | null;
   pullRequest: PullRequest | null;
-  /** The keys of the bugs Tirion called harmless in this job. */
-  harmless: readonly string[];
 }>;
 
 export type Restart = Readonly<{
@@ -59,6 +71,9 @@ export type Restart = Readonly<{
 export type RepeatedStep = Readonly<{ job: string; step: string }>;
 
 export type Wait = Readonly<{ at: string; endedAt: string; why: string; ms: number }>;
+
+/** The newest survey of a file that was surveyed more than once. */
+export type LaterLook = Readonly<{ file: string; at: string }>;
 
 export type GateVerdict = 'passed' | 'failed' | 'none';
 
@@ -78,18 +93,24 @@ export type NightFacts = Readonly<{
     /** Includes `timedOut`, because a test run that hangs is noticed. */
     caught: number;
     timedOut: number;
-    /** How many of `planted` were planted in a file again, after a renovation of it was merged. */
+    /** How many of `planted` were planted in a later look at a file. */
     plantedAgain: number;
-    /** Holes found before any renovation. */
+    /** Holes found by the first look at each file. */
     missedBefore: Known<number>;
     /** How many of `missedBefore` now have an alarm. */
     wired: number;
-    /** Holes found after a renovation that now have an alarm. */
+    /** Holes found by a later look that now have an alarm. */
     wiredLater: number;
     /** Holes without an alarm in the newest finished look at each file, harmless ones included. */
     missedNow: Known<number>;
   }>;
+  /** In the order in which they finished. */
+  laterLooks: readonly LaterLook[];
   surveyUnfinished: boolean;
+  /** The tests that passed when the first survey began. Null when the ledger does not say. */
+  tests: number | null;
+  /** SonarQube's total on the default branch. Null when the ledger does not give it. */
+  openIssues: Readonly<{ before: number | null; after: number | null }>;
   holes: readonly Hole[];
   /** Every job that started, in order. */
   jobs: readonly JobFacts[];
@@ -133,7 +154,7 @@ export function nightFacts(ledger: NightRecord): NightFacts {
   const breakIns = ledger.breakIns();
   const shift = shiftOf(events);
   const jobs = startedJobs(events, rows);
-  const looks = new Looks(events, jobs);
+  const looks = new Looks(events, breakIns);
   const holes = holesOf(breakIns, events, jobs, looks);
   const started = new Set(jobs.map((job) => job.id));
   const restarts = ofKind(events, 'restart').map(restartOf);
@@ -144,7 +165,13 @@ export function nightFacts(ledger: NightRecord): NightFacts {
     shift,
     unattendedMs: unattended(shift),
     bugs: bugCounts(breakIns, holes, looks),
+    laterLooks: looks.later(),
     surveyUnfinished: looks.unfinished,
+    tests: numberIn(dataOf(ofKind(events, 'survey-started')[0]), 'tests'),
+    openIssues: {
+      before: numberIn(dataOf(ofKind(events, 'clock-in')[0]), 'openIssues'),
+      after: numberIn(dataOf(ofKind(events, 'clock-out').at(-1)), 'openIssues'),
+    },
     holes,
     jobs,
     jobsNeverStarted: rows.filter((row) => !started.has(row.id) && row.outcome === null).length,
@@ -213,6 +240,7 @@ function jobOf(id: string, own: Events, row: Job | undefined): JobFacts {
     title: textIn(data, 'title') ?? row?.title ?? id,
     file: textIn(data, 'file'),
     function: textIn(data, 'function'),
+    holes: textsIn(data, 'holes'),
     issue: issueOf(data['issue']),
     outcome,
     reason: textIn(dataOf(finished), 'reason') ?? row?.reason ?? null,
@@ -220,7 +248,6 @@ function jobOf(id: string, own: Events, row: Job | undefined): JobFacts {
     endedAt: (finished ?? own.at(-1))?.time ?? startedAt,
     mergedAt: outcome === 'merged' ? (mergeOf(own)?.time ?? null) : null,
     pullRequest: pullRequestOf(own, row),
-    harmless: [...new Set(ofKind(own, 'harmless').flatMap((event) => textIn(dataOf(event), 'key') ?? []))],
   };
 }
 
@@ -256,57 +283,96 @@ function pullRequestOf(own: Events, row: Job | undefined): PullRequest | null {
   return { number: digits === undefined ? null : Number(digits), url: URL.canParse(saved) ? saved : null };
 }
 
-type Survey = Readonly<{ files: readonly string[]; start: number; planted: number }>;
+/** A finished survey, from its first start to its finish. */
+type Survey = Readonly<{
+  files: readonly string[];
+  start: number;
+  end: number;
+  endedAt: string;
+  /** How many of its bugs the ledger already knew when it started. */
+  alreadyKnown: number;
+  planted: number;
+}>;
+
+function finishedSurveys(events: Events): Survey[] {
+  const starts = ofKind(events, 'survey-started');
+  const filesOf = (event: LedgerEvent): string[] => textsIn(dataOf(event), 'files');
+  const knownAt = (event: LedgerEvent): number => numberIn(dataOf(event), 'alreadyKnown') ?? 0;
+  const lastEnd = new Map<string, number>();
+  return ofKind(events, 'survey-finished').flatMap((finish) => {
+    const last = starts.findLast((event) => event.id < finish.id);
+    if (last === undefined) return [];
+    const files = filesOf(last);
+    const name = JSON.stringify(files);
+    const since = lastEnd.get(name) ?? 0;
+    lastEnd.set(name, finish.id);
+    // A survey that was killed starts again and carries on. One that knows nothing yet starts from scratch.
+    const tries = starts.filter(
+      (event) => event.id > since && event.id < finish.id && JSON.stringify(filesOf(event)) === name,
+    );
+    const start = tries.findLast((event) => knownAt(event) === 0) ?? tries[0] ?? last;
+    const planted = numberIn(dataOf(finish), 'planted') ?? 0;
+    return [{ files, start: start.id, end: finish.id, endedAt: finish.time, alreadyKnown: knownAt(start), planted }];
+  });
+}
 
 /**
- * A renovation moves the code, so the crew surveys the file again and finds
- * its open holes a second time under new keys. This tells the looks apart, so
- * that no hole counts twice.
+ * The crew can survey a file again later in the night. It then finds the open
+ * holes a second time under new keys. This tells the looks at a file apart, so
+ * that no hole counts twice and the newest verdicts win.
  */
 class Looks {
   readonly unfinished: boolean;
-  readonly #renovations: ReadonlyArray<Readonly<{ file: string; id: number }>>;
-  readonly #surveys: readonly Survey[];
+  readonly #byFile = new Map<string, Survey[]>();
+  #plantedAgain = 0;
 
-  constructor(events: Events, jobs: readonly JobFacts[]) {
-    const merges = ofKind(events, 'merged');
-    this.#renovations = jobs.flatMap(({ id, kind, file }) => {
-      // A crew that was killed right after a merge logs it again, so only the first one counts.
-      const merge = merges.find((event) => event.job === id);
-      return kind === 'renovate' && file !== null && merge !== undefined ? [{ file, id: merge.id }] : [];
-    });
-    const starts = ofKind(events, 'survey-started');
-    const finishes = ofKind(events, 'survey-finished');
-    this.#surveys = finishes.flatMap((finish) => {
-      const start = starts.findLast((event) => event.id < finish.id);
-      if (start === undefined) return [];
-      return [{ files: textsIn(dataOf(start), 'files'), start: start.id, planted: numberIn(dataOf(finish), 'planted') ?? 0 }];
-    });
-    this.unfinished = (starts.at(-1)?.id ?? 0) > (finishes.at(-1)?.id ?? 0);
+  constructor(events: Events, breakIns: readonly BreakIn[]) {
+    const fileOf = new Map<string | null, string>(breakIns.map((breakIn) => [breakIn.key, breakIn.file]));
+    const found = ofKind(events, 'break-in').map((event) => ({
+      id: event.id,
+      file: fileOf.get(textIn(dataOf(event), 'key')),
+    }));
+    for (const survey of finishedSurveys(events)) {
+      const foundIn = found.filter(({ id }) => id > survey.start && id < survey.end).map(({ file }) => file);
+      // A survey can also list a file whose verdicts it only took over from an earlier one. That is no new look.
+      const files = [...new Set(survey.files)].filter(
+        (file) => !this.#byFile.has(file) || survey.alreadyKnown === 0 || foundIn.includes(file),
+      );
+      const allSeenBefore = files.length > 0 && files.every((file) => this.#byFile.has(file));
+      if (allSeenBefore) this.#plantedAgain += survey.planted - survey.alreadyKnown;
+      for (const file of files) this.#byFile.set(file, [...this.#of(file), survey]);
+    }
+    const lastOf = (kind: string): number => ofKind(events, kind).at(-1)?.id ?? 0;
+    this.unfinished = lastOf('survey-started') > lastOf('survey-finished');
   }
 
-  /** Which look at the file an event belongs to. */
-  at(file: string, eventId: number): number {
-    return this.#renovations.filter((entry) => entry.file === file && entry.id < eventId).length;
+  #of(file: string): Survey[] {
+    return this.#byFile.get(file) ?? [];
+  }
+
+  get plantedAgain(): number {
+    return this.#plantedAgain;
+  }
+
+  /** Which look at the file an event belongs to. Null when that survey was given up and started afresh. */
+  at(file: string, eventId: number): number | null {
+    const looks = this.#of(file);
+    const index = looks.findIndex((look) => eventId < look.end);
+    if (index === -1) return looks.length;
+    return eventId < (looks[index]?.start ?? 0) ? null : index;
   }
 
   /** The newest look at the file that a survey finished. */
   newest(file: string): number {
-    const surveys = this.#surveys.filter((survey) => survey.files.includes(file));
-    return Math.max(0, ...surveys.map((survey) => this.at(file, survey.start)));
+    return Math.max(0, this.#of(file).length - 1);
   }
 
-  plantedAgain(): number {
-    const again = this.#surveys.filter(
-      ({ files, start }) => files.length > 0 && files.every((file) => this.at(file, start) > 0),
-    );
-    // A survey that finishes twice at the same look counted the same bugs both times.
-    const byLook = new Map(again.map((survey) => [this.#lookKey(survey), survey.planted]));
-    return [...byLook.values()].reduce((sum, planted) => sum + planted, 0);
-  }
-
-  #lookKey({ files, start }: Survey): string {
-    return JSON.stringify(files.map((file) => [file, this.at(file, start)]));
+  /** The newest look at each file that had more than one. */
+  later(): LaterLook[] {
+    return [...this.#byFile]
+      .filter(([, looks]) => looks.length > 1)
+      .map(([file, looks]) => ({ file, at: looks.at(-1)?.endedAt ?? '' }))
+      .toSorted((a, b) => a.at.localeCompare(b.at));
   }
 }
 
@@ -314,10 +380,14 @@ function holesOf(breakIns: readonly BreakIn[], events: Events, jobs: readonly Jo
   const found = new Map(ofKind(events, 'break-in').map((event) => [textIn(dataOf(event), 'key'), event]));
   const claims = new Map(ofKind(events, 'harmless').map((event) => [textIn(dataOf(event), 'key'), dataOf(event)]));
   const alarms = alarmsOf(events, jobs);
+  const surveys = ofKind(events, 'survey-started');
   return breakIns
     .filter((breakIn) => breakIn.verdict === 'got-away')
     .map(({ key, file, line, function: name, original, replacement }) => {
       const event = found.get(key);
+      const survey = surveys.findLast(({ id }) => event !== undefined && id < event.id);
+      const look = event === undefined ? 0 : looks.at(file, event.id);
+      const alarm = alarms.get(key) ?? null;
       return {
         key,
         file,
@@ -326,8 +396,10 @@ function holesOf(breakIns: readonly BreakIn[], events: Events, jobs: readonly Jo
         original,
         replacement,
         foundAt: event?.time ?? null,
-        look: event === undefined ? 0 : looks.at(file, event.id),
-        alarm: alarms.get(key) ?? null,
+        tests: numberIn(dataOf(survey), 'tests'),
+        look,
+        open: alarm === null && look === looks.newest(file),
+        alarm,
         harmless: harmlessReason(claims.get(key)),
       };
     });
@@ -344,8 +416,9 @@ function alarmsOf(events: Events, jobs: readonly JobFacts[]): Map<string, Alarm>
   for (const { id, mergedAt, pullRequest } of merged) {
     const proof = dataOf(ofKind(events, 'proof').findLast((event) => event.job === id));
     const caught = proof['green'] === true ? textsIn(proof, 'caught') : [];
+    const caughtBy = asData(proof['caughtBy']);
     for (const key of caught) {
-      if (!alarms.has(key)) alarms.set(key, { at: mergedAt, pullRequest });
+      if (!alarms.has(key)) alarms.set(key, { at: mergedAt, pullRequest, test: textIn(caughtBy, key) });
     }
   }
   return alarms;
@@ -355,18 +428,17 @@ function bugCounts(breakIns: readonly BreakIn[], holes: readonly Hole[], looks: 
   const planted = breakIns.length;
   const wired = holes.filter((hole) => hole.alarm !== null);
   const firstWired = wired.filter((hole) => hole.look === 0).length;
-  const open = holes.filter((hole) => hole.alarm === null && hole.look === looks.newest(hole.file));
   const count = (value: number): Known<number> =>
     planted === 0 ? unknown('No bug was planted, so nothing is known about the tests.') : known(value);
   return {
     planted,
     caught: planted - holes.length,
     timedOut: breakIns.filter((breakIn) => breakIn.verdict === 'timed-out').length,
-    plantedAgain: looks.plantedAgain(),
+    plantedAgain: looks.plantedAgain,
     missedBefore: count(holes.filter((hole) => hole.look === 0).length),
     wired: firstWired,
     wiredLater: wired.length - firstWired,
-    missedNow: count(open.length),
+    missedNow: count(holes.filter((hole) => hole.open).length),
   };
 }
 

@@ -34,6 +34,22 @@ export function list(parts: readonly string[]): string {
   return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 }
 
+/** The first few parts, and how many were left out. */
+export function listSome(parts: readonly string[], most: number): string {
+  const left = parts.length - most;
+  return left <= 0 ? list(parts) : list([...parts.slice(0, most), `${figure(left)} more`]);
+}
+
+export function capital(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Cuts text that would take over the page. A planted bug can be a whole condition, and a reason a whole error. */
+export function clip(text: string, longest: number): string {
+  const characters = [...text.replace(/\s+/g, ' ').trim()];
+  return characters.length <= longest ? characters.join('') : `${characters.slice(0, longest - 1).join('').trimEnd()}\u2026`;
+}
+
 export function pullRequestName({ number }: PullRequest): string {
   return number === null ? 'the pull request' : `pull request #${number}`;
 }

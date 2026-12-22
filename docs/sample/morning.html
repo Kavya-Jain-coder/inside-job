@@ -5,7 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>The Morning After: Burglar gets in 9 times; 5 of those doors now have alarms</title>
+<title>The Morning After: Burglar gets in 254 times; 169 of those doors now have alarms</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -63,7 +63,8 @@ h1 {
 .numbers dt { order: 2; color: var(--soft); font-size: 0.95rem; line-height: 1.25; }
 .numbers dd { font-size: clamp(2.5rem, 8vw, 4.5rem); font-variant-numeric: lining-nums; line-height: 1; }
 .numbers dd.unknown { padding-bottom: 0.5rem; font-size: 0.95rem; line-height: 1.35; }
-.needs-you { padding: 1.25rem 0 0; border-top: 3px solid var(--red); }
+.lead > .later { font-size: 0.95rem; color: var(--soft); }
+.needs-you { padding: 1.25rem 0 1.4rem; border-top: 3px solid var(--red); }
 .needs-you h2, .needs-you a, .needs-you li::marker { color: var(--red); }
 .needs-you h2 { font-size: 1.6rem; }
 .needs-you ol { padding-left: 1.2em; }
@@ -81,10 +82,11 @@ figure { padding: 0.25rem 1.1rem 0; }
 .strip .axis, .strip .mark { stroke: var(--ink); }
 .strip .mark { stroke-dasharray: 3 2; }
 .strip rect { stroke: var(--paper); }
+.strip.crowded rect { stroke-width: 0.5px; }
 .strip .merged { fill: var(--ink); }
 .strip .needs-human { fill: var(--red); }
 .strip .harmless { fill: var(--soft); }
-.strip .unfinished { fill: var(--paper); stroke: var(--ink); }
+.strip .unfinished, .strip.crowded .unfinished { fill: var(--paper); stroke: var(--ink); stroke-width: 1px; }
 .strip .wait { fill: var(--band); }
 figcaption { margin-top: 0.5rem; color: var(--soft); font-size: 0.9rem; }
 .key { display: inline-block; margin-right: 1.25rem; }
@@ -94,13 +96,22 @@ figcaption { margin-top: 0.5rem; color: var(--soft); font-size: 0.9rem; }
 .swatch.harmless { background: var(--soft); }
 .swatch.unfinished { border-color: var(--ink); }
 .swatch.wait { background: var(--band); }
+.more { margin-top: 0.6rem; }
+.more-needs-you ol { padding-left: 1.6em; }
+.more-needs-you li { margin-top: 0.5rem; }
+summary { cursor: pointer; }
+details h3 { margin: 0.9rem 0 0.2rem; font-size: 1rem; break-after: avoid; }
+details ul { padding-left: 1.2em; }
 .back { display: grid; }
 table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
 th, td { padding: 0.2rem 0; border-bottom: 1px solid var(--rule); font-weight: 400; text-align: left; vertical-align: top; }
 td { padding-left: 1rem; text-align: right; }
 footer { padding-top: 0.6rem; border-top: 3px double var(--ink); font-size: 0.9rem; }
 @media (min-width: 52rem) {
-  .front { grid-template-columns: 2fr 1fr; }
+  /* Needs you is the tallest part after a busy night, so the strip fills the space under the lead. */
+  .front { grid-template: auto 1fr / minmax(0, 2fr) minmax(0, 1fr); }
+  .needs-you { grid-area: 1 / 2 / span 2; }
+  .glance { margin-right: 2rem; }
   .lead { padding-right: 2rem; }
   .needs-you { margin-top: 1.25rem; padding: 0.6rem 0 0 1.5rem; border-top: 0; border-left: 3px solid var(--red); }
   .back { grid-template-columns: repeat(3, 1fr); }
@@ -115,6 +126,8 @@ footer { padding-top: 0.6rem; border-top: 3px double var(--ink); font-size: 0.9r
   .swatch { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   h2 { break-after: avoid; }
   figure, table { break-inside: avoid; }
+  /* Paper cannot be unfolded. */
+  details::details-content { display: block; height: auto; content-visibility: visible; }
 }
 </style>
 </head>
@@ -132,37 +145,121 @@ footer { padding-top: 0.6rem; border-top: 3px double var(--ink); font-size: 0.9r
 <main>
 <div class="front">
 <article class="lead">
-<h2>Burglar gets in 9 times; 5 of those doors now have alarms</h2>
-<p>The crew planted 150 small bugs (46 of them in a second look after a renovation); the tests missed 9 before the night, 5 of those now set off an alarm, and 4 would still go unnoticed.</p>
+<h2>Burglar gets in 254 times; 169 of those doors now have alarms</h2>
+<p>The crew planted 2,122 small bugs (915 of them in a later look at the same files); the tests missed 254 before the night, 169 of those now set off an alarm, and 85 would still go unnoticed.</p>
 <dl class="numbers">
-<div><dt>Bugs planted</dt><dd>150</dd></div>
-<div><dt>Missed before the night</dt><dd>9</dd></div>
-<div><dt>Missed now</dt><dd>4</dd></div>
+<div><dt>Bugs planted</dt><dd>2,122</dd></div>
+<div><dt>Missed before the night</dt><dd>254</dd></div>
+<div><dt>Missed now</dt><dd>85</dd></div>
 </dl>
+<p class="later">“Missed now” counts the newest look at each file. The crew looked again at 8 files between 22:52 and 05:42.</p>
 </article>
 <section class="needs-you" aria-labelledby="needs-you">
 <h2 id="needs-you">Needs you</h2>
 <ol>
-<li><strong>Catch 2 bugs the tests missed in oilHinge()</strong> Three tries, and the new test still passed with the bug in place. <a href="https://github.example/tiny-house/pull/16" rel="noreferrer">Pull request #16</a>.</li>
-<li><strong>Finish or close: Catch 1 bug the tests missed in drawBlind()</strong> The shift ended before this job did. <a href="https://github.example/tiny-house/pull/17" rel="noreferrer">Pull request #17</a>.</li>
-<li><strong>Is it harmless to write 1 for 0 at lib/door.js, line 47?</strong> Tirion says yes: The counter is set again before anything reads it. <a href="https://github.example/tiny-house/pull/12" rel="noreferrer">Pull request #12</a>.</li>
+<li><strong>Catch 4 bugs the tests missed in sortPost() near line 60</strong> The gate failed three times on duplicated lines in the new test. It holds up every SonarQube fix in sortPost(). <a href="https://github.example/tiny-house/pull/8" rel="noreferrer">Pull request #8</a>.</li>
+<li><strong>Catch 3 bugs the tests missed in squeak() near line 128</strong> The new test passed here three times and failed on GitHub each time. It holds up every SonarQube fix in squeak(). <a href="https://github.example/tiny-house/pull/19" rel="noreferrer">Pull request #19</a>.</li>
+<li><strong>Catch 4 bugs the tests missed in tilt() near line 156</strong> Three tries, and the new test still passed with the bug in place. It holds up every SonarQube fix in tilt(). <a href="https://github.example/tiny-house/pull/30" rel="noreferrer">Pull request #30</a>.</li>
+<li><strong>Catch 4 bugs the tests missed in openDoor() near line 12</strong> The gate failed three times on duplicated lines in the new test. It holds up every SonarQube fix in openDoor(). <a href="https://github.example/tiny-house/pull/43" rel="noreferrer">Pull request #43</a>.</li>
+<li><strong>Catch 1 bug the tests missed in peephole() near line 196</strong> The new test passed here three times and failed on GitHub each time. It holds up every SonarQube fix in peephole(). <a href="https://github.example/tiny-house/pull/52" rel="noreferrer">Pull request #52</a>.</li>
 </ol>
+<p><a href="#more-needs-you">and 4 more below</a></p>
 </section>
-</div>
-<section aria-labelledby="glance">
+<section class="glance" aria-labelledby="glance">
 <h2 id="glance">The night at a glance</h2>
 <figure>
-<svg class="strip" width="100%" height="84" role="img" aria-labelledby="strip-title strip-words">
+<svg class="strip crowded" width="100%" height="84" role="img" aria-labelledby="strip-title strip-words">
 <title id="strip-title">The night from 22:00 to 06:00</title>
-<desc id="strip-words">22:33 to 23:09: Catch 2 bugs the tests missed in openDoor(), merged. 23:10 to 23:48: Catch 2 bugs the tests missed in lockDoor(), merged. 23:50 to 00:29: Split the checks in openDoor() into two small functions, merged. 00:42 to 01:46: Catch 2 bugs the tests missed in closeWindow(), merged. 02:36 to 03:49: Return early from closeWindow() when the window is shut, merged. 03:52 to 05:01: Catch 2 bugs the tests missed in oilHinge(), left to you. 05:20 to 05:52: Catch 1 bug the tests missed in drawBlind(), not finished. 23:30: drill. 03:12: crash. 01:47: a wait of 48 min (quota).</desc>
-<rect class="wait" x="47.29%" y="16" width="10%" height="44"/>
-<rect class="merged" x="6.88%" y="24" width="7.5%" height="36"><title>22:33 Catch 2 bugs the tests missed in openDoor(): merged</title></rect>
-<rect class="merged" x="14.58%" y="24" width="7.92%" height="36"><title>23:10 Catch 2 bugs the tests missed in lockDoor(): merged</title></rect>
-<rect class="merged" x="22.92%" y="24" width="8.13%" height="36"><title>23:50 Split the checks in openDoor() into two small functions: merged</title></rect>
-<rect class="merged" x="33.75%" y="24" width="13.33%" height="36"><title>00:42 Catch 2 bugs the tests missed in closeWindow(): merged</title></rect>
-<rect class="merged" x="57.5%" y="24" width="15.21%" height="36"><title>02:36 Return early from closeWindow() when the window is shut: merged</title></rect>
-<rect class="needs-human" x="73.33%" y="38" width="14.38%" height="22"><title>03:52 Catch 2 bugs the tests missed in oilHinge(): left to you</title></rect>
-<rect class="unfinished" x="91.67%" y="24" width="6.67%" height="36"><title>05:20 Catch 1 bug the tests missed in drawBlind(): not finished</title></rect>
+<desc id="strip-words">87 jobs ran: 77 merged, 7 left to you, 2 called harmless and 1 not finished. Those left to you began at 23:01, 23:52, 00:46, 02:22, 03:05, 04:14 and 05:04. Drill at 23:53. Crash at 02:47. 1 wait (quota), 34 min in all, at 01:06. 1 wait (connection), 7 min in all, at 03:49.</desc>
+<rect class="merged" x="6.04%" y="24" width="0.63%" height="36"><title>22:29 Catch 4 bugs the tests missed in ring() near line 12: merged</title></rect>
+<rect class="merged" x="6.67%" y="24" width="0.83%" height="36"><title>22:32 Catch 4 bugs the tests missed in mute() near line 60: merged</title></rect>
+<rect class="merged" x="7.5%" y="24" width="1.04%" height="36"><title>22:36 Catch 3 bugs the tests missed in mute() near line 80: merged</title></rect>
+<rect class="merged" x="8.54%" y="24" width="1.25%" height="36"><title>22:41 Split the checks in ring(): merged</title></rect>
+<rect class="merged" x="9.79%" y="24" width="0.63%" height="36"><title>22:47 Return early from mute(): merged</title></rect>
+<rect class="merged" x="10.83%" y="24" width="0.83%" height="36"><title>22:52 Catch 4 bugs the tests missed in openFlap() near line 12: merged</title></rect>
+<rect class="merged" x="11.67%" y="24" width="1.04%" height="36"><title>22:56 Catch 2 bugs the tests missed in openFlap() near line 32: merged</title></rect>
+<rect class="needs-human" x="12.71%" y="38" width="1.25%" height="22"><title>23:01 Catch 4 bugs the tests missed in sortPost() near line 60: left to you</title></rect>
+<rect class="merged" x="13.96%" y="24" width="0.63%" height="36"><title>23:07 Catch 4 bugs the tests missed in sortPost() near line 80: merged</title></rect>
+<rect class="merged" x="14.58%" y="24" width="0.83%" height="36"><title>23:10 Catch 1 bug the tests missed in sortPost() near line 100: merged</title></rect>
+<rect class="merged" x="15.42%" y="24" width="1.04%" height="36"><title>23:14 Catch 4 bugs the tests missed in returnToSender() near line 108: merged</title></rect>
+<rect class="merged" x="16.46%" y="24" width="1.25%" height="36"><title>23:19 Catch 1 bug the tests missed in returnToSender() near line 128: merged</title></rect>
+<rect class="merged" x="17.71%" y="24" width="0.62%" height="36"><title>23:25 Untangle the ternaries in openFlap(): merged</title></rect>
+<rect class="merged" x="18.33%" y="24" width="0.83%" height="36"><title>23:28 Split the checks in returnToSender(): merged</title></rect>
+<rect class="merged" x="19.58%" y="24" width="1.04%" height="36"><title>23:34 Catch 4 bugs the tests missed in oilHinge() near line 12: merged</title></rect>
+<rect class="merged" x="20.63%" y="24" width="1.25%" height="36"><title>23:39 Catch 4 bugs the tests missed in oilHinge() near line 32: merged</title></rect>
+<rect class="merged" x="21.88%" y="24" width="0.63%" height="36"><title>23:45 Catch 4 bugs the tests missed in swing() near line 60: merged</title></rect>
+<rect class="merged" x="22.5%" y="24" width="0.83%" height="36"><title>23:48 Catch 4 bugs the tests missed in squeak() near line 108: merged</title></rect>
+<rect class="needs-human" x="23.33%" y="38" width="1.46%" height="22"><title>23:52 Catch 3 bugs the tests missed in squeak() near line 128: left to you</title></rect>
+<rect class="merged" x="24.79%" y="24" width="1.25%" height="36"><title>23:59 Return early from oilHinge(): merged</title></rect>
+<rect class="merged" x="26.04%" y="24" width="0.63%" height="36"><title>00:05 Untangle the ternaries in swing(): merged</title></rect>
+<rect class="merged" x="27.08%" y="24" width="0.83%" height="36"><title>00:10 Catch 4 bugs the tests missed in closeWindow() near line 12: merged</title></rect>
+<rect class="merged" x="27.92%" y="24" width="1.04%" height="36"><title>00:14 Catch 4 bugs the tests missed in closeWindow() near line 32: merged</title></rect>
+<rect class="merged" x="28.96%" y="24" width="1.25%" height="36"><title>00:19 Catch 2 bugs the tests missed in closeWindow() near line 52: merged</title></rect>
+<rect class="merged" x="30.21%" y="24" width="0.63%" height="36"><title>00:25 Catch 4 bugs the tests missed in drawBlind() near line 60: merged</title></rect>
+<rect class="merged" x="30.83%" y="24" width="0.83%" height="36"><title>00:28 Catch 2 bugs the tests missed in drawBlind() near line 80: merged</title></rect>
+<rect class="merged" x="31.67%" y="24" width="1.04%" height="36"><title>00:32 Catch 4 bugs the tests missed in latch() near line 108: merged</title></rect>
+<rect class="merged" x="32.71%" y="24" width="1.25%" height="36"><title>00:37 Catch 4 bugs the tests missed in latch() near line 128: merged</title></rect>
+<rect class="merged" x="33.96%" y="24" width="0.63%" height="36"><title>00:43 Catch 1 bug the tests missed in latch() near line 148: merged</title></rect>
+<rect class="needs-human" x="34.58%" y="38" width="0.83%" height="22"><title>00:46 Catch 4 bugs the tests missed in tilt() near line 156: left to you</title></rect>
+<rect class="merged" x="35.42%" y="24" width="1.04%" height="36"><title>00:50 Catch 1 bug the tests missed in tilt() near line 176: merged</title></rect>
+<rect class="merged" x="36.46%" y="24" width="1.25%" height="36"><title>00:55 Split the checks in closeWindow(): merged</title></rect>
+<rect class="merged" x="37.71%" y="24" width="0.63%" height="36"><title>01:01 Return early from drawBlind(): merged</title></rect>
+<rect class="merged" x="38.75%" y="24" width="7.92%" height="36"><title>01:06 Catch 4 bugs the tests missed in climb() near line 12: merged</title></rect>
+<rect class="merged" x="46.67%" y="24" width="1.04%" height="36"><title>01:44 Catch 1 bug the tests missed in climb() near line 32: merged</title></rect>
+<rect class="merged" x="47.71%" y="24" width="1.25%" height="36"><title>01:49 Catch 4 bugs the tests missed in creak() near line 60: merged</title></rect>
+<rect class="merged" x="48.96%" y="24" width="0.63%" height="36"><title>01:55 Catch 4 bugs the tests missed in creak() near line 80: merged</title></rect>
+<rect class="merged" x="49.58%" y="24" width="0.83%" height="36"><title>01:58 Catch 4 bugs the tests missed in countSteps() near line 108: merged</title></rect>
+<rect class="merged" x="50.42%" y="24" width="1.04%" height="36"><title>02:02 Catch 4 bugs the tests missed in landing() near line 156: merged</title></rect>
+<rect class="merged" x="51.46%" y="24" width="1.25%" height="36"><title>02:07 Catch 3 bugs the tests missed in landing() near line 176: merged</title></rect>
+<rect class="merged" x="52.71%" y="24" width="0.63%" height="36"><title>02:13 Untangle the ternaries in climb(): merged</title></rect>
+<rect class="merged" x="53.33%" y="24" width="0.83%" height="36"><title>02:16 Split the checks in creak(): merged</title></rect>
+<rect class="needs-human" x="54.58%" y="38" width="1.04%" height="22"><title>02:22 Catch 4 bugs the tests missed in openDoor() near line 12: left to you</title></rect>
+<rect class="merged" x="55.63%" y="24" width="1.25%" height="36"><title>02:27 Catch 3 bugs the tests missed in openDoor() near line 32: merged</title></rect>
+<rect class="merged" x="56.88%" y="24" width="0.62%" height="36"><title>02:33 Catch 4 bugs the tests missed in lockDoor() near line 60: merged</title></rect>
+<rect class="merged" x="57.5%" y="24" width="0.83%" height="36"><title>02:36 Catch 4 bugs the tests missed in lockDoor() near line 80: merged</title></rect>
+<rect class="merged" x="58.33%" y="24" width="1.04%" height="36"><title>02:40 Catch 2 bugs the tests missed in lockDoor() near line 100: merged</title></rect>
+<rect class="merged" x="59.38%" y="24" width="1.67%" height="36"><title>02:45 Catch 4 bugs the tests missed in knock() near line 108: merged</title></rect>
+<rect class="merged" x="61.04%" y="24" width="0.63%" height="36"><title>02:53 Catch 2 bugs the tests missed in knock() near line 128: merged</title></rect>
+<rect class="merged" x="61.67%" y="24" width="0.83%" height="36"><title>02:56 Catch 4 bugs the tests missed in peephole() near line 156: merged</title></rect>
+<rect class="merged" x="62.5%" y="24" width="1.04%" height="36"><title>03:00 Catch 4 bugs the tests missed in peephole() near line 176: merged</title></rect>
+<rect class="needs-human" x="63.54%" y="38" width="1.25%" height="22"><title>03:05 Catch 1 bug the tests missed in peephole() near line 196: left to you</title></rect>
+<rect class="merged" x="64.79%" y="24" width="0.63%" height="36"><title>03:11 Catch 4 bugs the tests missed in wedge() near line 204: merged</title></rect>
+<rect class="merged" x="65.42%" y="24" width="0.83%" height="36"><title>03:14 Catch 1 bug the tests missed in wedge() near line 224: merged</title></rect>
+<rect class="merged" x="66.25%" y="24" width="1.04%" height="36"><title>03:18 Return early from lockDoor(): merged</title></rect>
+<rect class="merged" x="67.29%" y="24" width="1.25%" height="36"><title>03:23 Untangle the ternaries in knock(): merged</title></rect>
+<rect class="merged" x="68.96%" y="24" width="0.63%" height="36"><title>03:31 Catch 4 bugs the tests missed in findLeak() near line 12: merged</title></rect>
+<rect class="merged" x="69.58%" y="24" width="0.83%" height="36"><title>03:34 Catch 4 bugs the tests missed in findLeak() near line 32: merged</title></rect>
+<rect class="harmless" x="70.42%" y="24" width="1.04%" height="36"><title>03:38 Catch 1 bug the tests missed in findLeak() near line 52: called harmless</title></rect>
+<rect class="merged" x="71.46%" y="24" width="1.25%" height="36"><title>03:43 Catch 4 bugs the tests missed in layTile() near line 60: merged</title></rect>
+<rect class="harmless" x="72.71%" y="24" width="2.08%" height="36"><title>03:49 Catch 1 bug the tests missed in layTile() near line 80: called harmless</title></rect>
+<rect class="merged" x="74.79%" y="24" width="0.83%" height="36"><title>03:59 Catch 4 bugs the tests missed in clearGutter() near line 108: merged</title></rect>
+<rect class="merged" x="75.63%" y="24" width="1.04%" height="36"><title>04:03 Catch 4 bugs the tests missed in clearGutter() near line 128: merged</title></rect>
+<rect class="merged" x="76.67%" y="24" width="1.25%" height="36"><title>04:08 Catch 4 bugs the tests missed in measurePitch() near line 156: merged</title></rect>
+<rect class="needs-human" x="77.92%" y="38" width="0.63%" height="22"><title>04:14 Catch 4 bugs the tests missed in sweep() near line 204: left to you</title></rect>
+<rect class="merged" x="78.54%" y="24" width="0.83%" height="36"><title>04:17 Catch 3 bugs the tests missed in sweep() near line 224: merged</title></rect>
+<rect class="merged" x="79.38%" y="24" width="1.04%" height="36"><title>04:21 Split the checks in findLeak(): merged</title></rect>
+<rect class="merged" x="80.42%" y="24" width="1.25%" height="36"><title>04:26 Return early from layTile(): merged</title></rect>
+<rect class="merged" x="82.08%" y="24" width="0.63%" height="36"><title>04:34 Catch 4 bugs the tests missed in storeWine() near line 12: merged</title></rect>
+<rect class="merged" x="82.71%" y="24" width="0.83%" height="36"><title>04:37 Catch 4 bugs the tests missed in pumpWater() near line 60: merged</title></rect>
+<rect class="merged" x="83.54%" y="24" width="1.04%" height="36"><title>04:41 Catch 3 bugs the tests missed in pumpWater() near line 80: merged</title></rect>
+<rect class="merged" x="84.58%" y="24" width="1.25%" height="36"><title>04:46 Catch 4 bugs the tests missed in lightLamp() near line 108: merged</title></rect>
+<rect class="merged" x="85.83%" y="24" width="0.63%" height="36"><title>04:52 Catch 4 bugs the tests missed in lightLamp() near line 128: merged</title></rect>
+<rect class="merged" x="86.46%" y="24" width="0.83%" height="36"><title>04:55 Catch 2 bugs the tests missed in lightLamp() near line 148: merged</title></rect>
+<rect class="merged" x="87.29%" y="24" width="1.04%" height="36"><title>04:59 Catch 4 bugs the tests missed in stackCoal() near line 156: merged</title></rect>
+<rect class="needs-human" x="88.33%" y="38" width="1.25%" height="22"><title>05:04 Catch 2 bugs the tests missed in stackCoal() near line 176: left to you</title></rect>
+<rect class="merged" x="89.58%" y="24" width="0.62%" height="36"><title>05:10 Catch 4 bugs the tests missed in checkDamp() near line 204: merged</title></rect>
+<rect class="merged" x="90.21%" y="24" width="0.83%" height="36"><title>05:13 Catch 4 bugs the tests missed in checkDamp() near line 224: merged</title></rect>
+<rect class="merged" x="91.04%" y="24" width="1.04%" height="36"><title>05:17 Catch 1 bug the tests missed in checkDamp() near line 244: merged</title></rect>
+<rect class="merged" x="92.08%" y="24" width="1.25%" height="36"><title>05:22 Catch 4 bugs the tests missed in setTrap() near line 252: merged</title></rect>
+<rect class="merged" x="93.33%" y="24" width="0.63%" height="36"><title>05:28 Catch 1 bug the tests missed in setTrap() near line 272: merged</title></rect>
+<rect class="merged" x="93.96%" y="24" width="0.83%" height="36"><title>05:31 Untangle the ternaries in storeWine(): merged</title></rect>
+<rect class="merged" x="94.79%" y="24" width="1.04%" height="36"><title>05:35 Split the checks in pumpWater(): merged</title></rect>
+<rect class="merged" x="96.25%" y="24" width="1.25%" height="36"><title>05:42 Catch 4 bugs the tests missed in boil() near line 12: merged</title></rect>
+<rect class="merged" x="97.5%" y="24" width="0.63%" height="36"><title>05:48 Catch 2 bugs the tests missed in boil() near line 32: merged</title></rect>
+<rect class="merged" x="98.13%" y="24" width="0.83%" height="36"><title>05:51 Catch 4 bugs the tests missed in chop() near line 60: merged</title></rect>
+<rect class="unfinished" x="98.96%" y="24" width="0.62%" height="36"><title>05:55 Catch 4 bugs the tests missed in chop() near line 80: not finished</title></rect>
+<rect class="wait" x="38.75%" y="16" width="7.08%" height="44"/>
+<rect class="wait" x="72.71%" y="16" width="1.46%" height="44"/>
 <line class="axis" x1="0" x2="100%" y1="60" y2="60"/>
 <line class="axis" x1="0%" x2="0%" y1="60" y2="65"/>
 <text class="hour" x="0%" y="79">22:00</text>
@@ -182,49 +279,56 @@ footer { padding-top: 0.6rem; border-top: 3px double var(--ink); font-size: 0.9r
 <text class="hour" x="87.5%" y="79">05:00</text>
 <line class="axis" x1="100%" x2="100%" y1="60" y2="65"/>
 <text class="hour" x="100%" y="79">06:00</text>
-<line class="mark" x1="18.75%" x2="18.75%" y1="0" y2="60"/>
-<text x="18.75%" y="11" dx="4">23:30 drill</text>
-<line class="mark" x1="65%" x2="65%" y1="0" y2="60"/>
-<text x="65%" y="11" dx="4">03:12 crash</text>
+<line class="mark" x1="23.54%" x2="23.54%" y1="0" y2="60"/>
+<text x="23.54%" y="11" dx="4">23:53 drill</text>
+<line class="mark" x1="59.79%" x2="59.79%" y1="0" y2="60"/>
+<text x="59.79%" y="11" dx="4">02:47 crash</text>
 </svg>
-<figcaption><span class="key"><span class="swatch merged"></span>Job merged</span> <span class="key"><span class="swatch needs-human"></span>Job left to you</span> <span class="key"><span class="swatch unfinished"></span>Job not finished</span> <span class="key"><span class="swatch wait"></span>Waiting</span> </figcaption>
+<figcaption><span class="key"><span class="swatch merged"></span>77 jobs merged</span> <span class="key"><span class="swatch needs-human"></span>7 jobs left to you</span> <span class="key"><span class="swatch harmless"></span>2 jobs called harmless</span> <span class="key"><span class="swatch unfinished"></span>1 job not finished</span> <span class="key"><span class="swatch wait"></span>Waiting</span> </figcaption>
 </figure>
 </section>
+</div>
 <section aria-labelledby="blotter">
 <h2 id="blotter">Police blotter</h2>
 <ul class="columns">
-<li><strong>22:03.</strong> lib/door.js, line 12, in openDoor. Suspect swapped <code>&lt;</code> for <code>&lt;=</code> and walked past the whole test suite. Alarm fitted at 23:09: the test that catches it is in <a href="https://github.example/tiny-house/pull/11" rel="noreferrer">pull request #11</a>.</li>
-<li><strong>22:05.</strong> lib/door.js, line 19, in openDoor. Suspect swapped <code>===</code> for <code>!==</code> and left without a sound. Alarm fitted at 23:09: the test that catches it is in <a href="https://github.example/tiny-house/pull/11" rel="noreferrer">pull request #11</a>.</li>
-<li><strong>22:09.</strong> lib/door.js, line 41, in lockDoor. Suspect swapped <code>&amp;&amp;</code> for <code>||</code> and was not stopped by a single test. Alarm fitted at 23:48: the test that catches it is in <a href="https://github.example/tiny-house/pull/12" rel="noreferrer">pull request #12</a>.</li>
-<li><strong>22:11.</strong> lib/door.js, line 47, in lockDoor. Suspect swapped <code>0</code> for <code>1</code> and slipped out again. No alarm fitted: Tirion says it changes nothing.</li>
-<li><strong>22:18.</strong> lib/window.js, line 88, in closeWindow. Suspect swapped <code>true</code> for <code>false</code> and walked past the whole test suite. Alarm fitted at 01:46: the test that catches it is in <a href="https://github.example/tiny-house/pull/14" rel="noreferrer">pull request #14</a>.</li>
-<li><strong>22:19.</strong> lib/window.js, line 93, in closeWindow. Suspect swapped <code>&gt;</code> for <code>&gt;=</code> and left without a sound. Alarm fitted at 01:46: the test that catches it is in <a href="https://github.example/tiny-house/pull/14" rel="noreferrer">pull request #14</a>.</li>
-<li><strong>22:23.</strong> lib/window.js, line 120, in drawBlind. Suspect swapped <code>+</code> for <code>-</code> and was not stopped by a single test. No alarm fitted yet.</li>
-<li><strong>22:27.</strong> lib/hinge.js, line 7, in oilHinge. Suspect swapped <code>||</code> for <code>&amp;&amp;</code> and slipped out again. No alarm fitted yet.</li>
+<li><strong>22:02.</strong> lib/doorbell.js, line 12, in ring. Suspect swapped <code>&lt;</code> for <code>&lt;=</code> and walked past 412 tests. Alarm fitted at 22:32: caught by <q>ring is exact at edge 12</q> in <a href="https://github.example/tiny-house/pull/1" rel="noreferrer">pull request #1</a>.</li>
+<li><strong>22:03.</strong> lib/doorbell.js, line 60, in mute. Suspect swapped <code>&amp;&amp;</code> for <code>||</code> and left without a sound. Alarm fitted at 22:36: caught by <q>mute is exact at edge 60</q> in <a href="https://github.example/tiny-house/pull/2" rel="noreferrer">pull request #2</a>.</li>
+<li><strong>22:04.</strong> lib/letterbox.js, line 12, in openFlap. Suspect swapped <code>===</code> for <code>!==</code> and walked past 412 tests. Alarm fitted at 22:56: caught by <q>openFlap is exact at edge 12</q> in <a href="https://github.example/tiny-house/pull/6" rel="noreferrer">pull request #6</a>.</li>
+<li><strong>22:05.</strong> lib/letterbox.js, line 85, in sortPost. Suspect swapped <code>1</code> for <code>2</code> and was not stopped by a single test. Alarm fitted at 23:10: caught by <q>sortPost is exact at edge 85</q> in <a href="https://github.example/tiny-house/pull/9" rel="noreferrer">pull request #9</a>.</li>
+<li><strong>22:06.</strong> lib/letterbox.js, line 113, in returnToSender. Suspect swapped <code>&gt;=</code> for <code>&gt;</code> and walked past 412 tests. Alarm fitted at 23:19: caught by <q>returnToSender is exact at edge 113</q> in <a href="https://github.example/tiny-house/pull/11" rel="noreferrer">pull request #11</a>.</li>
+<li><strong>22:06.</strong> lib/hinge.js, line 12, in oilHinge. Suspect swapped <code>&amp;&amp;</code> for <code>||</code> and slipped out again. Alarm fitted at 23:39: caught by <q>oilHinge is exact at edge 12</q> in <a href="https://github.example/tiny-house/pull/15" rel="noreferrer">pull request #15</a>.</li>
+<li><strong>22:07.</strong> lib/hinge.js, line 60, in swing. Suspect swapped <code>true</code> for <code>false</code> and walked past 412 tests. Alarm fitted at 23:48: caught by <q>swing is exact at edge 60</q> in <a href="https://github.example/tiny-house/pull/17" rel="noreferrer">pull request #17</a>.</li>
+<li><strong>22:08.</strong> lib/hinge.js, line 113, in squeak. Suspect swapped <code>key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed</code> for <code>!(key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed)</code> and left without a sound. Alarm fitted at 23:52: caught by <q>squeak is exact at edge 113</q> in <a href="https://github.example/tiny-house/pull/18" rel="noreferrer">pull request #18</a>.</li>
 </ul>
 </section>
 <section aria-labelledby="renovations">
 <h2 id="renovations">Renovations</h2>
 <ul class="columns">
-<li><strong>Split the checks in openDoor() into two small functions.</strong> lib/door.js. Rule <code>javascript:S3776</code>. SonarQube had said: <q>Refactor this function to reduce its Cognitive Complexity from 19 to the 15 allowed.</q> Merged in <a href="https://github.example/tiny-house/pull/13" rel="noreferrer">pull request #13</a>.</li>
-<li><strong>Return early from closeWindow() when the window is shut.</strong> lib/window.js. Rule <code>javascript:S1126</code>. SonarQube had said: <q>Replace this if-then-else flow by a single return statement.</q> Merged in <a href="https://github.example/tiny-house/pull/15" rel="noreferrer">pull request #15</a>.</li>
+<li><strong>Split the checks in ring().</strong> lib/doorbell.js. Rule <code>javascript:S3776</code>. SonarQube had said: <q>Refactor this function to reduce its Cognitive Complexity from 19 to the 15 allowed.</q> Merged in <a href="https://github.example/tiny-house/pull/4" rel="noreferrer">pull request #4</a>.</li>
+<li><strong>Return early from mute().</strong> lib/doorbell.js. Rule <code>javascript:S1126</code>. SonarQube had said: <q>Replace this if-then-else flow by a single return statement.</q> Merged in <a href="https://github.example/tiny-house/pull/5" rel="noreferrer">pull request #5</a>.</li>
+<li><strong>Untangle the ternaries in openFlap().</strong> lib/letterbox.js. Rule <code>javascript:S3358</code>. SonarQube had said: <q>Extract this nested ternary operation into an independent statement.</q> Merged in <a href="https://github.example/tiny-house/pull/13" rel="noreferrer">pull request #13</a>.</li>
+<li><strong>Split the checks in returnToSender().</strong> lib/letterbox.js. Rule <code>javascript:S3776</code>. SonarQube had said: <q>Refactor this function to reduce its Cognitive Complexity from 19 to the 15 allowed.</q> Merged in <a href="https://github.example/tiny-house/pull/14" rel="noreferrer">pull request #14</a>.</li>
+<li><strong>Return early from oilHinge().</strong> lib/hinge.js. Rule <code>javascript:S1126</code>. SonarQube had said: <q>Replace this if-then-else flow by a single return statement.</q> Merged in <a href="https://github.example/tiny-house/pull/20" rel="noreferrer">pull request #20</a>.</li>
+<li><strong>Untangle the ternaries in swing().</strong> lib/hinge.js. Rule <code>javascript:S3358</code>. SonarQube had said: <q>Extract this nested ternary operation into an independent statement.</q> Merged in <a href="https://github.example/tiny-house/pull/21" rel="noreferrer">pull request #21</a>.</li>
 </ul>
+<p class="more">and 10 more fixes.</p>
 </section>
 <div class="back">
 <section aria-labelledby="corrections">
 <h2 id="corrections">Corrections</h2>
-<p>The crew crashed once and was back at 03:12.</p>
-<p>The crew waited 48 min because Tirion was out of quota.</p>
-<p>The crew gave up on 1 job and left it to you.</p>
+<p>The crew crashed once and was back at 02:47.</p>
+<p>The crew waited 34 min because Tirion was out of quota.</p>
+<p>The crew waited 7 min because the network was gone.</p>
+<p>The crew gave up on 7 jobs and left them to you.</p>
 <p>1 job was not finished when the shift ended.</p>
-<p>1 change went outside the allowed files and was thrown away.</p>
-<p>3 proofs failed: a test was red on the real code, or missed a planted bug.</p>
-<p>SonarQube turned the crew away once.</p>
+<p>3 changes went outside the allowed files and were thrown away.</p>
+<p>7 proofs failed: a test was red on the real code, or missed a planted bug.</p>
+<p>SonarQube turned the crew away 6 times.</p>
 </section>
 <section aria-labelledby="weather">
 <h2 id="weather">Weather</h2>
-<p><strong>Clear.</strong> Of 5 pull requests, SonarQube&#39;s gate passed on 5.</p>
-<p>2 SonarQube fixes merged. The change in all open issues is left out, because the ledger does not record SonarQube&#39;s total.</p>
+<p><strong>Clear.</strong> Of 77 pull requests, SonarQube&#39;s gate passed on 77.</p>
+<p>16 SonarQube fixes merged. SonarQube&#39;s total went from 214 to 198 open issues, 16 fewer.</p>
 </section>
 <section aria-labelledby="notes">
 <h2 id="notes">Shift notes</h2>
@@ -234,14 +338,159 @@ footer { padding-top: 0.6rem; border-top: 3px double var(--ink); font-size: 0.9r
 <tr><th scope="row">Restarts</th><td>2, 1 of them planned</td></tr>
 <tr><th scope="row">Steps cut off and run again</th><td>2</td></tr>
 <tr><th scope="row">Finished steps that ran twice</th><td>0</td></tr>
-<tr><th scope="row">Waits</th><td>1, 48 min in all</td></tr>
-<tr><th scope="row">Tirion sessions</th><td>7</td></tr>
-<tr><th scope="row">At list prices</th><td>$5.16</td></tr>
-<tr><th scope="row">Jobs never started</th><td>0</td></tr>
-<tr><th scope="row">Bugs that hung the tests</th><td>3, counted as caught</td></tr>
+<tr><th scope="row">Waits</th><td>2, 41 min in all</td></tr>
+<tr><th scope="row">Tirion sessions</th><td>86</td></tr>
+<tr><th scope="row">At list prices</th><td>$34.27</td></tr>
+<tr><th scope="row">Jobs never started</th><td>10</td></tr>
+<tr><th scope="row">Bugs that hung the tests</th><td>9, counted as caught</td></tr>
 </table>
 </section>
 </div>
+<section class="more-needs-you" aria-labelledby="more-needs-you">
+<h2 id="more-needs-you">More that needs you</h2>
+<ol start="6">
+<li><strong>Catch 4 bugs the tests missed in sweep() near line 204</strong> Three tries, and the new test still passed with the bug in place. It holds up every SonarQube fix in sweep(). <a href="https://github.example/tiny-house/pull/63" rel="noreferrer">Pull request #63</a>.</li>
+<li><strong>Catch 2 bugs the tests missed in stackCoal() near line 176</strong> The gate failed three times on duplicated lines in the new test. It holds up every SonarQube fix in stackCoal(). <a href="https://github.example/tiny-house/pull/74" rel="noreferrer">Pull request #74</a>.</li>
+<li><strong>Finish or close: Catch 4 bugs the tests missed in chop() near line 80</strong> The shift ended before this job did. It holds up every SonarQube fix in chop(). <a href="https://github.example/tiny-house/pull/85" rel="noreferrer">Pull request #85</a>.</li>
+<li><strong>Check 36 bugs that Tirion calls harmless</strong> It says they change nothing, and only a human can confirm that. <a href="#harmless">The list is below</a>.</li>
+</ol>
+</section>
+<section aria-labelledby="harmless">
+<h2 id="harmless">Called harmless</h2>
+<p>Tirion says these planted bugs change nothing, so they got no alarm. Nobody has confirmed it yet. Each line number is from the survey that found the bug.</p>
+<details>
+<summary>36 bugs in 31 functions</summary>
+<h3>storeWine() in lib/cellar.js</h3>
+<ul>
+<li>Line 17: <code>1</code> became <code>2</code>. The caller has already ruled this case out.</li>
+</ul>
+<h3>pumpWater() in lib/cellar.js</h3>
+<ul>
+<li>Line 80: <code>true</code> became <code>false</code>. Both sides are equal here, so either branch returns the same.</li>
+</ul>
+<h3>lightLamp() in lib/cellar.js</h3>
+<ul>
+<li>Line 108: <code>&amp;&amp;</code> became <code>||</code>. The caller has already ruled this case out.</li>
+<li>Line 143: <code>&lt;</code> became <code>&lt;=</code>. The value is set again before anything reads it.</li>
+</ul>
+<h3>stackCoal() in lib/cellar.js</h3>
+<ul>
+<li>Line 171: <code>key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed</code> became <code>!(key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed)</code>. The caller has already ruled this case out.</li>
+</ul>
+<h3>checkDamp() in lib/cellar.js</h3>
+<ul>
+<li>Line 234: <code>0</code> became <code>1</code>. The caller has already ruled this case out.</li>
+</ul>
+<h3>setTrap() in lib/cellar.js</h3>
+<ul>
+<li>Line 262: <code>===</code> became <code>!==</code>. Both sides are equal here, so either branch returns the same.</li>
+</ul>
+<h3>openDoor() in lib/door.js</h3>
+<ul>
+<li>Line 17: <code>&gt;=</code> became <code>&gt;</code>. The value is set again before anything reads it.</li>
+</ul>
+<h3>lockDoor() in lib/door.js</h3>
+<ul>
+<li>Line 80: <code>&amp;&amp;</code> became <code>||</code>. The value is set again before anything reads it.</li>
+</ul>
+<h3>knock() in lib/door.js</h3>
+<ul>
+<li>Line 108: <code>&lt;</code> became <code>&lt;=</code>. The caller has already ruled this case out.</li>
+</ul>
+<h3>peephole() in lib/door.js</h3>
+<ul>
+<li>Line 171: <code>+</code> became <code>-</code>. Both sides are equal here, so either branch returns the same.</li>
+</ul>
+<h3>ring() in lib/doorbell.js</h3>
+<ul>
+<li>Line 17: <code>===</code> became <code>!==</code>. The value is set again before anything reads it.</li>
+</ul>
+<h3>mute() in lib/doorbell.js</h3>
+<ul>
+<li>Line 80: <code>&gt;=</code> became <code>&gt;</code>. The caller has already ruled this case out.</li>
+</ul>
+<h3>oilHinge() in lib/hinge.js</h3>
+<ul>
+<li>Line 17: <code>0</code> became <code>1</code>. The caller has already ruled this case out.</li>
+</ul>
+<h3>squeak() in lib/hinge.js</h3>
+<ul>
+<li>Line 108: <code>&gt;=</code> became <code>&gt;</code>. The caller has already ruled this case out.</li>
+</ul>
+<h3>boil() in lib/kitchen.js</h3>
+<ul>
+<li>Line 17: <code>&lt;</code> became <code>&lt;=</code>. The caller has already ruled this case out.</li>
+</ul>
+<h3>openFlap() in lib/letterbox.js</h3>
+<ul>
+<li>Line 17: <code>&amp;&amp;</code> became <code>||</code>. The caller has already ruled this case out.</li>
+</ul>
+<h3>sortPost() in lib/letterbox.js</h3>
+<ul>
+<li>Line 80: <code>key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed</code> became <code>!(key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed)</code>. The caller has already ruled this case out.</li>
+</ul>
+<h3>returnToSender() in lib/letterbox.js</h3>
+<ul>
+<li>Line 108: <code>+</code> became <code>-</code>. Both sides are equal here, so either branch returns the same.</li>
+</ul>
+<h3>findLeak() in lib/roof.js</h3>
+<ul>
+<li>Line 17: <code>key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed</code> became <code>!(key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed)</code>. The caller has already ruled this case out.</li>
+<li>Line 52: <code>+</code> became <code>-</code>. Both sides are equal here, so either branch returns the same.</li>
+</ul>
+<h3>layTile() in lib/roof.js</h3>
+<ul>
+<li>Line 80: <code>0</code> became <code>1</code>. The value is set again before anything reads it.</li>
+</ul>
+<h3>clearGutter() in lib/roof.js</h3>
+<ul>
+<li>Line 108: <code>===</code> became <code>!==</code>. Both sides are equal here, so either branch returns the same.</li>
+<li>Line 143: <code>1</code> became <code>2</code>. The caller has already ruled this case out.</li>
+</ul>
+<h3>measurePitch() in lib/roof.js</h3>
+<ul>
+<li>Line 171: <code>&gt;=</code> became <code>&gt;</code>. The value is set again before anything reads it.</li>
+</ul>
+<h3>sweep() in lib/roof.js</h3>
+<ul>
+<li>Line 234: <code>&amp;&amp;</code> became <code>||</code>. The caller has already ruled this case out.</li>
+</ul>
+<h3>climb() in lib/stairs.js</h3>
+<ul>
+<li>Line 17: <code>+</code> became <code>-</code>. The value is set again before anything reads it.</li>
+</ul>
+<h3>creak() in lib/stairs.js</h3>
+<ul>
+<li>Line 80: <code>===</code> became <code>!==</code>. The value is set again before anything reads it.</li>
+</ul>
+<h3>countSteps() in lib/stairs.js</h3>
+<ul>
+<li>Line 108: <code>1</code> became <code>2</code>. Both sides are equal here, so either branch returns the same.</li>
+</ul>
+<h3>landing() in lib/stairs.js</h3>
+<ul>
+<li>Line 171: <code>true</code> became <code>false</code>. The caller has already ruled this case out.</li>
+</ul>
+<h3>closeWindow() in lib/window.js</h3>
+<ul>
+<li>Line 17: <code>true</code> became <code>false</code>. The value is set again before anything reads it.</li>
+<li>Line 52: <code>&amp;&amp;</code> became <code>||</code>. The caller has already ruled this case out.</li>
+</ul>
+<h3>drawBlind() in lib/window.js</h3>
+<ul>
+<li>Line 80: <code>&lt;</code> became <code>&lt;=</code>. Both sides are equal here, so either branch returns the same.</li>
+</ul>
+<h3>latch() in lib/window.js</h3>
+<ul>
+<li>Line 108: <code>key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed</code> became <code>!(key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed)</code>. The caller has already ruled this case out.</li>
+<li>Line 143: <code>+</code> became <code>-</code>. The value is set again before anything reads it.</li>
+</ul>
+<h3>tilt() in lib/window.js</h3>
+<ul>
+<li>Line 171: <code>0</code> became <code>1</code>. The caller has already ruled this case out.</li>
+</ul>
+</details>
+</section>
 </main>
 <footer><p>Check this page against GitHub and SonarQube: <code>npm run audit -- runs/&lt;night&gt;</code></p></footer>
 </body>

@@ -1,7 +1,7 @@
 import type { JobFacts, JobOutcome, NightFacts } from './facts.ts';
 import { html, plain } from './html.ts';
 import type { Html } from './html.ts';
-import { duration } from './phrases.ts';
+import { capital, count, duration, figure, list, listSome } from './phrases.ts';
 import type { Clock } from './phrases.ts';
 
 export const OUTCOME_NAMES: Readonly<Record<JobOutcome, string>> = {
@@ -21,7 +21,11 @@ const MOST_ROWS = 3;
 const LABEL_SHARE = 24;
 const BAR_HEIGHT = 44;
 /** Narrow jobs stay visible. */
-const SMALLEST_SHARE = 0.4;
+const SMALLEST_SHARE = 0.5;
+/** With more jobs than this, the gaps between the bars get thinner, or a phone would show little else. */
+const CROWD = 30;
+/** The most clock times that the text alternative reads out in one go. */
+const MOST_TIMES = 8;
 
 type Span = Readonly<{ start: number; end: number }>;
 type Mark = Readonly<{ at: string; name: string }>;
@@ -41,14 +45,15 @@ export function nightStrip(facts: NightFacts, clock: Clock): Html | undefined {
   const top = ROW_HEIGHT * (1 + Math.max(0, ...marks.map((mark) => mark.row)));
   const bottom = top + BAR_HEIGHT;
 
-  return html`<svg class="strip" width="100%" height="${bottom + 24}" role="img" aria-labelledby="strip-title strip-words">
+  return html`<svg class="strip${facts.jobs.length > CROWD ? ' crowded' : ''}" width="100%" height="${bottom + 24}" role="img" aria-labelledby="strip-title strip-words">
 <title id="strip-title">The night from ${clock.time(startedAt)} to ${clock.time(endedAt)}</title>
 <desc id="strip-words">${stripWords(facts, clock)}</desc>
-${facts.waits.map((wait) => {
+${facts.jobs.map((job) => bar(job, span, top, clock))}${facts.waits.map((wait) => {
+  // On top of the bars, because a job that waits is not at work.
   const place = placeOn(span, wait.at, wait.endedAt);
   return html`<rect class="wait" x="${place.x}" y="${top}" width="${place.width}" height="${BAR_HEIGHT}"/>
 `;
-})}${facts.jobs.map((job) => bar(job, span, top, clock))}<line class="axis" x1="0" x2="100%" y1="${bottom}" y2="${bottom}"/>
+})}<line class="axis" x1="0" x2="100%" y1="${bottom}" y2="${bottom}"/>
 ${ticks(span, clock).map(
   (at) => html`<line class="axis" x1="${share(span, at)}" x2="${share(span, at)}" y1="${bottom}" y2="${bottom + 5}"/>
 <text class="hour" x="${share(span, at)}" y="${bottom + 19}">${clock.time(at)}</text>
@@ -56,14 +61,34 @@ ${ticks(span, clock).map(
 )}${marks.map((mark) => markLine(mark, bottom, clock))}</svg>`;
 }
 
-/** The same facts as the strip, in words. */
+export type OutcomeCount = Readonly<{ outcome: JobOutcome; jobs: number }>;
+
+/** The outcomes of the night, without those that no job had. */
+export function outcomeCounts({ jobs }: NightFacts): OutcomeCount[] {
+  return (Object.keys(OUTCOME_NAMES) as JobOutcome[])
+    .map((outcome) => ({ outcome, jobs: jobs.filter((job) => job.outcome === outcome).length }))
+    .filter((entry) => entry.jobs > 0);
+}
+
+/** What the strip shows, summed up in words. */
 export function stripWords(facts: NightFacts, clock: Clock): string {
-  const jobs = facts.jobs.map(
-    (job) => `${clock.time(job.startedAt)} to ${clock.time(job.endedAt)}: ${plain(job.title)}, ${OUTCOME_NAMES[job.outcome]}.`,
+  const times = (entries: ReadonlyArray<Readonly<{ at: string }>>): string =>
+    listSome(entries.map(({ at }) => clock.time(at)), MOST_TIMES);
+  const outcomes = outcomeCounts(facts).map(({ outcome, jobs }) => `${figure(jobs)} ${OUTCOME_NAMES[outcome]}`);
+  const left = facts.jobs.filter((job) => job.outcome === 'needs-human').map((job) => ({ at: job.startedAt }));
+  const marks = [...Map.groupBy(marksOf(facts), (mark) => mark.name)].map(
+    ([name, same]) => `${capital(name)} at ${times(same)}.`,
   );
-  const marks = marksOf(facts).map(({ at, name }) => `${clock.time(at)}: ${name}.`);
-  const waits = facts.waits.map((wait) => `${clock.time(wait.at)}: a wait of ${duration(wait.ms)} (${plain(wait.why)}).`);
-  return [jobs.length === 0 ? 'No job ran.' : '', ...jobs, ...marks, ...waits].filter((line) => line !== '').join(' ');
+  const waits = [...Map.groupBy(facts.waits, (wait) => wait.why)].map(([why, same]) => {
+    const ms = same.reduce((sum, wait) => sum + wait.ms, 0);
+    return `${count(same.length, 'wait')} (${plain(why)}), ${duration(ms)} in all, at ${times(same)}.`;
+  });
+  return [
+    outcomes.length === 0 ? 'No job ran.' : `${count(facts.jobs.length, 'job')} ran: ${list(outcomes)}.`,
+    ...(left.length === 0 ? [] : [`Those left to you began at ${times(left)}.`]),
+    ...marks,
+    ...waits,
+  ].join(' ');
 }
 
 /** A drill is marked when the crew was killed. Nobody saw a crash happen, so it is marked when the crew was back. */
