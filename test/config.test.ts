@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { test } from 'node:test';
+import { inspect } from 'node:util';
+import { CONFIG_VARIABLES, ConfigError, loadConfig } from '../src/config.ts';
+import { temporaryDirectory } from './helpers.ts';
+
+test('an empty environment gives the defaults', () => {
+  const config = loadConfig([], {});
+  assert.equal(config.target, undefined);
+  assert.deepEqual(config.files, []);
+  assert.deepEqual(config.testCommand, ['npm', 'test']);
+  assert.equal(config.nightDir, resolve('.night'));
+  assert.equal(config.hours, 8);
+  assert.equal(config.model, 'tirion/ask');
+  assert.equal(config.gateWaitMinutes, 15);
+  assert.equal(config.sonar.hostUrl, 'https://sonarcloud.io');
+  assert.equal(config.sonar.token, undefined);
+});
+
+test('a flag wins over its variable, and an empty variable counts as unset', (t) => {
+  const target = temporaryDirectory(t);
+  const config = loadConfig(['--target', target, '--hours=0.05', '--files', 'lib/a.js, lib/b.js'], {
+    INSIDE_JOB_HOURS: '3',
+    INSIDE_JOB_REPO: 'someone/picomatch',
+    INSIDE_JOB_MODEL: '',
+  });
+  assert.equal(config.target, target);
+  assert.equal(config.hours, 0.05);
+  assert.deepEqual(config.files, ['lib/a.js', 'lib/b.js']);
+  assert.equal(config.repo, 'someone/picomatch');
+  assert.equal(config.model, 'tirion/ask');
+});
+
+test('a stop time replaces the default length of the shift', () => {
+  const config = loadConfig(['--until', '06:30'], {});
+  assert.equal(config.until, '06:30');
+  assert.equal(config.hours, undefined);
+});
+
+const INVALID: ReadonlyArray<readonly [variable: string, values: readonly string[], accepts: RegExp]> = [
+  ['INSIDE_JOB_TARGET', ['/no/such/directory'], /existing directory/],
+  ['INSIDE_JOB_FILES', ['../secret.js', '/etc/hosts', 'a.js,,b.js'], /inside the target/],
+  ['INSIDE_JOB_TEST_COMMAND', ['npm test && true', 'sh -c "x"'], /without quotes/],
+  ['INSIDE_JOB_HOURS', ['soon', '0', '-1', '25', '1e1', 'Infinity'], /up to 24/],
+  ['INSIDE_JOB_UNTIL', ['6:30', '24:00', '12:60'], /HH:MM/],
+  ['INSIDE_JOB_MODEL', ['gpt', ':model'], /vendor:model/],
+  ['INSIDE_JOB_REPO', ['picomatch', 'https://github.com/a/b', 'a/..'], /owner\/name/],
+  ['INSIDE_JOB_GATE_WAIT_MINUTES', ['0', '121'], /up to 120/],
+  ['SONAR_HOST_URL', ['sonarcloud.io', 'http://sonar.example', 'https://me:pw@sonar.example'], /https URL/],
+  ['SONAR_PROJECT', ['has space', '123'], /project key/],
+  ['SONAR_TOKEN', ['two words'], /token/],
+];
+
+for (const [variable, values, accepts] of INVALID) {
+  test(`an invalid ${variable} is refused by name`, () => {
+    for (const value of values) {
+      assert.throws(
+        () => loadConfig([], { [variable]: value }),
+        (error: unknown) => {
+          assert.ok(error instanceof ConfigError);
+          assert.ok(error.message.startsWith(variable), error.message);
+          assert.match(error.message, accepts);
+          return true;
+        },
+        `${variable}=${value} was accepted`,
+      );
+    }
+  });
+}
+
+test('an empty flag, an unknown flag and a stray argument are refused', () => {
+  assert.throws(() => loadConfig(['--hours='], {}), /INSIDE_JOB_HOURS \(--hours\)/);
+  assert.throws(() => loadConfig(['--hour', '2'], {}), { name: 'ConfigError', message: /--hour'/ });
+  assert.throws(() => loadConfig(['extra'], {}), { name: 'ConfigError', message: /extra/ });
+});
+
+test('the token is readable but never printed, serialised or named in an error', () => {
+  const config = loadConfig([], { SONAR_TOKEN: 'not-a-real-token' });
+  assert.equal(config.sonar.token, 'not-a-real-token');
+  assert.doesNotMatch(inspect(config, { depth: null }), /not-a-real-token/);
+  assert.doesNotMatch(JSON.stringify(config), /not-a-real-token/);
+  assert.throws(
+    () => loadConfig([], { SONAR_TOKEN: 'not-a-real token' }),
+    (error: unknown) => error instanceof ConfigError && !error.message.includes('not-a-real'),
+  );
+});
+
+test('the config is frozen all the way down', () => {
+  const config = loadConfig(['--files', 'a.js'], {});
+  for (const part of [config, config.files, config.testCommand, config.sonar]) assert.ok(Object.isFrozen(part));
+});
+
+test('.env.example lists every variable, each after a one-line comment', () => {
+  const lines = readFileSync(new URL('../.env.example', import.meta.url), 'utf8').trimEnd().split('\n');
+  const variables = lines.filter((line) => !line.startsWith('#')).map((line) => line.split('=')[0]);
+  assert.deepEqual(variables.toSorted(), CONFIG_VARIABLES.toSorted());
+  assert.ok(lines.every((line, index) => line.startsWith('#') === (index % 2 === 0)));
+});

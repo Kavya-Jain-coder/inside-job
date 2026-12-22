@@ -1,0 +1,205 @@
+import { statSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+
+export type SonarConfig = Readonly<{
+  hostUrl: string;
+  project: string | undefined;
+  /** Not enumerable, so printing or serialising the config never shows it. */
+  token: string | undefined;
+}>;
+
+export type Config = Readonly<{
+  /** The checkout to break into. */
+  target: string | undefined;
+  /** Files to survey, relative to the target. Empty means the crew chooses. */
+  files: readonly string[];
+  /** The target's test command as an argument array. */
+  testCommand: readonly string[];
+  /** Where scratch copies, the ledger and other working files live. */
+  nightDir: string;
+  /** Length of the shift. When `until` is also set, the earlier one wins. */
+  hours: number | undefined;
+  /** Local clock time to stop at, as HH:MM. */
+  until: string | undefined;
+  model: string;
+  /** The only GitHub repository the crew may touch, as owner/name. */
+  repo: string | undefined;
+  gateWaitMinutes: number;
+  sonar: SonarConfig;
+}>;
+
+export type Environment = Readonly<Record<string, string | undefined>>;
+
+export class ConfigError extends Error {
+  override readonly name = 'ConfigError';
+}
+
+type Setting = Readonly<{
+  variable: string;
+  /** Secrets have no flag, because flags show up in process lists. */
+  flag?: string;
+  accepts: string;
+}>;
+
+const SETTINGS = {
+  target: {
+    variable: 'INSIDE_JOB_TARGET',
+    flag: 'target',
+    accepts: 'the path of an existing directory',
+  },
+  files: {
+    variable: 'INSIDE_JOB_FILES',
+    flag: 'files',
+    accepts: 'comma-separated paths inside the target, such as lib/parse.js,lib/scan.js',
+  },
+  testCommand: {
+    variable: 'INSIDE_JOB_TEST_COMMAND',
+    flag: 'test-command',
+    accepts: 'a program and its arguments separated by spaces, without quotes or shell operators',
+  },
+  nightDir: {
+    variable: 'INSIDE_JOB_NIGHT_DIR',
+    flag: 'night-dir',
+    accepts: 'a directory path',
+  },
+  hours: {
+    variable: 'INSIDE_JOB_HOURS',
+    flag: 'hours',
+    accepts: 'a number above 0 and up to 24, such as 8 or 0.5',
+  },
+  until: {
+    variable: 'INSIDE_JOB_UNTIL',
+    flag: 'until',
+    accepts: 'a 24-hour local time as HH:MM, such as 06:30',
+  },
+  model: {
+    variable: 'INSIDE_JOB_MODEL',
+    flag: 'model',
+    accepts: 'tirion/ask or a vendor:model string',
+  },
+  repo: {
+    variable: 'INSIDE_JOB_REPO',
+    flag: 'repo',
+    accepts: 'a GitHub repository as owner/name',
+  },
+  gateWaitMinutes: {
+    variable: 'INSIDE_JOB_GATE_WAIT_MINUTES',
+    flag: 'gate-wait-minutes',
+    accepts: 'a number above 0 and up to 120',
+  },
+  sonarHostUrl: {
+    variable: 'SONAR_HOST_URL',
+    accepts: 'an https URL without a user name or password (http only for localhost)',
+  },
+  sonarProject: {
+    variable: 'SONAR_PROJECT',
+    accepts: 'a SonarQube project key: letters, digits, and - _ . : with at least one non-digit',
+  },
+  sonarToken: {
+    variable: 'SONAR_TOKEN',
+    accepts: 'a token without spaces or line breaks',
+  },
+} as const satisfies Record<string, Setting>;
+
+/** Every environment variable the project reads, for checking `.env.example`. */
+export const CONFIG_VARIABLES: readonly string[] = Object.values(SETTINGS).map((setting) => setting.variable);
+
+const DEFAULT_HOURS = 8;
+
+/**
+ * Reads the flags after the command name, then the environment. A flag wins
+ * over its variable, and an empty variable counts as unset.
+ */
+export function loadConfig(args: readonly string[], env: Environment): Config {
+  const flags = readFlags(args);
+
+  function read<T>(setting: Setting, parse: (text: string) => T | undefined): T | undefined {
+    const flag = setting.flag === undefined ? undefined : flags[setting.flag];
+    const text = (flag ?? env[setting.variable] ?? '').trim();
+    if (text === '' && flag === undefined) return undefined;
+    const value = text === '' ? undefined : parse(text);
+    if (value === undefined) throw invalid(setting);
+    return value;
+  }
+
+  const until = read(SETTINGS.until, matching(/^(?:[01]\d|2[0-3]):[0-5]\d$/));
+  const hours = read(SETTINGS.hours, numberUpTo(24));
+
+  return Object.freeze({
+    target: read(SETTINGS.target, existingDirectory),
+    files: Object.freeze(read(SETTINGS.files, relativePaths) ?? []),
+    testCommand: Object.freeze(read(SETTINGS.testCommand, commandWords) ?? ['npm', 'test']),
+    nightDir: read(SETTINGS.nightDir, (text) => resolve(text)) ?? resolve('.night'),
+    hours: hours ?? (until === undefined ? DEFAULT_HOURS : undefined),
+    until,
+    model: read(SETTINGS.model, matching(/^(?:tirion\/ask|[\w.-]+:\S+)$/)) ?? 'tirion/ask',
+    repo: read(SETTINGS.repo, matching(/^[A-Za-z\d][A-Za-z\d-]*\/(?!\.{1,2}$)[\w.-]+$/)),
+    gateWaitMinutes: read(SETTINGS.gateWaitMinutes, numberUpTo(120)) ?? 15,
+    sonar: sonarConfig(
+      read(SETTINGS.sonarHostUrl, serviceUrl) ?? 'https://sonarcloud.io',
+      read(SETTINGS.sonarProject, matching(/^(?=.*[^\d])[\w.:-]+$/)),
+      read(SETTINGS.sonarToken, matching(/^\S+$/)),
+    ),
+  });
+}
+
+function invalid(setting: Setting): ConfigError {
+  // The rejected value is left out on purpose: it may be a secret.
+  const flag = setting.flag === undefined ? '' : ` (--${setting.flag})`;
+  return new ConfigError(`${setting.variable}${flag} is not valid. It accepts ${setting.accepts}.`);
+}
+
+function readFlags(args: readonly string[]): Readonly<Record<string, string | undefined>> {
+  const settings: readonly Setting[] = Object.values(SETTINGS);
+  const names = settings.flatMap((setting) => setting.flag ?? []);
+  const options = Object.fromEntries(names.map((name) => [name, { type: 'string' as const }]));
+  try {
+    return parseArgs({ args: [...args], options, strict: true }).values as Record<string, string | undefined>;
+  } catch (error) {
+    const problem = error instanceof Error ? error.message : String(error);
+    throw new ConfigError(`${problem}\nFlags: ${names.map((name) => `--${name}`).join(', ')}.`, { cause: error });
+  }
+}
+
+function sonarConfig(hostUrl: string, project: string | undefined, token: string | undefined): SonarConfig {
+  const sonar = { hostUrl, project, token };
+  Object.defineProperty(sonar, 'token', { enumerable: false });
+  return Object.freeze(sonar);
+}
+
+function matching(pattern: RegExp): (text: string) => string | undefined {
+  return (text) => (pattern.test(text) ? text : undefined);
+}
+
+function numberUpTo(limit: number): (text: string) => number | undefined {
+  return (text) => {
+    if (!/^\d+(?:\.\d+)?$/.test(text)) return undefined;
+    const value = Number(text);
+    return value > 0 && value <= limit ? value : undefined;
+  };
+}
+
+function existingDirectory(text: string): string | undefined {
+  const path = resolve(text);
+  return statSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : undefined;
+}
+
+function relativePaths(text: string): string[] | undefined {
+  const paths = text.split(',').map((path) => path.trim());
+  const allInside = paths.every((path) => path !== '' && !isAbsolute(path) && !path.split(/[\\/]/).includes('..'));
+  return allInside ? paths : undefined;
+}
+
+function commandWords(text: string): string[] | undefined {
+  return /["'`$|&;<>\\\r\n]/.test(text) ? undefined : text.split(/\s+/);
+}
+
+function serviceUrl(text: string): string | undefined {
+  if (!URL.canParse(text)) return undefined;
+  const url = new URL(text);
+  const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+  const safeProtocol = url.protocol === 'https:' || (url.protocol === 'http:' && local);
+  const plain = url.username === '' && url.password === '' && url.search === '' && url.hash === '';
+  return safeProtocol && plain ? url.href.replace(/\/$/, '') : undefined;
+}
