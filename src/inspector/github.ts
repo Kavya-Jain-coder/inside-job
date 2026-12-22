@@ -60,6 +60,8 @@ const CAN_WRITE = ['WRITE', 'MAINTAIN', 'ADMIN'];
 export const PROOF_STATUS = 'inside-job/proof';
 /** GitHub refuses a longer one. */
 const LONGEST_DESCRIPTION = 140;
+const MERGE_LOOKS = 5;
+const MERGE_LOOK_MS = 2_000;
 const COMMAND_TIMEOUT_MS = 120_000;
 const LARGEST_OUTPUT = 32 * 1024 * 1024;
 const VIEW_FIELDS = 'number,url,state,headRefOid,baseRefName,mergeCommit,comments';
@@ -204,7 +206,13 @@ export class GitHub {
     if (problem !== undefined) throw new GitHubError(`Refused to merge pull request ${pullRequest}: ${problem}.`);
 
     await this.#run(['pr', 'merge', String(pullRequest), '--merge', `--match-head-commit=${headCommit}`]);
-    return mergeCommitOf(await this.#view(pullRequest));
+    // GitHub can need a moment before the pull request shows its merge.
+    let after = await this.#view(pullRequest);
+    for (let looks = 1; after.mergeCommit === null && looks < MERGE_LOOKS; looks += 1) {
+      await sleep(MERGE_LOOK_MS);
+      after = await this.#view(pullRequest);
+    }
+    return mergeCommitOf(after);
   }
 
   /** Closes the pull request with the reason as a comment. One that is already closed is left as it is. */
