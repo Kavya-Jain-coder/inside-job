@@ -1,0 +1,14 @@
+{
+  "name": "tiny-house",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A sample target for Inside Job's plug test. Its tests look good and miss small bugs on purpose.",
+  "type": "module",
+  "exports": "./lib/house.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
