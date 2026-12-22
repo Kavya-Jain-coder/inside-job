@@ -340,6 +340,17 @@ test('the Locksmith gets every bug as a before and after pair and may write one 
   assert.throws(() => locksmithTask([], PLACE), /at least one hole/);
 });
 
+test('the Locksmith hears what went wrong with an earlier try, and that its alarm file is still there', () => {
+  const first = split(locksmithTask([HOLE], PLACE));
+  assert.doesNotMatch(first.instructions, /An earlier try had this problem|still in place/);
+
+  const again = split(locksmithTask([HOLE], { ...PLACE, findings: 'Bug 1 was not caught' }));
+  assert.match(again.instructions, /An earlier try had this problem/);
+  assert.match(again.instructions, /still in place, at the path given above\. You may change it/);
+  assert.match(again.data, /Bug 1 was not caught/);
+  assert.doesNotMatch(again.instructions, /Bug 1 was not caught/);
+});
+
 test('the block the Locksmith is shown is one the crew can read', async (t) => {
   const { work } = hire(t, { report: { final_text: locksmithTask([HOLE], PLACE) } });
   assert.deepEqual((await work()).verdicts.map(({ bug }) => bug), [1, 2]);
@@ -374,7 +385,7 @@ test('text from the target or SonarQube stays inside its block', () => {
   const hole = { file: attack, line: 1, function: attack, before: attack, after: attack, source: attack };
   const evidence = { function: attack, source: attack, node: attack, findings: attack };
   const tasks = [
-    locksmithTask([hole], { file: attack, node: attack }),
+    locksmithTask([hole], { file: attack, node: attack, findings: attack }),
     renovatorTask({ ...ISSUE, message: attack, file: attack }, evidence),
   ];
   for (const task of tasks) {
