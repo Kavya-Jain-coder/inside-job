@@ -11,22 +11,27 @@ import {
 import { findWaysIn } from './burglar/mutate.ts';
 import { ConfigError, loadConfig } from './config.ts';
 import type { Config } from './config.ts';
+import { watchNight } from './crew/watchman.ts';
 import { Ledger } from './ledger.ts';
 import type { BreakIn } from './ledger.ts';
 import { openLog } from './log.ts';
 
 type Command = Readonly<{
   summary: string;
-  /** Stops cleanly when the signal fires. */
-  run(config: Config, signal: AbortSignal): Promise<void>;
+  /** Stops cleanly when the signal fires. Returns the exit code. */
+  run(config: Config, signal: AbortSignal, args: readonly string[]): Promise<number>;
 }>;
 
 /** To add a command, add an entry. */
 const COMMANDS: Readonly<Record<string, Command>> = {
   survey: { summary: 'plant small bugs in --files and count the ones the tests miss', run: runSurvey },
+  night: {
+    summary: 'start the crew for a night, and start it again when it dies',
+    run: (config, signal, args) => watchNight({ config, signal, args }),
+  },
 };
 
-async function runSurvey(config: Config, signal: AbortSignal): Promise<void> {
+async function runSurvey(config: Config, signal: AbortSignal): Promise<number> {
   const { target, testCommand, nightDir } = config;
   if (target === undefined) throw new ConfigError('survey needs INSIDE_JOB_TARGET (--target).');
   if (config.files.length === 0) throw new ConfigError('survey needs INSIDE_JOB_FILES (--files).');
@@ -51,6 +56,7 @@ async function runSurvey(config: Config, signal: AbortSignal): Promise<void> {
   } finally {
     ledger.close();
   }
+  return 0;
 }
 
 function readSource(target: string, file: string): string {
@@ -80,11 +86,11 @@ async function main([name = '', ...args]: readonly string[]): Promise<number> {
   }
   const stop = new AbortController();
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.once(signal, () => stop.abort(new SurveyError(`Stopped by ${signal}. Run the same command to carry on.`)));
+    // Not `once`: with Ctrl-C under `npm run`, both the terminal and npm send the signal, and a second one would kill.
+    process.on(signal, () => stop.abort(new SurveyError(`Stopped by ${signal}. Run the same command to carry on.`)));
   }
   try {
-    await command.run(loadConfig(args, process.env), stop.signal);
-    return 0;
+    return await command.run(loadConfig(args, process.env), stop.signal, args);
   } catch (error) {
     if (!(error instanceof ConfigError || error instanceof SurveyError)) throw error;
     console.error(error.message);
