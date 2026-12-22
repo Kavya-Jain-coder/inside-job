@@ -4,8 +4,18 @@ import { findAgain, functionsIn } from '../burglar/mutate.ts';
 import type { SonarIssue } from '../coder.ts';
 import type { NewJob } from '../ledger.ts';
 import type { PlannableJob } from './agents.ts';
-import { functionNow, hashText, placeName, titleOf } from './job.ts';
+import { functionNow, hashFunction, hashText, placeName, titleOf } from './job.ts';
 import type { JobKind, JobPayload } from './job.ts';
+
+/** What earlier nights settled about a file, in functions that have not changed since. */
+export type SettledBefore = Readonly<{
+  /** The keys of bugs that Tirion called harmless. */
+  harmless: ReadonlySet<string>;
+  /** The keys of bugs whose job waits for the human. */
+  waiting: ReadonlySet<string>;
+  /** SonarQube's keys of issues whose job waits for the human. */
+  issues: ReadonlySet<string>;
+}>;
 
 /** One file, and what the burglar found out about it. */
 export type SurveyedFile = Readonly<{
@@ -17,6 +27,7 @@ export type SurveyedFile = Readonly<{
   waysIn: readonly WayIn[];
   /** The keys of those that the tests missed. */
   missed: ReadonlySet<string>;
+  before?: SettledBefore;
 }>;
 
 export type PlannedJob = NewJob & Readonly<{ kind: JobKind; payload: JobPayload }>;
@@ -86,7 +97,8 @@ export function jobsInOrder({ renovations, rests }: Batch, picked: readonly stri
     // A function inside another one with an issue belongs to both. Its holes are wired once.
     const holes = holesAmong(renovation.bugs, renovation.surveyed).filter(({ key }) => !wired.has(key));
     for (const { key } of holes) wired.add(key);
-    return [...wireJobs(holes, renovation.surveyed, night), ...renovateJob(renovation, [], night)];
+    const harmless = renovation.bugs.map(({ key }) => key).filter((key) => renovation.surveyed.before?.harmless.has(key));
+    return [...wireJobs(holes, renovation.surveyed, night), ...renovateJob(renovation, harmless, night)];
   });
   return [...first, ...inOrder(rests, picked).flatMap(({ holes, surveyed }) => wireJobs(holes, surveyed, night))];
 }
@@ -142,7 +154,10 @@ export function secondOpinions(claims: readonly Claim[], night: Night): PlannedJ
     const { file = '', fileHash = '' } = group[0]?.payload ?? {};
     return inShares(bugs, Math.min(night.holesPerJob, MOST_CLAIMS_PER_JOB)).map((share) => {
       const doubted = Object.fromEntries(share.map(({ key }) => [key, reasons.get(key) ?? '']));
-      return plannedJob({ file, function: share[0]?.function?.name ?? null, fileHash, bugs: share, harmless: [], doubted }, night);
+      // All bugs of a share are in one function.
+      const functionHash = group.find(({ bug }) => bug.key === share[0]?.key)?.payload.functionHash;
+      const place = { file, function: share[0]?.function?.name ?? null, fileHash, ...(functionHash === undefined ? {} : { functionHash }) };
+      return plannedJob({ ...place, bugs: share, harmless: [], doubted }, night);
     });
   });
 }
@@ -171,21 +186,35 @@ function sortIssues(surveyed: SurveyedFile, issues: readonly SonarIssue[], night
     if (found !== undefined && place !== undefined) complexity.set(place, Number(found));
   }
 
+  const { before } = surveyed;
+  const waits = (issue: SonarIssue): boolean => before?.issues.has(issue.key) ?? false;
+  // One job stands for all issues of a function that is too complex, also when an earlier night left it.
+  const told = new Set(issues.filter(waits).flatMap((issue) => around(issue).map(({ name }) => name)));
   const refusals: Refusal[] = [];
   const toRenovate = new Map<FunctionPlace, SonarIssue[]>();
   for (const issue of issues.toSorted((a, b) => (a.line ?? 0) - (b.line ?? 0) || a.key.localeCompare(b.key))) {
     const [place, ...outer] = around(issue);
     const tooComplex = place && [place, ...outer].find((candidate) => (complexity.get(candidate) ?? 0) > HIGHEST_COMPLEXITY);
-    if (tooComplex !== undefined) {
-      refusals.push(refuseComplex(surveyed, issue, tooComplex, complexity.get(tooComplex) ?? 0, refusals, night));
-    } else if (place === undefined || !surveyed.waysIn.some((bug) => isInside(bug, place))) {
-      refusals.push({ issue, why: 'No bug can be planted around it, so nothing would notice a mistake.' });
-    } else {
+    const why = waits(issue) ? 'An earlier night left it to you, and its function is still the same.' : whyUnsafe(place, surveyed);
+    if (tooComplex !== undefined && !waits(issue)) {
+      refusals.push(refuseComplex(surveyed, issue, tooComplex, complexity.get(tooComplex) ?? 0, told, night));
+      told.add(tooComplex.name);
+    } else if (why !== undefined) {
+      refusals.push({ issue, why });
+    } else if (place !== undefined) {
       toRenovate.set(place, [...(toRenovate.get(place) ?? []), issue]);
     }
   }
   const renovations = [...toRenovate].map(([place, found]) => toRenovation(surveyed, place, found, night));
   return { renovations, refusals };
+}
+
+/** Why a mistake in this function could go unnoticed, whatever the night does. */
+function whyUnsafe(place: FunctionPlace | undefined, surveyed: SurveyedFile): string | undefined {
+  const bugs = place === undefined ? [] : surveyed.waysIn.filter((bug) => isInside(bug, place));
+  if (bugs.length === 0) return 'No bug can be planted around it, so nothing would notice a mistake.';
+  if (!bugs.some((bug) => waitsForHuman(bug, surveyed))) return undefined;
+  return 'A bug that the tests miss there still waits for you, so a mistake could go unnoticed.';
 }
 
 /** The innermost function comes first. */
@@ -205,15 +234,14 @@ function refuseComplex(
   issue: SonarIssue,
   place: FunctionPlace,
   complexity: number,
-  earlier: readonly Refusal[],
+  told: ReadonlySet<string>,
   night: Night,
 ): Refusal {
   const why =
     `The complexity of ${placeName({ file, function: place.name })} is ${complexity}. ` +
     `Above ${HIGHEST_COMPLEXITY} the crew only adds tests, so its SonarQube issues are yours.`;
-  const payload = { file, function: place.name, fileHash: hashText(text), bugs: [], harmless: [], issue };
-  const told = earlier.some(({ job }) => job?.payload.function === place.name);
-  return told ? { issue, why } : { issue, why, job: plannedJob(payload, night) };
+  const payload = { ...whereabouts(file, text, place), bugs: [], harmless: [], issue };
+  return told.has(place.name) ? { issue, why } : { issue, why, job: plannedJob(payload, night) };
 }
 
 function toRenovation(
@@ -245,10 +273,15 @@ function inOrder<T extends Readonly<{ unit: PlannableJob }>>(units: readonly T[]
 
 /** The holes of one function go together, nearest lines first. */
 function wireJobs(holes: readonly WayIn[], { file, text }: SurveyedFile, night: Night): PlannedJob[] {
-  const fileHash = hashText(text);
   return inShares(holes, night.holesPerJob).map((bugs) =>
-    plannedJob({ file, function: bugs[0]?.function?.name ?? null, fileHash, bugs, harmless: [] }, night),
+    plannedJob({ ...whereabouts(file, text, bugs[0]?.function ?? null), bugs, harmless: [] }, night),
   );
+}
+
+/** The place of a job, and the hashes that tell whether its code is still the same. */
+function whereabouts(file: string, text: string, place: FunctionPlace | null): Pick<JobPayload, 'file' | 'function' | 'fileHash' | 'functionHash'> {
+  const fileHash = hashText(text);
+  return place === null ? { file, function: null, fileHash } : { file, function: place.name, fileHash, functionHash: hashFunction(text, place) };
 }
 
 /** Shares of at most `size` bugs, each from one function. */
@@ -269,7 +302,7 @@ function renovateJob(
   const [issue, ...later] = issues;
   const { file, text } = surveyed;
   if (issue === undefined) return [];
-  return [plannedJob({ file, function: place.name, fileHash: hashText(text), bugs, harmless, issue, later }, night)];
+  return [plannedJob({ ...whereabouts(file, text, place), bugs, harmless, issue, later }, night)];
 }
 
 /**
@@ -288,8 +321,13 @@ function plannedJob(payload: JobPayload, night: Night): PlannedJob {
   return { id, kind, title: titleOf(payload), payload };
 }
 
-function holesAmong(bugs: readonly WayIn[], { missed }: SurveyedFile): WayIn[] {
-  return bugs.filter(({ key }) => missed.has(key));
+/** The bugs that the tests miss and that no earlier night has settled. */
+function holesAmong(bugs: readonly WayIn[], { missed, before }: SurveyedFile): WayIn[] {
+  return bugs.filter(({ key }) => missed.has(key) && before?.harmless.has(key) !== true && before?.waiting.has(key) !== true);
+}
+
+function waitsForHuman({ key }: WayIn, { missed, before }: SurveyedFile): boolean {
+  return before !== undefined && missed.has(key) && before.waiting.has(key) && !before.harmless.has(key);
 }
 
 function isInside({ line }: WayIn, { startLine, endLine }: FunctionPlace): boolean {

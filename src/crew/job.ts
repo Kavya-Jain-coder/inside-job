@@ -56,6 +56,8 @@ export type JobPayload = Readonly<{
   function: string | null;
   /** The hash of the file's text that `bugs` point into. */
   fileHash: string;
+  /** The hash of the function's own text, by which a later night knows it again. Older ledgers do not have it. */
+  functionHash?: string;
   /** The holes of a `wire` job. For a `renovate` job, every bug that can be planted in the function. */
   bugs: readonly WayIn[];
   /** Keys of bugs that Tirion already called harmless before a renovation gave them new keys. */
@@ -1088,6 +1090,11 @@ function mailboxName(role: Role): { kind: 'agent'; id: Role } {
 
 export function hashText(text: string): string {
   return createHash('sha256').update(text).digest('hex');
+}
+
+/** Stands for the lines of one function, wherever in its file they are. */
+export function hashFunction(text: string, { startLine, endLine }: FunctionPlace): string {
+  return hashText(linesOf(text, startLine, endLine));
 }
 
 function holeOf(bug: WayIn, text: string): Hole {
