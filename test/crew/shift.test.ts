@@ -163,7 +163,17 @@ test('three failed jobs in a row stop new work, and the shift must not be starte
 
 test('the Burglar surveys the next file while Tirion is out of quota', async (t) => {
   const town = await buildTown(t, { locksmith: ['quota', 'good'] }, { more: true });
-  const { code, events, jobs } = await workShift(town, isIdle, { firstWaitMs: 8000, bugsPerBatch: 1 });
+  // The wait is longer than this test may take, and over at the moment the second survey is.
+  const waitMs = 5 * 60_000;
+  let surveys = 0;
+  const { now } = Date;
+  t.mock.method(Date, 'now', () => now() + (surveys < 2 ? 0 : waitMs));
+  const { recordEvent } = Ledger.prototype;
+  t.mock.method(Ledger.prototype, 'recordEvent', function (this: Ledger, event: Parameters<typeof recordEvent>[0]) {
+    if (event.kind === 'survey-finished') surveys += 1;
+    return recordEvent.call(this, event);
+  });
+  const { code, events, jobs } = await workShift(town, isIdle, { firstWaitMs: waitMs, bugsPerBatch: 1 });
   assert.equal(code, 0);
   assert.ok(jobs.length > 0 && jobs.every(({ outcome }) => outcome !== null && outcome !== 'needs-human'));
   const [wait] = ofKind(events, 'wait');
@@ -282,8 +292,9 @@ test('a lease that runs out is taken again, and one of an unknown holder is wait
 
   let lost = 0;
   const next = new JobLease(queue, 'job-1', 2, () => (lost += 1));
+  const asked = t.mock.method(queue, 'lease').mock;
   const taking = next.take(5000, stop.signal);
-  await sleep(300);
+  while (holder() === 'unknown' && asked.callCount() < 2) await sleep(20);
   assert.equal(holder(), 'unknown');
   t.mock.timers.setTime(Date.now() + 20_001);
   await taking;
