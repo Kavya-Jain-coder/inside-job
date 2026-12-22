@@ -1,5 +1,8 @@
 import { execFile } from 'node:child_process';
-import type { CommitGate } from './sonar.ts';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { CHECKS_FIELDS, checksOf, isSettled, lastLines, noChecks } from './checks.ts';
+import type { Check, ChecksView, CommitChecks } from './checks.ts';
+import type { CommitGate, WaitOptions } from './sonar.ts';
 
 export type PullRequest = {
   number: number;
@@ -19,6 +22,13 @@ export type GitHubOptions = Readonly<{
 
 export class GitHubError extends Error {
   override readonly name = 'GitHubError';
+  /** True when GitHub was unreachable or busy, so the same call may work later. */
+  readonly outage: boolean;
+
+  constructor(message: string, outage = false) {
+    super(message);
+    this.outage = outage;
+  }
 }
 
 type PullRequestView = {
@@ -37,6 +47,9 @@ type RepositoryView = {
   defaultBranchRef: { name: string } | null;
 };
 
+/** How `gh` words a lost connection, a busy GitHub and a rate limit. */
+const OUTAGE = /\bHTTP (?:429|5\d\d)\b|error connecting to |\b(?:Get|Post) "https:|rate limit/i;
+const NOT_FOUND = /\bHTTP (?:404|410)\b/;
 const CAN_WRITE = ['WRITE', 'MAINTAIN', 'ADMIN'];
 const COMMAND_TIMEOUT_MS = 120_000;
 const LARGEST_OUTPUT = 32 * 1024 * 1024;
@@ -105,6 +118,41 @@ export class GitHub {
     const number = /^\/pull\/(\d+)$/.exec(this.#pathInRepository(created.trim()) ?? '')?.[1];
     if (number === undefined) throw new GitHubError(`gh pr create did not name a pull request in ${this.#repo}.`);
     return this.#pullRequest(Number(number));
+  }
+
+  /**
+   * Waits, through any outage, until GitHub's checks of exactly `headCommit` are done.
+   * `passed` means that none is pending or failed, that there is at least one, and that
+   * GitHub would merge the pull request. `none` must be treated as not passed.
+   */
+  async waitForChecks(pullRequest: number, headCommit: string, options: WaitOptions): Promise<CommitChecks> {
+    const { limitMinutes, pollMs = 10_000 } = options;
+    const deadline = performance.now() + limitMinutes * 60_000;
+    let latest = noChecks(pullRequest, headCommit);
+    for (;;) {
+      const view = await this.#checksView(pullRequest);
+      if (view !== undefined) {
+        latest = checksOf(view, pullRequest, headCommit);
+        if (isSettled(latest, view)) return latest;
+      }
+      if (performance.now() + pollMs >= deadline) return latest;
+      await sleep(pollMs);
+    }
+  }
+
+  /** The last 60 lines of a failed GitHub Actions job, or null when it is not one or has no log. */
+  async failedLog(check: Check): Promise<string | null> {
+    if (check.result !== 'failed') return null;
+    const path = this.#pathInRepository(check.link ?? '') ?? '';
+    const job = /^\/actions\/runs\/\d+\/job\/(\d+)/.exec(path)?.[1];
+    if (job === undefined) return null;
+    try {
+      const log = `repos/${this.#repo}/actions/jobs/${job}/logs`;
+      return lastLines(await this.#execute(this.#gh, ['api', log, '--hostname=github.com']));
+    } catch (error) {
+      if (error instanceof GitHubError && NOT_FOUND.test(error.message)) return null;
+      throw error;
+    }
   }
 
   /**
@@ -184,6 +232,16 @@ export class GitHub {
     return JSON.parse(await this.#run(['pr', 'view', String(number), `--json=${VIEW_FIELDS}`])) as PullRequestView;
   }
 
+  /** Undefined during an outage. */
+  async #checksView(number: number): Promise<ChecksView | undefined> {
+    try {
+      return JSON.parse(await this.#run(['pr', 'view', String(number), `--json=${CHECKS_FIELDS}`])) as ChecksView;
+    } catch (error) {
+      if (error instanceof GitHubError && error.outage) return undefined;
+      throw error;
+    }
+  }
+
   /** The part of a GitHub address after the configured repository, or undefined for any other address. */
   #pathInRepository(address: string): string | undefined {
     const start = `https://github.com/${this.#repo}/`;
@@ -210,7 +268,9 @@ export class GitHub {
         // Node's own error repeats the whole command line, so only the program's words are kept.
         const details = this.#withoutSecrets(stderr.trim()) || `no message, ${error.code ?? error.signal}`;
         const step = program === 'git' ? 'git' : `gh ${args.slice(0, 2).join(' ')}`;
-        reject(new GitHubError(`${step} failed: ${details}`));
+        // A program that was killed ran into the time limit.
+        const outage = error.killed === true || OUTAGE.test(stderr);
+        reject(new GitHubError(`${step} failed: ${details}`, outage));
       });
     });
   }

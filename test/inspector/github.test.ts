@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { inspect } from 'node:util';
+import type { Check } from '../../src/inspector/checks.ts';
 import { GitHub, GitHubError } from '../../src/inspector/github.ts';
 import type { CommitGate, GateStatus } from '../../src/inspector/sonar.ts';
 import { temporaryDirectory } from '../helpers.ts';
@@ -41,7 +42,11 @@ const steps = {
       body: flag('body'), state: 'OPEN', headRefOid: state.head, mergeCommit: null, comments: [], isCrossRepository: false });
     return url;
   },
-  'pr view': () => JSON.stringify(pull()),
+  'pr view': () => {
+    // Each view shows the next change, and the last one stays.
+    if (state.views.length > 0) Object.assign(pull(), state.views.length > 1 ? state.views.shift() : state.views[0]);
+    return JSON.stringify(Object.fromEntries(flag('json').split(',').map((field) => [field, pull()[field]])));
+  },
   'pr merge': () => {
     if (flag('match-head-commit') !== pull().headRefOid) fail('the head has changed');
     Object.assign(pull(), { state: 'MERGED', mergeCommit: { oid: '${MERGE_COMMIT}' } });
@@ -55,6 +60,12 @@ const steps = {
 };
 state.calls.push({ step, sawSonarToken: 'SONAR_TOKEN' in process.env });
 if (state.failWith) fail(state.failWith);
+if (state.outages.length > 0) fail(state.outages.shift());
+if (args[0] === 'api') {
+  if (flag('hostname') !== 'github.com') fail('wrong host');
+  process.stdout.write(state.logs[args[1]] ?? fail('Not Found (HTTP 404)'));
+  process.exit(0);
+}
 if (step !== 'repo view' && flag('repo') !== 'github.com/${REPO}') fail('wrong repository');
 console.log(steps[step]());
 save();
@@ -74,6 +85,8 @@ type Pull = {
   mergeCommit: { oid: string } | null;
   comments: Array<{ body: string }>;
   isCrossRepository: boolean;
+  mergeStateStatus: string;
+  statusCheckRollup: object[];
 };
 
 type State = {
@@ -83,6 +96,12 @@ type State = {
   head: string;
   pulls: Pull[];
   calls: Array<{ step: string; sawSonarToken: boolean }>;
+  /** What changes on the pull request before each view of it. */
+  views: Array<Partial<Pull>>;
+  /** Messages for the first calls to fail with. */
+  outages: string[];
+  /** Job logs by their path in GitHub's API. */
+  logs: Record<string, string>;
   failWith?: string;
 };
 
@@ -99,6 +118,8 @@ function openPull(changes: Partial<Pull> = {}): Pull {
     mergeCommit: null,
     comments: [],
     isCrossRepository: false,
+    mergeStateStatus: 'UNKNOWN',
+    statusCheckRollup: [],
     ...changes,
   };
 }
@@ -108,7 +129,8 @@ function standInGitHub(t: TestContext, changes: Partial<State> = {}) {
   const gh = join(directory, 'stand-in-gh');
   const stateFile = join(directory, 'stand-in-state.json');
   writeFileSync(gh, STAND_IN_GH, { mode: 0o755 });
-  const start: State = { repository: REPOSITORY, head: HEAD_COMMIT, pulls: [], calls: [], ...changes };
+  const nothing = { pulls: [], calls: [], views: [], outages: [], logs: {} };
+  const start: State = { repository: REPOSITORY, head: HEAD_COMMIT, ...nothing, ...changes };
   writeFileSync(stateFile, JSON.stringify(start));
   const state = (): State => JSON.parse(readFileSync(stateFile, 'utf8')) as State;
   const env = { ...process.env, SONAR_TOKEN: TOKEN, GH_TOKEN: TOKEN };
@@ -200,6 +222,130 @@ test('a pull request that is closed, has moved on or goes into another branch is
     await assert.rejects(merging, { name: 'GitHubError', message });
     assert.equal(count('pr merge'), 0);
   }
+});
+
+const JOB = `https://github.com/${REPO}/actions/runs/40/job`;
+const JOB_LOG = `repos/${REPO}/actions/jobs/24/logs`;
+const FAILED_JOB: Check = { name: 'test (24)', result: 'failed', link: `${JOB}/24` };
+
+/** A check run as gh reports it. An empty conclusion means that it is still running. */
+function checkRun(name: string, conclusion: string, job = 12) {
+  const status = conclusion === '' ? 'IN_PROGRESS' : 'COMPLETED';
+  return { __typename: 'CheckRun', name, status, conclusion, detailsUrl: `${JOB}/${job}`, workflowName: 'Tests' };
+}
+
+const GREEN = [
+  checkRun('test (12)', 'SUCCESS'),
+  checkRun('test (24)', 'SUCCESS', 24),
+  { __typename: 'StatusContext', context: 'coverage', state: 'SUCCESS', targetUrl: '' },
+];
+
+test('checks pass once the head commit has them, all are done and GitHub would merge', async (t) => {
+  const { github, count } = standInGitHub(t, {
+    pulls: [openPull()],
+    views: [
+      { headRefOid: OTHER_COMMIT, statusCheckRollup: GREEN, mergeStateStatus: 'CLEAN' },
+      { headRefOid: HEAD_COMMIT, statusCheckRollup: [] },
+      { statusCheckRollup: [checkRun('test (12)', 'SUCCESS'), checkRun('test (24)', '', 24)] },
+      { statusCheckRollup: GREEN, mergeStateStatus: 'BLOCKED' },
+      { mergeStateStatus: 'UNKNOWN' },
+      { mergeStateStatus: 'CLEAN' },
+    ],
+  });
+  assert.deepEqual(await github.waitForChecks(1, HEAD_COMMIT, { limitMinutes: 1, pollMs: 1 }), {
+    status: 'passed',
+    checks: [
+      { name: 'test (12)', result: 'passed', link: `${JOB}/12` },
+      { name: 'test (24)', result: 'passed', link: `${JOB}/24` },
+      { name: 'coverage', result: 'passed', link: null },
+    ],
+    mergeState: 'CLEAN',
+    pullRequest: 1,
+    commit: HEAD_COMMIT,
+  });
+  assert.equal(count('pr view'), 6);
+});
+
+test('checks that do not pass before the limit give none', async (t) => {
+  const cases: ReadonlyArray<readonly [Partial<Pull>, number]> = [
+    [{ headRefOid: OTHER_COMMIT, statusCheckRollup: GREEN, mergeStateStatus: 'CLEAN' }, 0],
+    [{ statusCheckRollup: [], mergeStateStatus: 'CLEAN' }, 0],
+    [{ statusCheckRollup: GREEN, mergeStateStatus: 'BLOCKED' }, 3],
+    [{ statusCheckRollup: [checkRun('test (12)', '')], mergeStateStatus: 'CLEAN' }, 1],
+    [{ statusCheckRollup: [checkRun('test (12)', 'SOMETHING_NEW')], mergeStateStatus: 'CLEAN' }, 1],
+  ];
+  for (const [changes, found] of cases) {
+    const { github } = standInGitHub(t, { pulls: [openPull(changes)] });
+    const { status, checks } = await github.waitForChecks(1, HEAD_COMMIT, { limitMinutes: 0.0001, pollMs: 1 });
+    assert.equal(status, 'none', inspect(changes));
+    assert.equal(checks.length, found);
+  }
+});
+
+test('a failed check fails the commit once the others are done', async (t) => {
+  for (const conclusion of ['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED']) {
+    const failed = checkRun('test (24)', conclusion, 24);
+    const { github } = standInGitHub(t, {
+      pulls: [openPull({ mergeStateStatus: 'BLOCKED' })],
+      views: [
+        { statusCheckRollup: [checkRun('test (12)', ''), failed] },
+        { statusCheckRollup: [checkRun('test (12)', 'SKIPPED'), failed] },
+      ],
+    });
+    const { status, checks } = await github.waitForChecks(1, HEAD_COMMIT, { limitMinutes: 1, pollMs: 1 });
+    assert.equal(status, 'failed');
+    assert.deepEqual(checks, [{ name: 'test (12)', result: 'skipped', link: `${JOB}/12` }, FAILED_JOB]);
+  }
+});
+
+test('waiting stops at once when it cannot help', async (t) => {
+  for (const changes of [{ mergeStateStatus: 'DIRTY' }, { mergeStateStatus: 'BEHIND' }, { state: 'CLOSED' }]) {
+    const { github, count } = standInGitHub(t, { pulls: [openPull({ statusCheckRollup: GREEN, ...changes })] });
+    const { status } = await github.waitForChecks(1, HEAD_COMMIT, { limitMinutes: 1, pollMs: 1 });
+    assert.equal(status, 'none');
+    assert.equal(count('pr view'), 1);
+  }
+});
+
+test('an outage while waiting for checks is waited out, but a refusal is reported at once', async (t) => {
+  const pulls = [openPull({ statusCheckRollup: GREEN, mergeStateStatus: 'CLEAN' })];
+  const outages = [
+    'error connecting to api.github.com',
+    'HTTP 502: Bad Gateway (https://api.github.com/graphql)',
+    'Post "https://api.github.com/graphql": dial tcp: connect: network is unreachable',
+    'GraphQL: API rate limit exceeded',
+  ];
+  const { github } = standInGitHub(t, { pulls, outages });
+  const options = { limitMinutes: 1, pollMs: 1 };
+  assert.equal((await github.waitForChecks(1, HEAD_COMMIT, options)).status, 'passed');
+  const { github: refused } = standInGitHub(t, { pulls, outages: ['HTTP 401: Bad credentials'] });
+  await assert.rejects(refused.waitForChecks(1, HEAD_COMMIT, options), { name: 'GitHubError', message: /HTTP 401/ });
+});
+
+test('the last 60 lines of a failed job are returned as plain text', async (t) => {
+  const lines = Array.from({ length: 100 }, (_, index) => `line ${index + 1}`);
+  const log = lines.map((line) => `2026-12-22T14:00:00.1234567Z \u001b[31m${line}\u001b[0m\r\n`).join('');
+  const { github } = standInGitHub(t, { logs: { [JOB_LOG]: log } });
+  assert.equal(await github.failedLog(FAILED_JOB), lines.slice(40).join('\n'));
+});
+
+test('a check without a failed GitHub Actions log gives null', async (t) => {
+  const { github, state } = standInGitHub(t, { logs: { [JOB_LOG]: '' } });
+  const elsewhere = [
+    { ...FAILED_JOB, result: 'passed' as const },
+    { ...FAILED_JOB, link: null },
+    { ...FAILED_JOB, link: 'https://sonarcloud.io/dashboard?id=x&pullRequest=1' },
+    { ...FAILED_JOB, link: 'https://github.com/micromatch/picomatch/actions/runs/40/job/24' },
+  ];
+  for (const check of elsewhere) assert.equal(await github.failedLog(check), null);
+  assert.deepEqual(state().calls, []);
+  assert.equal(await github.failedLog(FAILED_JOB), null, 'an empty log');
+  assert.equal(await github.failedLog({ ...FAILED_JOB, link: `${JOB}/99` }), null, 'a log that is gone');
+});
+
+test('a log that cannot be read during an outage is an error, not a missing log', async (t) => {
+  const { github } = standInGitHub(t, { outages: ['HTTP 502: Bad Gateway'] });
+  await assert.rejects(github.failedLog(FAILED_JOB), { name: 'GitHubError', outage: true });
 });
 
 test('closing twice gives the reason once', async (t) => {
