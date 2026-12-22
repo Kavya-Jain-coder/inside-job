@@ -367,11 +367,14 @@ export type AlarmPlace = Readonly<{
   file: string;
   /** What `supportedNode` returned for the workbench. */
   node: string | undefined;
+  /** What went wrong with an earlier try, whose alarm file is still in place. */
+  findings?: string;
 }>;
 
 /** The Locksmith's task: a test for each bug that the target's tests did not notice. */
 export function locksmithTask(holes: readonly Hole[], place: AlarmPlace): string {
   if (holes.length === 0) throw new Error('A Locksmith needs at least one hole.');
+  const { findings } = place;
   return [
     'You are the Locksmith. The tests of this repository did not notice the small bugs described below.',
     'Write tests that do.',
@@ -393,6 +396,14 @@ export function locksmithTask(holes: readonly Hole[], place: AlarmPlace): string
     '',
     ...nodeVersions(place.node),
     ...holes.flatMap((hole, index) => [`Bug ${index + 1} of ${holes.length}:`, dataBlock(describeHole(hole)), '']),
+    ...(findings === undefined
+      ? []
+      : [
+          'An earlier try had this problem:',
+          dataBlock(findings),
+          'The alarm file from that try is still in place, at the path given above. You may change it.',
+          '',
+        ]),
     'End your answer with one JSON block like this one, with an entry for every bug and nothing after it:',
     '',
     '```json',
