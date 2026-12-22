@@ -16,6 +16,8 @@ export type MadeUpNight = Readonly<{
 
 export type PlantedBug = Readonly<{
   key: string;
+  /** When a survey finds it. The end of the survey unless given. */
+  at?: string;
   verdict?: Verdict;
   file?: string;
   line?: number;
@@ -35,7 +37,7 @@ export function openMadeUpNight(directory: string): MadeUpNight {
   return {
     ledger,
     at,
-    plant(time, { key, verdict = 'got-away', ...bug }) {
+    plant(time, { key, verdict = 'got-away', at: _, ...bug }) {
       const boot = ledger.boots().at(-1)?.id ?? ledger.recordBoot('clock-in');
       const place = { file: 'lib/door.js', line: 12, function: 'openDoor', original: '<', replacement: '<=', ...bug };
       ledger.recordBreakIn({ key, verdict, durationMs: 800, boot, ...place });
@@ -111,7 +113,7 @@ export function step(night: MadeUpNight, time: string, job: string, name: string
 function survey(night: MadeUpNight, times: readonly [string, string], files: readonly string[], bugs: readonly PlantedBug[]): void {
   const [start, end] = times;
   night.at(start, 'burglar', 'casing', { kind: 'survey-started', files, waysIn: bugs.length, alreadyKnown: 0 });
-  for (const bug of bugs) night.plant(end, bug);
+  for (const bug of bugs) night.plant(bug.at ?? end, bug);
   const count = (verdict: Verdict): number => bugs.filter((bug) => (bug.verdict ?? 'got-away') === verdict).length;
   night.at(end, 'burglar', 'surveyed', {
     kind: 'survey-finished',
@@ -148,17 +150,17 @@ const HINGE = 'lib/hinge.js';
 export function fillBusyNight(night: MadeUpNight): void {
   clockIn(night, '22:00');
   surveyFiles(night, ['22:01', '22:14'], [DOOR], [
-    { key: 'd1', line: 12, original: '<', replacement: '<=' },
-    { key: 'd2', line: 19, original: '===', replacement: '!==' },
-    { key: 'd3', line: 41, function: 'lockDoor', original: '&&', replacement: '||' },
-    { key: 'd4', line: 47, function: 'lockDoor', original: '0', replacement: '1' },
+    { key: 'd1', at: '22:03', line: 12, original: '<', replacement: '<=' },
+    { key: 'd2', at: '22:05', line: 19, original: '===', replacement: '!==' },
+    { key: 'd3', at: '22:09', line: 41, function: 'lockDoor', original: '&&', replacement: '||' },
+    { key: 'd4', at: '22:11', line: 47, function: 'lockDoor', original: '0', replacement: '1' },
   ], 38);
   surveyFiles(night, ['22:14', '22:31'], [WINDOW, HINGE], [
-    { key: 'w1', file: WINDOW, line: 88, function: 'closeWindow', original: 'true', replacement: 'false' },
-    { key: 'w2', file: WINDOW, line: 93, function: 'closeWindow', original: '>', replacement: '>=' },
-    { key: 'w3', file: WINDOW, line: 120, function: 'drawBlind', original: '+', replacement: '-' },
-    { key: 'h1', file: HINGE, line: 7, function: 'oilHinge', original: '||', replacement: '&&' },
-    { key: 'h2', file: HINGE, line: 9, function: 'oilHinge', original: '1', replacement: '2' },
+    { key: 'w1', at: '22:18', file: WINDOW, line: 88, function: 'closeWindow', original: 'true', replacement: 'false' },
+    { key: 'w2', at: '22:19', file: WINDOW, line: 93, function: 'closeWindow', original: '>', replacement: '>=' },
+    { key: 'w3', at: '22:23', file: WINDOW, line: 120, function: 'drawBlind', original: '+', replacement: '-' },
+    { key: 'h1', at: '22:27', file: HINGE, line: 7, function: 'oilHinge', original: '||', replacement: '&&' },
+    { key: 'h2', at: '22:29', file: HINGE, line: 9, function: 'oilHinge', original: '1', replacement: '2' },
   ], 57);
   night.at('22:32', 'scout', 'planned', { kind: 'plan', jobs: 8, source: 'model' });
   wireTheDoor(night);

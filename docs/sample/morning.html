@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>The Morning After: Burglar gets in 9 times; 5 of those doors now have alarms</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper: #f7f2e6;
+  --ink: #1d1a16;
+  --soft: #5f574a;
+  --rule: #b9ae98;
+  --band: #e4dac3;
+  --red: #8f1d1d;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #191713; --ink: #ebe4d4; --soft: #b0a693; --rule: #574f42; --band: #3a3429; --red: #e0776c; }
+}
+* { box-sizing: border-box; }
+body {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 1.25rem 1.25rem 2rem;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1.0625rem/1.5 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+  overflow-wrap: break-word;
+}
+h1, h2, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; }
+h1, h2 { font-weight: 700; line-height: 1.1; text-wrap: balance; }
+a { color: inherit; text-underline-offset: 0.15em; white-space: nowrap; }
+code { font: 0.88em ui-monospace, Menlo, Consolas, monospace; }
+.sample { margin-bottom: 1rem; padding: 0.4rem; border: 1px solid var(--ink); text-align: center; font-weight: 700; }
+h1 {
+  padding-bottom: 0.75rem;
+  text-align: center;
+  font-family: "Bodoni 72", Didot, "Bodoni MT", "Iowan Old Style", Georgia, serif;
+  font-size: clamp(2.5rem, 10vw, 6.25rem);
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+.dateline {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 1.5rem;
+  padding: 0.35rem 0;
+  border-top: 3px double var(--ink);
+  border-bottom: 1px solid var(--ink);
+  font-size: 0.9rem;
+  list-style: none;
+}
+.front { display: grid; margin-bottom: 1.5rem; }
+.lead { padding: 1.25rem 0; }
+.lead h2 { font-size: clamp(1.9rem, 5.2vw, 3.4rem); }
+.lead > p { max-width: 38em; margin-top: 0.75rem; font-size: 1.15rem; }
+.numbers { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 1.25rem; }
+.numbers > div { display: flex; flex-direction: column; padding: 0 0.75rem; border-left: 1px solid var(--rule); }
+.numbers > div:first-child { padding-left: 0; border-left: 0; }
+.numbers dt { order: 2; color: var(--soft); font-size: 0.95rem; line-height: 1.25; }
+.numbers dd { font-size: clamp(2.5rem, 8vw, 4.5rem); font-variant-numeric: lining-nums; line-height: 1; }
+.numbers dd.unknown { padding-bottom: 0.5rem; font-size: 0.95rem; line-height: 1.35; }
+.needs-you { padding: 1.25rem 0 0; border-top: 3px solid var(--red); }
+.needs-you h2, .needs-you a, .needs-you li::marker { color: var(--red); }
+.needs-you h2 { font-size: 1.6rem; }
+.needs-you ol { padding-left: 1.2em; }
+.needs-you li, .needs-you p { margin-top: 0.6rem; }
+section { padding: 0.9rem 0 1.4rem; border-top: 1px solid var(--ink); }
+section > h2 { margin-bottom: 0.5rem; font-size: 1.35rem; }
+section p + p { margin-top: 0.5rem; }
+.columns { columns: 19rem; column-gap: 2.5rem; column-rule: 1px solid var(--rule); list-style: none; }
+.columns li { margin-bottom: 0.8rem; break-inside: avoid; }
+figure { padding: 0.25rem 1.1rem 0; }
+.strip { display: block; overflow: visible; }
+.strip text { fill: var(--ink); font-size: 12px; }
+.strip .late { text-anchor: end; }
+.strip .hour { fill: var(--soft); text-anchor: middle; }
+.strip .axis, .strip .mark { stroke: var(--ink); }
+.strip .mark { stroke-dasharray: 3 2; }
+.strip rect { stroke: var(--paper); }
+.strip .merged { fill: var(--ink); }
+.strip .needs-human { fill: var(--red); }
+.strip .harmless { fill: var(--soft); }
+.strip .unfinished { fill: var(--paper); stroke: var(--ink); }
+.strip .wait { fill: var(--band); }
+figcaption { margin-top: 0.5rem; color: var(--soft); font-size: 0.9rem; }
+.key { display: inline-block; margin-right: 1.25rem; }
+.swatch { display: inline-block; width: 1.1em; height: 0.8em; margin-right: 0.4em; border: 1px solid transparent; }
+.swatch.merged { background: var(--ink); }
+.swatch.needs-human { height: 0.45em; background: var(--red); }
+.swatch.harmless { background: var(--soft); }
+.swatch.unfinished { border-color: var(--ink); }
+.swatch.wait { background: var(--band); }
+.back { display: grid; }
+table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+th, td { padding: 0.2rem 0; border-bottom: 1px solid var(--rule); font-weight: 400; text-align: left; vertical-align: top; }
+td { padding-left: 1rem; text-align: right; }
+footer { padding-top: 0.6rem; border-top: 3px double var(--ink); font-size: 0.9rem; }
+@media (min-width: 52rem) {
+  .front { grid-template-columns: 2fr 1fr; }
+  .lead { padding-right: 2rem; }
+  .needs-you { margin-top: 1.25rem; padding: 0.6rem 0 0 1.5rem; border-top: 0; border-left: 3px solid var(--red); }
+  .back { grid-template-columns: repeat(3, 1fr); }
+  .back section { padding-right: 1.5rem; padding-left: 1.5rem; border-left: 1px solid var(--rule); }
+  .back section:first-child { padding-left: 0; border-left: 0; }
+  .back section:last-child { padding-right: 0; }
+}
+@media print {
+  :root { color-scheme: light; --paper: #fff; --ink: #000; --soft: #444; --rule: #999; --band: #ddd; --red: #8f1d1d; }
+  @page { margin: 14mm; }
+  body { max-width: none; padding: 0; font-size: 10pt; }
+  .swatch { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  h2 { break-after: avoid; }
+  figure, table { break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+<p class="sample">Sample edition. Every event in it is made up; no crew worked this night.</p>
+<header>
+<h1>The Morning After</h1>
+<ul class="dateline">
+<li>Wednesday 23 December 2026</li>
+<li>No. 3</li>
+<li>The crew worked alone for 8 h</li>
+<li>Price: one coffee</li>
+</ul>
+</header>
+<main>
+<div class="front">
+<article class="lead">
+<h2>Burglar gets in 9 times; 5 of those doors now have alarms</h2>
+<p>The crew planted 150 small bugs (46 of them in a second look after a renovation); the tests missed 9 before the night, 5 of those now set off an alarm, and 4 would still go unnoticed.</p>
+<dl class="numbers">
+<div><dt>Bugs planted</dt><dd>150</dd></div>
+<div><dt>Missed before the night</dt><dd>9</dd></div>
+<div><dt>Missed now</dt><dd>4</dd></div>
+</dl>
+</article>
+<section class="needs-you" aria-labelledby="needs-you">
+<h2 id="needs-you">Needs you</h2>
+<ol>
+<li><strong>Catch 2 bugs the tests missed in oilHinge()</strong> Three tries, and the new test still passed with the bug in place. <a href="https://github.example/tiny-house/pull/16" rel="noreferrer">Pull request #16</a>.</li>
+<li><strong>Finish or close: Catch 1 bug the tests missed in drawBlind()</strong> The shift ended before this job did. <a href="https://github.example/tiny-house/pull/17" rel="noreferrer">Pull request #17</a>.</li>
+<li><strong>Is it harmless to write 1 for 0 at lib/door.js, line 47?</strong> Tirion says yes: The counter is set again before anything reads it. <a href="https://github.example/tiny-house/pull/12" rel="noreferrer">Pull request #12</a>.</li>
+</ol>
+</section>
+</div>
+<section aria-labelledby="glance">
+<h2 id="glance">The night at a glance</h2>
+<figure>
+<svg class="strip" width="100%" height="84" role="img" aria-labelledby="strip-title strip-words">
+<title id="strip-title">The night from 22:00 to 06:00</title>
+<desc id="strip-words">22:33 to 23:09: Catch 2 bugs the tests missed in openDoor(), merged. 23:10 to 23:48: Catch 2 bugs the tests missed in lockDoor(), merged. 23:50 to 00:29: Split the checks in openDoor() into two small functions, merged. 00:42 to 01:46: Catch 2 bugs the tests missed in closeWindow(), merged. 02:36 to 03:49: Return early from closeWindow() when the window is shut, merged. 03:52 to 05:01: Catch 2 bugs the tests missed in oilHinge(), left to you. 05:20 to 05:52: Catch 1 bug the tests missed in drawBlind(), not finished. 23:30: drill. 03:12: crash. 01:47: a wait of 48 min (quota).</desc>
+<rect class="wait" x="47.29%" y="16" width="10%" height="44"/>
+<rect class="merged" x="6.88%" y="24" width="7.5%" height="36"><title>22:33 Catch 2 bugs the tests missed in openDoor(): merged</title></rect>
+<rect class="merged" x="14.58%" y="24" width="7.92%" height="36"><title>23:10 Catch 2 bugs the tests missed in lockDoor(): merged</title></rect>
+<rect class="merged" x="22.92%" y="24" width="8.13%" height="36"><title>23:50 Split the checks in openDoor() into two small functions: merged</title></rect>
+<rect class="merged" x="33.75%" y="24" width="13.33%" height="36"><title>00:42 Catch 2 bugs the tests missed in closeWindow(): merged</title></rect>
+<rect class="merged" x="57.5%" y="24" width="15.21%" height="36"><title>02:36 Return early from closeWindow() when the window is shut: merged</title></rect>
+<rect class="needs-human" x="73.33%" y="38" width="14.38%" height="22"><title>03:52 Catch 2 bugs the tests missed in oilHinge(): left to you</title></rect>
+<rect class="unfinished" x="91.67%" y="24" width="6.67%" height="36"><title>05:20 Catch 1 bug the tests missed in drawBlind(): not finished</title></rect>
+<line class="axis" x1="0" x2="100%" y1="60" y2="60"/>
+<line class="axis" x1="0%" x2="0%" y1="60" y2="65"/>
+<text class="hour" x="0%" y="79">22:00</text>
+<line class="axis" x1="12.5%" x2="12.5%" y1="60" y2="65"/>
+<text class="hour" x="12.5%" y="79">23:00</text>
+<line class="axis" x1="25%" x2="25%" y1="60" y2="65"/>
+<text class="hour" x="25%" y="79">00:00</text>
+<line class="axis" x1="37.5%" x2="37.5%" y1="60" y2="65"/>
+<text class="hour" x="37.5%" y="79">01:00</text>
+<line class="axis" x1="50%" x2="50%" y1="60" y2="65"/>
+<text class="hour" x="50%" y="79">02:00</text>
+<line class="axis" x1="62.5%" x2="62.5%" y1="60" y2="65"/>
+<text class="hour" x="62.5%" y="79">03:00</text>
+<line class="axis" x1="75%" x2="75%" y1="60" y2="65"/>
+<text class="hour" x="75%" y="79">04:00</text>
+<line class="axis" x1="87.5%" x2="87.5%" y1="60" y2="65"/>
+<text class="hour" x="87.5%" y="79">05:00</text>
+<line class="axis" x1="100%" x2="100%" y1="60" y2="65"/>
+<text class="hour" x="100%" y="79">06:00</text>
+<line class="mark" x1="18.75%" x2="18.75%" y1="0" y2="60"/>
+<text x="18.75%" y="11" dx="4">23:30 drill</text>
+<line class="mark" x1="65%" x2="65%" y1="0" y2="60"/>
+<text x="65%" y="11" dx="4">03:12 crash</text>
+</svg>
+<figcaption><span class="key"><span class="swatch merged"></span>Job merged</span> <span class="key"><span class="swatch needs-human"></span>Job left to you</span> <span class="key"><span class="swatch unfinished"></span>Job not finished</span> <span class="key"><span class="swatch wait"></span>Waiting</span> </figcaption>
+</figure>
+</section>
+<section aria-labelledby="blotter">
+<h2 id="blotter">Police blotter</h2>
+<ul class="columns">
+<li><strong>22:03.</strong> lib/door.js, line 12, in openDoor. Suspect swapped <code>&lt;</code> for <code>&lt;=</code> and walked past the whole test suite. Alarm fitted at 23:09: the test that catches it is in <a href="https://github.example/tiny-house/pull/11" rel="noreferrer">pull request #11</a>.</li>
+<li><strong>22:05.</strong> lib/door.js, line 19, in openDoor. Suspect swapped <code>===</code> for <code>!==</code> and left without a sound. Alarm fitted at 23:09: the test that catches it is in <a href="https://github.example/tiny-house/pull/11" rel="noreferrer">pull request #11</a>.</li>
+<li><strong>22:09.</strong> lib/door.js, line 41, in lockDoor. Suspect swapped <code>&amp;&amp;</code> for <code>||</code> and was not stopped by a single test. Alarm fitted at 23:48: the test that catches it is in <a href="https://github.example/tiny-house/pull/12" rel="noreferrer">pull request #12</a>.</li>
+<li><strong>22:11.</strong> lib/door.js, line 47, in lockDoor. Suspect swapped <code>0</code> for <code>1</code> and slipped out again. No alarm fitted: Tirion says it changes nothing.</li>
+<li><strong>22:18.</strong> lib/window.js, line 88, in closeWindow. Suspect swapped <code>true</code> for <code>false</code> and walked past the whole test suite. Alarm fitted at 01:46: the test that catches it is in <a href="https://github.example/tiny-house/pull/14" rel="noreferrer">pull request #14</a>.</li>
+<li><strong>22:19.</strong> lib/window.js, line 93, in closeWindow. Suspect swapped <code>&gt;</code> for <code>&gt;=</code> and left without a sound. Alarm fitted at 01:46: the test that catches it is in <a href="https://github.example/tiny-house/pull/14" rel="noreferrer">pull request #14</a>.</li>
+<li><strong>22:23.</strong> lib/window.js, line 120, in drawBlind. Suspect swapped <code>+</code> for <code>-</code> and was not stopped by a single test. No alarm fitted yet.</li>
+<li><strong>22:27.</strong> lib/hinge.js, line 7, in oilHinge. Suspect swapped <code>||</code> for <code>&amp;&amp;</code> and slipped out again. No alarm fitted yet.</li>
+</ul>
+</section>
+<section aria-labelledby="renovations">
+<h2 id="renovations">Renovations</h2>
+<ul class="columns">
+<li><strong>Split the checks in openDoor() into two small functions.</strong> lib/door.js. Rule <code>javascript:S3776</code>. SonarQube had said: <q>Refactor this function to reduce its Cognitive Complexity from 19 to the 15 allowed.</q> Merged in <a href="https://github.example/tiny-house/pull/13" rel="noreferrer">pull request #13</a>.</li>
+<li><strong>Return early from closeWindow() when the window is shut.</strong> lib/window.js. Rule <code>javascript:S1126</code>. SonarQube had said: <q>Replace this if-then-else flow by a single return statement.</q> Merged in <a href="https://github.example/tiny-house/pull/15" rel="noreferrer">pull request #15</a>.</li>
+</ul>
+</section>
+<div class="back">
+<section aria-labelledby="corrections">
+<h2 id="corrections">Corrections</h2>
+<p>The crew crashed once and was back at 03:12.</p>
+<p>The crew waited 48 min because Tirion was out of quota.</p>
+<p>The crew gave up on 1 job and left it to you.</p>
+<p>1 job was not finished when the shift ended.</p>
+<p>1 change went outside the allowed files and was thrown away.</p>
+<p>3 proofs failed: a test was red on the real code, or missed a planted bug.</p>
+<p>SonarQube turned the crew away once.</p>
+</section>
+<section aria-labelledby="weather">
+<h2 id="weather">Weather</h2>
+<p><strong>Clear.</strong> Of 5 pull requests, SonarQube&#39;s gate passed on 5.</p>
+<p>2 SonarQube fixes merged. The change in all open issues is left out, because the ledger does not record SonarQube&#39;s total.</p>
+</section>
+<section aria-labelledby="notes">
+<h2 id="notes">Shift notes</h2>
+<table>
+<tr><th scope="row">Clocked in</th><td>22:00</td></tr>
+<tr><th scope="row">Clocked out</th><td>06:00</td></tr>
+<tr><th scope="row">Restarts</th><td>2, 1 of them planned</td></tr>
+<tr><th scope="row">Steps cut off and run again</th><td>2</td></tr>
+<tr><th scope="row">Finished steps that ran twice</th><td>0</td></tr>
+<tr><th scope="row">Waits</th><td>1, 48 min in all</td></tr>
+<tr><th scope="row">Tirion sessions</th><td>7</td></tr>
+<tr><th scope="row">At list prices</th><td>$5.16</td></tr>
+<tr><th scope="row">Jobs never started</th><td>0</td></tr>
+<tr><th scope="row">Bugs that hung the tests</th><td>3, counted as caught</td></tr>
+</table>
+</section>
+</div>
+</main>
+<footer><p>Check this page against GitHub and SonarQube: <code>npm run audit -- runs/&lt;night&gt;</code></p></footer>
+</body>
+</html>
