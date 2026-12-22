@@ -104,6 +104,10 @@ test('a night starts with the SonarQube issue, follows its renovation, and ends 
     // The renovations moved these, and they are found again.
     'wire clamp in lib/rules.js: harmless',
   ]);
+  // Both jobs for `isSmall` put their alarms in one file.
+  const alarms = git(town.remote, 'ls-tree', '--name-only', 'main', 'test/').split('\n').filter((file) => file.includes('alarm.'));
+  assert.deepEqual(alarms, ['test/alarm.more.isBig.js', 'test/alarm.rules.isSmall.js']);
+  assert.equal(town.merged('test/alarm.rules.isSmall.js').match(/^\/\/ Written on launch \d+ by a stand-in for wire-isSmall/gm)?.length, 2);
   assert.match(town.merged(RULES), /if \(number > 1000\) \{ return false; \}\n {2}return number < 10;/);
   assert.equal(ofKind(events, 'harmless').length, 5);
   assert.ok(town.github().pulls.some(({ body }) => /^- `lib\/rules\.js:4` `return false;` was left out: both sides/m.test(body)));

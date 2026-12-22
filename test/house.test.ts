@@ -4,7 +4,17 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, sym
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { House, alarmFile, changes, commit, enforce, supportedNode } from '../src/house.ts';
+import {
+  ALARM_COMMENT,
+  House,
+  alarmFile,
+  changes,
+  commit,
+  enforce,
+  onlyAddsLines,
+  startAlarmFile,
+  supportedNode,
+} from '../src/house.ts';
 import type { Change, Workbench } from '../src/house.ts';
 import { temporaryDirectory } from './helpers.ts';
 
@@ -290,14 +300,68 @@ for (const [name, files, expected] of LAYOUTS) {
   });
 }
 
-test('an alarm from an earlier night keeps its file', async (t) => {
-  const workbench = workbenchWith(t, { 'test/Alarm.a.js': '\n', 'test/alarm.a-2.js': '\n' });
+test('an alarm goes into the file that the crew started, and never into one of somebody else', async (t) => {
+  const theirs = { 'test/Alarm.a.js': '\n', 'test/alarm.a-2.js': `'use strict';\n${ALARM_COMMENT}\n` };
+  assert.equal(await alarmFile(workbenchWith(t, theirs), 'alarm.a'), 'test/alarm.a-3.js');
+  const ours = { ...theirs, 'test/alarm.a-3.js': `${ALARM_COMMENT}\r\n`, 'test/alarm.b.js': ALARM_COMMENT };
+  const workbench = workbenchWith(t, ours);
   assert.equal(await alarmFile(workbench, 'alarm.a'), 'test/alarm.a-3.js');
+  assert.equal(await alarmFile(workbench, 'alarm.b'), 'test/alarm.b.js');
+  // Nobody may change a file with the name of a config file.
+  assert.equal(await alarmFile(workbench, 'alarm.config'), 'test/alarm.config-2.js');
+});
+
+test('an alarm file begins with the comment of the crew, whatever Tirion made of it', (t) => {
+  const workbench = workbenchWith(t, { 'test/a.js': '// theirs\n' });
+  const file = 'test/alarm.a.js';
+  const read = (): string => readFileSync(join(workbench.path, file), 'utf8');
+  startAlarmFile(workbench, file);
+  assert.equal(read(), `${ALARM_COMMENT}\n`);
+  for (const text of ['test();\n', `test();\n${ALARM_COMMENT}\n`, `${ALARM_COMMENT}\ntest();\n`]) {
+    write(workbench.path, file, text);
+    startAlarmFile(workbench, file);
+    assert.equal(read(), `${ALARM_COMMENT}\ntest();\n`);
+  }
+  symlinkSync('a.js', join(workbench.path, 'test/alarm.b.js'));
+  startAlarmFile(workbench, 'test/alarm.b.js');
+  assert.equal(readFileSync(join(workbench.path, 'test/a.js'), 'utf8'), '// theirs\n');
+});
+
+test('an alarm file from the branch point may get more lines, and lose or change none', async (t) => {
+  const file = 'test/alarm.a.js';
+  const base = [ALARM_COMMENT, 'one();', '', 'two();', ''].join('\n');
+  const workbench = workbenchWith(t, { [file]: base, 'test/b.js': 'b();\n' });
+  const refused = async (): Promise<string[]> => {
+    const grown = (await onlyAddsLines(workbench, file)) ? [file] : [];
+    // This repository is no worktree, so its `.git` counts as changed.
+    const found = (await changes(workbench)).filter(({ path }) => path !== '.git');
+    return enforce(found, [file], { newFilesOnly: true, grown });
+  };
+  const added = [`${base}three();\n`, `${base}three();`, base.replace('one();', 'zero();\none();'), base.replaceAll('\n', '\r\n')];
+  for (const text of added) {
+    write(workbench.path, file, text);
+    assert.deepEqual(await refused(), [], text);
+  }
+  const weaker = [
+    base.replace('one();\n', ''),
+    base.replace('one();', '// one();'),
+    [ALARM_COMMENT, 'two();', '', 'one();', ''].join('\n'),
+    `'use strict';\n${base}`,
+    '',
+  ];
+  for (const text of weaker) {
+    write(workbench.path, file, text);
+    assert.deepEqual(await refused(), [file], text);
+  }
+  rmSync(join(workbench.path, file));
+  assert.deepEqual(await refused(), [file]);
+  symlinkSync('b.js', join(workbench.path, file));
+  assert.deepEqual(await refused(), [file]);
 });
 
 test('an alarm without a usable name or place is refused', async (t) => {
   const workbench = workbenchWith(t, { 'test/a.js': '\n' });
-  for (const name of ['', '../up', 'a/b', '.hidden', 'a b', 'jest.config']) {
+  for (const name of ['', '../up', 'a/b', '.hidden', 'a b']) {
     await assert.rejects(alarmFile(workbench, name), /cannot be the name/);
   }
   await assert.rejects(alarmFile(workbenchWith(t, { 'lib/a.js': '\n' }), 'alarm'), /no test files/);

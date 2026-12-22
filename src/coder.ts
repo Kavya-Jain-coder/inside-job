@@ -365,11 +365,11 @@ export type RenovationEvidence = Readonly<{
 }>;
 
 export type AlarmPlace = Readonly<{
-  /** The one file the Locksmith may write, from `alarmFile`. */
+  /** The one file the Locksmith may write, from `alarmFile`. Earlier jobs can have put their alarms there. */
   file: string;
   /** What `supportedNode` returned for the workbench. */
   node: string | undefined;
-  /** What went wrong with an earlier try, whose alarm file is still in place. */
+  /** What went wrong with an earlier try. Its lines are still in the file, unless they were thrown away. */
   findings?: string;
 }>;
 
@@ -382,8 +382,11 @@ export function locksmithTask(holes: readonly Hole[], place: AlarmPlace): string
     'Write tests that do.',
     '',
     'Rules:',
-    '- Put all your tests in one new file, at the path given below. It is the only file you may write. If it is',
-    '  already there, it is your own work from an earlier try, and you may change it.',
+    '- Put all your tests in the file at the path given below. It is the only file you may write. The crew has',
+    '  started it with a comment, which must stay its first line.',
+    '- The file may already hold alarms from earlier jobs. Add your tests after them in the same style, use the',
+    '  imports and helpers that are there, and leave the rest alone. If you change or remove a line of an earlier',
+    '  job, all your work is thrown away.',
     '- Do not change, delete or rename any other file: no existing test, no source, no package.json, no config file.',
     '- Every new test must pass on the code as it is now, and fail when the bug is in place. The crew checks both',
     '  afterwards by planting each bug in a separate copy, so leave the source alone.',
@@ -403,7 +406,7 @@ export function locksmithTask(holes: readonly Hole[], place: AlarmPlace): string
       : [
           'An earlier try had this problem:',
           dataBlock(findings),
-          'The alarm file from that try is still in place, at the path given above. You may change it.',
+          'If your lines from that try are still in the file, you may change them, but no line of an earlier job.',
           '',
         ]),
     'End your answer with one JSON block like this one, with an entry for every bug and nothing after it:',
