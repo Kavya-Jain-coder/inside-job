@@ -1,3 +1,4 @@
+import { setsOffAlarm } from './facts.ts';
 import type { Hole, JobFacts, NightFacts } from './facts.ts';
 import { capital, clip, count, figure, pullRequestName, webAddress } from './phrases.ts';
 
@@ -43,7 +44,7 @@ function urgency({ job, holdsUp }: Waiting): number {
  * under new keys, or found that the tests catch them by now.
  */
 function holdsUpRenovations(job: JobFacts, holes: readonly Hole[]): boolean {
-  const unsettled = holes.filter((hole) => job.holes.includes(hole.key) && hole.alarm === null && hole.harmless === null);
+  const unsettled = holes.filter((hole) => job.holes.includes(hole.key) && !setsOffAlarm(hole) && hole.harmless === null);
   const changes = new Set(unsettled.map(changeOf));
   return job.kind === 'wire' && holes.some((hole) => hole.open && changes.has(changeOf(hole)));
 }

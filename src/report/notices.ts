@@ -1,5 +1,6 @@
-import { LEFT_OUT } from '../burglar/breakin.ts';
+import { sayChange } from '../burglar/words.ts';
 import { decisions } from './decisions.ts';
+import type { Hole } from './facts.ts';
 import { plain } from './html.ts';
 import type { PageParts } from './page.ts';
 import { clip, count, duration, figure, list } from './phrases.ts';
@@ -81,10 +82,14 @@ function notesLine({ facts, clock }: PageParts): string {
 function blotterLine({ facts, clock }: PageParts): string {
   const entries = bestBreakIns(facts).map((hole) => {
     const time = hole.foundAt === null ? '' : `${clock.time(hole.foundAt)} `;
-    const change = hole.replacement === LEFT_OUT ? 'was left out' : `became ${clip(hole.replacement, LONGEST_CODE)}`;
-    return `${time}${placeOf(hole)}, ${clip(hole.original, LONGEST_CODE)} ${change}${hole.alarm === null ? ' (no alarm yet)' : ' (alarm fitted)'}`;
+    return `${time}${placeOf(hole)}, ${sayChange(hole, (code) => clip(code, LONGEST_CODE))} (${stateOf(hole)})`;
   });
   return someOf(entries, 'No break-ins');
+}
+
+function stateOf({ alarm, caughtByNow }: Hole): string {
+  if (alarm !== null) return 'alarm fitted';
+  return caughtByNow === null ? 'no alarm yet' : 'caught by now';
 }
 
 function someOf(entries: readonly string[], none: string): string {

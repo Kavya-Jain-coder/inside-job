@@ -298,7 +298,7 @@ footer { padding-top: 0.6rem; border-top: 3px double var(--ink); font-size: 0.9r
 <li><strong>22:06.</strong> lib/letterbox.js, line 113, in returnToSender. Suspect swapped <code>&gt;=</code> for <code>&gt;</code> and walked past 412 tests. Alarm fitted at 23:19: caught by <q>returnToSender is exact at edge 113</q> in <a href="https://github.example/tiny-house/pull/11" rel="noreferrer">pull request #11</a>.</li>
 <li><strong>22:06.</strong> lib/hinge.js, line 12, in oilHinge. Suspect swapped <code>&amp;&amp;</code> for <code>||</code> and slipped out again. Alarm fitted at 23:39: caught by <q>oilHinge is exact at edge 12</q> in <a href="https://github.example/tiny-house/pull/15" rel="noreferrer">pull request #15</a>.</li>
 <li><strong>22:07.</strong> lib/hinge.js, line 60, in swing. Suspect swapped <code>true</code> for <code>false</code> and walked past 412 tests. Alarm fitted at 23:48: caught by <q>swing is exact at edge 60</q> in <a href="https://github.example/tiny-house/pull/17" rel="noreferrer">pull request #17</a>.</li>
-<li><strong>22:08.</strong> lib/hinge.js, line 113, in squeak. Suspect swapped <code>key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed</code> for <code>!(key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed)</code> and left without a sound. Alarm fitted at 23:52: caught by <q>squeak is exact at edge 113</q> in <a href="https://github.example/tiny-house/pull/18" rel="noreferrer">pull request #18</a>.</li>
+<li><strong>22:08.</strong> lib/hinge.js, line 113, in squeak. Suspect turned round the condition <code>key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed</code> and left without a sound. Alarm fitted at 23:52: caught by <q>squeak is exact at edge 113</q> in <a href="https://github.example/tiny-house/pull/18" rel="noreferrer">pull request #18</a>.</li>
 </ul>
 </section>
 <section aria-labelledby="renovations">
@@ -375,7 +375,7 @@ footer { padding-top: 0.6rem; border-top: 3px double var(--ink); font-size: 0.9r
 </ul>
 <h3>stackCoal() in lib/cellar.js</h3>
 <ul>
-<li>Line 171: <code>key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed</code> became <code>!(key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed)</code>. The caller has already ruled this case out.</li>
+<li>Line 171: the condition <code>key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed</code> was turned round. The caller has already ruled this case out.</li>
 </ul>
 <h3>checkDamp() in lib/cellar.js</h3>
 <ul>
@@ -427,7 +427,7 @@ footer { padding-top: 0.6rem; border-top: 3px double var(--ink); font-size: 0.9r
 </ul>
 <h3>sortPost() in lib/letterbox.js</h3>
 <ul>
-<li>Line 80: <code>key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed</code> became <code>!(key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed)</code>. The caller has already ruled this case out.</li>
+<li>Line 80: the condition <code>key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed</code> was turned round. The caller has already ruled this case out.</li>
 </ul>
 <h3>returnToSender() in lib/letterbox.js</h3>
 <ul>
@@ -435,7 +435,7 @@ footer { padding-top: 0.6rem; border-top: 3px double var(--ink); font-size: 0.9r
 </ul>
 <h3>findLeak() in lib/roof.js</h3>
 <ul>
-<li>Line 17: <code>key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed</code> became <code>!(key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed)</code>. The caller has already ruled this case out.</li>
+<li>Line 17: the condition <code>key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed</code> was turned round. The caller has already ruled this case out.</li>
 <li>Line 52: <code>+</code> became <code>-</code>. Both sides are equal here, so either branch returns the same.</li>
 </ul>
 <h3>layTile() in lib/roof.js</h3>
@@ -482,7 +482,7 @@ footer { padding-top: 0.6rem; border-top: 3px double var(--ink); font-size: 0.9r
 </ul>
 <h3>latch() in lib/window.js</h3>
 <ul>
-<li>Line 108: <code>key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed</code> became <code>!(key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed)</code>. The caller has already ruled this case out.</li>
+<li>Line 108: the condition <code>key !== undefined &amp;&amp; key.fits(lock) &amp;&amp; !lock.jammed</code> was turned round. The caller has already ruled this case out.</li>
 <li>Line 143: <code>+</code> became <code>-</code>. The value is set again before anything reads it.</li>
 </ul>
 <h3>tilt() in lib/window.js</h3>

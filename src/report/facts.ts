@@ -14,6 +14,15 @@ export type Alarm = Readonly<{
   test: string | null;
 }>;
 
+/** Set for a hole that an alarm for another bug closed too, as a later job found out. */
+export type CaughtByNow = Readonly<{
+  at: string;
+  /** The alarm file that caught it, when the tests named it. */
+  file: string | null;
+  /** The pull request that brought the alarm, when only one can have. */
+  pullRequest: PullRequest | null;
+}>;
+
 /** A planted bug that the tests missed. */
 export type Hole = Readonly<{
   key: string;
@@ -30,10 +39,11 @@ export type Hole = Readonly<{
    * Null when it comes from a survey that was given up and started afresh.
    */
   look: number | null;
-  /** True when the newest look at the file missed it and no alarm was fitted. */
+  /** True when the newest look at the file missed it and nothing has caught it since. */
   open: boolean;
   /** Set when a merged pull request holds a test that was proven to catch this bug. */
   alarm: Alarm | null;
+  caughtByNow: CaughtByNow | null;
   /** Tirion's latest reason for calling the bug harmless. A human has not confirmed it. */
   harmless: string | null;
   /** How many times Tirion was asked and called it harmless: 0, 1 or 2. With an alarm, the last answer was a test. */
@@ -112,11 +122,11 @@ export type NightFacts = Readonly<{
     plantedAgain: number;
     /** Holes found by the first look at each file. */
     missedBefore: Known<number>;
-    /** How many of `missedBefore` now have an alarm. */
+    /** How many of `missedBefore` now set off an alarm, their own or one for another bug. */
     wired: number;
-    /** Holes found by a later look that now have an alarm. */
+    /** Holes found by a later look that now set off an alarm. */
     wiredLater: number;
-    /** Holes without an alarm in the newest finished look at each file, harmless ones included. */
+    /** Holes that set off no alarm in the newest finished look at each file, harmless ones included. */
     missedNow: Known<number>;
   }>;
   /** In the order in which they finished. */
@@ -469,8 +479,9 @@ class Looks {
 function holesOf(breakIns: readonly BreakIn[], events: Events, jobs: readonly JobFacts[], looks: Looks): Hole[] {
   const found = new Map(ofKind(events, 'break-in').map((event) => [textIn(dataOf(event), 'key'), event]));
   const claims = new Map(ofKind(events, 'harmless').map((event) => [textIn(dataOf(event), 'key'), dataOf(event)]));
+  const caught = new Map(events.filter(isCaughtByNow).map((event) => [textIn(dataOf(event), 'key'), event]));
   // A test that was written for another bug can catch this one too, and then it was not harmless.
-  for (const event of ofKind(events, 'caught-by-now')) claims.delete(textIn(dataOf(event), 'key'));
+  for (const key of caught.keys()) claims.delete(key);
   const alarms = alarmsOf(events, jobs);
   const surveys = events.filter(({ kind }) => kind === 'survey-started' || kind === 'look-started');
   return breakIns
@@ -480,6 +491,7 @@ function holesOf(breakIns: readonly BreakIn[], events: Events, jobs: readonly Jo
       const survey = surveys.findLast(({ id }) => event !== undefined && id < event.id);
       const look = event === undefined ? 0 : looks.at(file, event.id);
       const alarm = alarms.get(key) ?? null;
+      const caughtByNow = caughtByNowOf(caught.get(key), event?.time ?? '', jobs);
       return {
         key,
         file,
@@ -490,12 +502,31 @@ function holesOf(breakIns: readonly BreakIn[], events: Events, jobs: readonly Jo
         foundAt: event?.time ?? null,
         tests: numberIn(dataOf(survey), 'tests'),
         look,
-        open: alarm === null && looks.isMissed(file, key),
+        open: alarm === null && caughtByNow === null && looks.isMissed(file, key),
         alarm,
+        caughtByNow,
         harmless: harmlessReason(claims.get(key)),
         opinions: opinionsOf(claims.get(key)),
       };
     });
+}
+
+/** The first real shift logged these as notes. */
+function isCaughtByNow({ kind, message }: LedgerEvent): boolean {
+  return kind === 'caught-by-now' || (kind === 'note' && message.endsWith('is caught by now, so it needs no alarm'));
+}
+
+function caughtByNowOf(event: LedgerEvent | undefined, foundAt: string, jobs: readonly JobFacts[]): CaughtByNow | null {
+  if (event === undefined) return null;
+  const { time: at } = event;
+  const suspects = jobs.filter(({ kind, mergedAt }) => kind === 'wire' && mergedAt !== null && mergedAt >= foundAt && mergedAt <= at);
+  const pullRequest = suspects.length === 1 ? (suspects[0]?.pullRequest ?? null) : null;
+  return { at, file: textIn(dataOf(event), 'by'), pullRequest };
+}
+
+/** True when some test that a merged job wrote now notices the bug. */
+export function setsOffAlarm({ alarm, caughtByNow }: Pick<Hole, 'alarm' | 'caughtByNow'>): boolean {
+  return alarm !== null || caughtByNow !== null;
 }
 
 function harmlessReason(claim: Data | undefined): string | null {
@@ -523,7 +554,7 @@ function alarmsOf(events: Events, jobs: readonly JobFacts[]): Map<string, Alarm>
 
 function bugCounts(breakIns: readonly BreakIn[], holes: readonly Hole[], looks: Looks): NightFacts['bugs'] {
   const planted = breakIns.length;
-  const wired = holes.filter((hole) => hole.alarm !== null);
+  const wired = holes.filter(setsOffAlarm);
   const firstWired = wired.filter((hole) => hole.look === 0).length;
   const count = (value: number): Known<number> =>
     planted === 0 ? unknown('No bug was planted, so nothing is known about the tests.') : known(value);

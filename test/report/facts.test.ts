@@ -347,6 +347,31 @@ test('a bug that the tests catch by now is no longer called harmless', (t) => {
   ]);
 });
 
+test('a bug that an alarm for another one catches is not missed any more, and the alarm is named when it is known', (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], ['a', 'b', 'c', 'd', 'e'].map((key) => ({ key })), 5);
+  startJob(night, '22:10', { id: 'first', holes: ['a'] });
+  mergeJob(night, '22:20', 'first', 1, ['a']);
+  startJob(night, '22:30', { id: 'second', holes: ['b', 'c'] });
+  // As the first real shift logged it.
+  night.at('22:31', 'burglar', 'lib/door.js:12 < became <= is caught by now, so it needs no alarm', { job: 'second', key: 'b' });
+  night.at('22:31', 'burglar', 'dropped', { job: 'second', key: 'e' });
+  mergeJob(night, '22:40', 'second', 2, ['c']);
+  startJob(night, '22:50', { id: 'third', holes: ['d'] });
+  night.at('22:51', 'burglar', 'caught', { kind: 'caught-by-now', job: 'third', key: 'd', by: 'test/alarm.door.js' });
+
+  const { bugs, holes } = nightFacts(night.ledger);
+  assert.deepEqual([bugs.missedBefore, bugs.wired, bugs.missedNow], [{ known: true, value: 5 }, 4, { known: true, value: 1 }]);
+  assert.deepEqual(holes.filter(({ open }) => open).map(({ key }) => key), ['e']);
+  const url = 'https://github.example/tiny-house/pull/1';
+  assert.deepEqual(holes.filter(({ caughtByNow }) => caughtByNow !== null).map(({ key, caughtByNow }) => [key, caughtByNow]), [
+    ['b', { at: '2026-12-22T22:31:00.000Z', file: null, pullRequest: { number: 1, url } }],
+    // Two merged jobs can have done it, so only the name of the file tells.
+    ['d', { at: '2026-12-22T22:51:00.000Z', file: 'test/alarm.door.js', pullRequest: null }],
+  ]);
+});
+
 test('an empty ledger gives reasons, not zeros, for what cannot be known', (t) => {
   const facts = nightFacts(openNight(t).ledger);
   assert.equal(facts.unattendedMs.known, false);

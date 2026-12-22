@@ -102,7 +102,10 @@ const MOST_BREAK_INS = 8;
  * and first of all one that had been called harmless.
  */
 export function bestBreakIns(facts: NightFacts): Hole[] {
-  const worth = (hole: Hole): number => (hole.alarm === null ? 0 : 1) + (wasDoubted(hole) ? 1 : 0);
+  const worth = (hole: Hole): number => {
+    if (hole.alarm === null) return hole.caughtByNow === null ? 0 : 1;
+    return wasDoubted(hole) ? 3 : 2;
+  };
   const alarmFirst = (a: Hole, b: Hole): number => worth(b) - worth(a);
   // A hole that a later look found again was already in the paper under its first key.
   const candidates = facts.holes.filter((hole) => hole.look === 0 || hole.alarm !== null);
