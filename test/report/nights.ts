@@ -58,9 +58,10 @@ export type MadeUpJob = Readonly<{
   issue?: unknown;
 }>;
 
-export function clockIn(night: MadeUpNight, time: string): void {
+export function clockIn(night: MadeUpNight, time: string, more: LogData = {}): void {
   night.ledger.recordBoot('clock-in');
-  night.at(time, 'crew', 'clocked in', { kind: 'clock-in', night: 3, hours: 8, until: '06:00', repo: 'example/tiny-house' });
+  const data = { kind: 'clock-in', night: 3, hours: 8, until: '06:00', repo: 'example/tiny-house', ...more };
+  night.at(time, 'crew', 'clocked in', data);
 }
 
 export function startJob(night: MadeUpNight, time: string, job: MadeUpJob): void {
@@ -76,8 +77,15 @@ export function openPullRequest(night: MadeUpNight, time: string, job: string, n
 }
 
 /** Proof, pull request, gate, merge and close, all at the given time. */
-export function mergeJob(night: MadeUpNight, time: string, job: string, number: number, caught: readonly string[]): void {
-  night.at(time, 'burglar', 'proved', { kind: 'proof', job, green: true, caught, stillOpen: [], attempt: 1 });
+export function mergeJob(
+  night: MadeUpNight,
+  time: string,
+  job: string,
+  number: number,
+  caught: readonly string[],
+  caughtBy?: Readonly<Record<string, string>>,
+): void {
+  night.at(time, 'burglar', 'proved', { kind: 'proof', job, green: true, caught, stillOpen: [], caughtBy, attempt: 1 });
   openPullRequest(night, time, job, number);
   gate(night, time, job, number, 'passed');
   night.at(time, 'inspector', `merged #${number}`, { kind: 'merged', job, number, head: 'abc', commit: 'def' });
@@ -110,9 +118,15 @@ export function step(night: MadeUpNight, time: string, job: string, name: string
   night.at(time, 'crew', `${kind} ${name}`, { kind: `step-${kind}`, job, step: name, number: 2, of: 9 });
 }
 
-function survey(night: MadeUpNight, times: readonly [string, string], files: readonly string[], bugs: readonly PlantedBug[]): void {
+function survey(
+  night: MadeUpNight,
+  times: readonly [string, string],
+  files: readonly string[],
+  bugs: readonly PlantedBug[],
+  tests?: number,
+): void {
   const [start, end] = times;
-  night.at(start, 'burglar', 'casing', { kind: 'survey-started', files, waysIn: bugs.length, alreadyKnown: 0 });
+  night.at(start, 'burglar', 'casing', { kind: 'survey-started', files, waysIn: bugs.length, alreadyKnown: 0, tests });
   for (const bug of bugs) night.plant(bug.at ?? end, bug);
   const count = (verdict: Verdict): number => bugs.filter((bug) => (bug.verdict ?? 'got-away') === verdict).length;
   night.at(end, 'burglar', 'surveyed', {
@@ -132,6 +146,7 @@ export function surveyFiles(
   files: readonly string[],
   missed: readonly PlantedBug[],
   caught = 0,
+  tests?: number,
 ): void {
   const noticed = Array.from({ length: caught }, (_, index): PlantedBug => ({
     key: `${files.join()}-${times[0]}-${index}`,
@@ -139,14 +154,14 @@ export function surveyFiles(
     file: files[0] ?? 'lib/door.js',
     line: index + 1,
   }));
-  survey(night, times, files, [...noticed, ...missed]);
+  survey(night, times, files, [...noticed, ...missed], tests);
 }
 
 const DOOR = 'lib/door.js';
 const WINDOW = 'lib/window.js';
 const HINGE = 'lib/hinge.js';
 
-/** A made-up night with some of everything in it, for the sample edition. */
+/** A small made-up night with some of everything in it, from before the ledger recorded tests and open issues. */
 export function fillBusyNight(night: MadeUpNight): void {
   clockIn(night, '22:00');
   surveyFiles(night, ['22:01', '22:14'], [DOOR], [

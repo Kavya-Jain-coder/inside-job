@@ -1,23 +1,32 @@
+import { decisions } from './decisions.ts';
 import type { EditorFacts, Template } from './desk.ts';
-import type { Hole, JobFacts, NightFacts, Restart, Wait } from './facts.ts';
-import { count, dollars, duration, figure, list, pullRequestName, times, webAddress } from './phrases.ts';
+import type { Hole, JobFacts, LaterLook, NightFacts, Restart, Wait } from './facts.ts';
+import { count, dollars, duration, figure, list, listSome, times } from './phrases.ts';
 import type { Clock } from './phrases.ts';
 
 /** The template sentences. Every number in them comes from the facts. */
 
-export function leadTemplate({ bugs }: NightFacts): Template {
+export function leadTemplate({ bugs, holes }: NightFacts): Template {
   const { planted, wired } = bugs;
   if (!bugs.missedBefore.known || !bugs.missedNow.known) {
     return { headline: 'Quiet night: nobody tried a door', sentence: 'The crew planted no bugs, so this paper cannot say how good the tests are.' };
   }
-  const missed = bugs.missedBefore.value;
-  if (missed === 0) {
+  if (holes.length === 0) {
     return {
       headline: `Burglar tries ${count(planted, 'door')} and sets off an alarm at every one`,
       sentence: `The crew planted ${count(planted, 'small bug')} and the tests caught all of them.`,
     };
   }
-  const again = bugs.plantedAgain === 0 ? '' : ` (${figure(bugs.plantedAgain)} of them in a second look after a renovation)`;
+  const missed = bugs.missedBefore.value;
+  const again = bugs.plantedAgain === 0 ? '' : ` (${figure(bugs.plantedAgain)} of them in a later look at the same files)`;
+  if (missed === 0) {
+    return {
+      headline: `Burglar finds every door shut, then gets in ${times(holes.length)} on a later round`,
+      sentence:
+        `The crew planted ${count(planted, 'small bug')}${again}; the tests missed none in the first look, ` +
+        `and ${figure(bugs.missedNow.value)} would go unnoticed now.`,
+    };
+  }
   return {
     headline: `Burglar gets in ${times(missed)}; ${doors(missed, wired)}`,
     sentence:
@@ -33,13 +42,31 @@ function doors(missed: number, wired: number): string {
   return `${figure(wired)} of those doors now ${wired === 1 ? 'has an alarm' : 'have alarms'}`;
 }
 
+const MOST_LOOKS = 3;
+
+/** Says that the last big number rests on a later survey, and when that was. Null when it does not. */
+export function laterLookNote({ laterLooks }: NightFacts, clock: Clock): string | null {
+  const [first] = laterLooks;
+  const last = laterLooks.at(-1);
+  if (first === undefined || last === undefined) return null;
+  const place = ({ file, at }: LaterLook): string => `${file} at ${clock.time(at)}`;
+  const where =
+    laterLooks.length <= MOST_LOOKS
+      ? list(laterLooks.map(place))
+      : `${count(laterLooks.length, 'file')} between ${clock.time(first.at)} and ${clock.time(last.at)}`;
+  return `“Missed now” counts the newest look at each file. The crew looked again at ${where}.`;
+}
+
 /** What the Night Editor is told. A number that is not known is not mentioned. */
 export function editorFacts(facts: NightFacts, clock: Clock): EditorFacts {
-  const { bugs, unattendedMs, repo, shift } = facts;
+  const { bugs, unattendedMs, repo, shift, tests, openIssues } = facts;
   return {
     ...(repo === null ? {} : { repository: repo }),
     ...(shift.endedAt === null ? {} : { date: clock.date(shift.endedAt) }),
     ...(unattendedMs.known ? { 'time the crew worked alone': duration(unattendedMs.value) } : {}),
+    ...(tests === null ? {} : { 'tests that passed when the night began': tests }),
+    ...(openIssues.before === null ? {} : { 'open SonarQube issues when the night began': openIssues.before }),
+    ...(openIssues.after === null ? {} : { 'open SonarQube issues when it ended': openIssues.after }),
     'bugs planted': bugs.planted,
     'bugs the tests caught': bugs.caught,
     ...(bugs.missedBefore.known ? { 'bugs the tests missed before the night': bugs.missedBefore.value } : {}),
@@ -50,36 +77,6 @@ export function editorFacts(facts: NightFacts, clock: Clock): EditorFacts {
     'crashes the crew recovered from': crashes(facts).length,
     'planned kills': facts.drills.length,
   };
-}
-
-export type Decision = Readonly<{ title: string; why: string; url: string | null; link: string }>;
-
-/** Everything the crew left for a human, the failed jobs first. */
-export function decisions(facts: NightFacts): Decision[] {
-  const failed = withOutcome(facts, 'needs-human').map((job) =>
-    decision(job, job.title, job.reason ?? 'The crew stopped without recording a reason.'),
-  );
-  const leftOpen = withOutcome(facts, 'unfinished')
-    .filter((job) => job.pullRequest !== null)
-    .map((job) => decision(job, `Finish or close: ${job.title}`, 'The shift ended before this job did.'));
-  return [...failed, ...leftOpen, ...facts.jobs.flatMap((job) => harmlessClaims(job, facts.holes))];
-}
-
-function decision({ pullRequest }: JobFacts, title: string, why: string): Decision {
-  const url = webAddress(pullRequest?.url);
-  return { title, why, url, link: pullRequest === null ? 'No pull request was opened' : capital(pullRequestName(pullRequest)) };
-}
-
-function harmlessClaims(job: JobFacts, holes: readonly Hole[]): Decision[] {
-  return holes
-    .filter((hole) => job.harmless.includes(hole.key) && hole.alarm === null && hole.harmless !== null)
-    .map((hole) =>
-      decision(
-        job,
-        `Is it harmless to write ${hole.replacement} for ${hole.original} at ${placeOf(hole)}?`,
-        `Tirion says yes: ${hole.harmless ?? ''}`,
-      ),
-    );
 }
 
 function withOutcome(facts: NightFacts, outcome: JobFacts['outcome']): JobFacts[] {
@@ -96,34 +93,29 @@ export function placeOf({ file, line }: Pick<Hole, 'file' | 'line'>): string {
 
 const MOST_BREAK_INS = 8;
 
-/** Break-ins that got an alarm come first, and each function gets a turn before any gets a second one. */
+/**
+ * One break-in from each function before a second from any. Where there is a
+ * choice, between functions or inside one, a break-in that got an alarm wins.
+ */
 export function bestBreakIns(facts: NightFacts): Hole[] {
-  const turns = new Map<string, number>();
-  const ranked = facts.holes
-    // A hole found again after a renovation was already in the paper under its first key.
-    .filter((hole) => hole.look === 0 || hole.alarm !== null)
-    .map((hole) => {
-      const room = JSON.stringify([hole.alarm === null, hole.file, hole.function]);
-      const turn = turns.get(room) ?? 0;
-      turns.set(room, turn + 1);
-      return { hole, rank: (hole.alarm === null ? 1_000_000 : 0) + turn };
-    });
-  return ranked
-    .toSorted((a, b) => a.rank - b.rank)
+  const alarmFirst = (a: Hole, b: Hole): number => Number(a.alarm === null) - Number(b.alarm === null);
+  // A hole that a later look found again was already in the paper under its first key.
+  const candidates = facts.holes.filter((hole) => hole.look === 0 || hole.alarm !== null);
+  const rooms = Map.groupBy(candidates, (hole) => JSON.stringify([hole.file, hole.function]));
+  return [...rooms.values()]
+    .flatMap((room) => room.toSorted(alarmFirst).map((hole, turn) => ({ hole, turn })))
+    .toSorted((a, b) => a.turn - b.turn || alarmFirst(a.hole, b.hole))
     .slice(0, MOST_BREAK_INS)
     .map(({ hole }) => hole)
     .toSorted((a, b) => (a.foundAt ?? '').localeCompare(b.foundAt ?? ''));
 }
 
-const ESCAPES = [
-  'and walked past the whole test suite',
-  'and left without a sound',
-  'and was not stopped by a single test',
-  'and slipped out again',
-];
+const QUIET_ESCAPES = ['and left without a sound', 'and was not stopped by a single test', 'and slipped out again'];
 
-export function escapeLine(index: number): string {
-  return ESCAPES[index % ESCAPES.length] ?? '';
+/** How the suspect got away. Every second one walks past the tests, by number when the ledger has it. */
+export function escapeLine(index: number, tests: number | null): string {
+  if (index % 2 === 0) return `and walked past ${tests === null || tests === 0 ? 'the whole test suite' : count(tests, 'test')}`;
+  return QUIET_ESCAPES[((index - 1) / 2) % QUIET_ESCAPES.length] ?? '';
 }
 
 export function crashes(facts: NightFacts): Restart[] {
@@ -143,6 +135,9 @@ export function corrections(facts: NightFacts, desk: Readonly<{ cut: number; edi
   return wrong.length === 0 ? ['Nothing went wrong that the ledger knows of.'] : wrong;
 }
 
+/** A bad night can have dozens of crashes, and nobody reads dozens of times. */
+const MOST_IN_A_SENTENCE = 5;
+
 /** The sentence, or nothing when there is nothing to say. */
 function said(value: number, sentence: (value: number) => string): string {
   return value === 0 ? '' : sentence(value);
@@ -150,7 +145,7 @@ function said(value: number, sentence: (value: number) => string): string {
 
 function processTroubles(facts: NightFacts, clock: Clock): string[] {
   const crashed = crashes(facts);
-  const at = list(crashed.map((restart) => clock.time(restart.at)));
+  const at = listSome(crashed.map((restart) => clock.time(restart.at)), MOST_IN_A_SENTENCE);
   return [
     said(crashed.length, (n) => `The crew crashed ${times(n)} and was back at ${at}.`),
     said(facts.restartsNotLogged, (n) => `The crew also started again ${times(n)} without living long enough to log why.`),
@@ -163,7 +158,7 @@ function processTroubles(facts: NightFacts, clock: Clock): string[] {
 }
 
 function stepNames(facts: NightFacts): string {
-  return list(facts.repeated.finished.map(({ job, step }) => `${step} in ${job}`));
+  return listSome(facts.repeated.finished.map(({ job, step }) => `${step} in ${job}`), MOST_IN_A_SENTENCE);
 }
 
 const WAIT_REASONS: Readonly<Record<string, string>> = {
@@ -191,8 +186,11 @@ function jobTroubles(facts: NightFacts): string[] {
   ];
 }
 
-function reviewTroubles({ gates, mishaps }: NightFacts): string[] {
+function reviewTroubles({ gates, mishaps, openIssues }: NightFacts): string[] {
+  const { before, after } = openIssues;
+  const added = before === null || after === null ? 0 : Math.max(0, after - before);
   return [
+    said(added, (n) => `SonarQube counts ${count(n, 'more open issue')} than when the night began.`),
     said(gates.all.failed, (n) => `SonarQube turned the crew away ${times(n)}.`),
     said(gates.all.none, (n) => `SonarQube gave no verdict in time ${times(n)}, which counts as not passed.`),
     said(mishaps.failedChecks, (n) => `The tests failed on GitHub's machines ${times(n)}.`),
@@ -220,8 +218,26 @@ export function weather(facts: NightFacts): Weather {
       total === 0
         ? `SonarQube's gate was not asked about any pull request.`
         : `Of ${count(total, 'pull request')}, SonarQube's gate ${list(verdicts.filter((verdict) => verdict !== ''))}.`,
-    issues: `${fixes} The change in all open issues is left out, because the ledger does not record SonarQube's total.`,
+    issues: `${fixes} ${issuesChange(facts.openIssues)}`,
   };
+}
+
+function issuesChange({ before, after }: NightFacts['openIssues']): string {
+  if (before !== null && after !== null) return issuesMoved(before, after);
+  if (before === null && after === null) {
+    return `The change in all open issues is left out, because the ledger does not record SonarQube's total.`;
+  }
+  const [total, seen, missing] = before === null ? [after ?? 0, 'end', 'start'] : [before, 'start', 'end'];
+  return (
+    `SonarQube had ${count(total, 'open issue')} at the ${seen} of the night. ` +
+    `The change is left out, because the ledger has no total for the ${missing}.`
+  );
+}
+
+function issuesMoved(before: number, after: number): string {
+  if (before === after) return `SonarQube's total stayed at ${count(before, 'open issue')}.`;
+  const change = `${figure(Math.abs(after - before))} ${after < before ? 'fewer' : 'more'}`;
+  return `SonarQube's total went from ${figure(before)} to ${count(after, 'open issue')}, ${change}.`;
 }
 
 function outlookOf({ passed, failed, none }: NightFacts['gates']['latest']): string {
@@ -260,8 +276,4 @@ function restartNote(facts: NightFacts): string {
 function waitNote(waits: readonly Wait[]): string {
   const ms = waits.reduce((sum, wait) => sum + wait.ms, 0);
   return waits.length === 0 ? '0' : `${figure(waits.length)}, ${duration(ms)} in all`;
-}
-
-function capital(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }

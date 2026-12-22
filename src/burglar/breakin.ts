@@ -17,6 +17,7 @@ import {
 import { availableParallelism } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
+import { stripVTControlCharacters } from 'node:util';
 import type { BreakIn, Ledger, Verdict } from '../ledger.ts';
 import type { Log } from '../log.ts';
 
@@ -230,7 +231,7 @@ async function breakInFairly(
   const { testCommand, baselineMs, signal } = options;
   const result = await breakIn(copy, wayIn, options);
   if (result.verdict !== 'timed-out') return { ...result, baselineMs };
-  const nowMs = await measureBaseline([copy], testCommand, signal);
+  const { durationMs: nowMs } = await measureBaseline([copy], testCommand, signal);
   if (nowMs <= SLOWER * baselineMs) return { ...result, baselineMs };
   return breakInFairly(copy, wayIn, { ...options, baselineMs: nowMs });
 }
@@ -246,7 +247,7 @@ export async function confirm(
   options: ConfirmOptions,
 ): Promise<Confirmation[]> {
   if (waysIn.length === 0) return [];
-  let baselineMs = await measureBaseline([copy], options.testCommand, options.signal);
+  let { durationMs: baselineMs } = await measureBaseline([copy], options.testCommand, options.signal);
   const confirmations: Confirmation[] = [];
   for (const wayIn of waysIn) {
     const result = await breakInFairly(copy, wayIn, { ...options, baselineMs });
@@ -267,13 +268,13 @@ export async function survey(waysIn: readonly WayIn[], options: SurveyOptions): 
 
   const failure = new AbortController();
   const signal = AbortSignal.any(options.signal === undefined ? [failure.signal] : [failure.signal, options.signal]);
-  const firstBaselineMs = await measureBaseline(copies, testCommand, signal);
+  const baseline = await measureBaseline(copies, testCommand, signal);
   const started = performance.now();
-  logStart(waysIn, waiting.length, log);
+  logStart(waysIn, waiting.length, baseline.tests, log);
 
   async function work(copy: ScratchCopy): Promise<void> {
     // Each copy keeps its own, so that a new baseline is always compared with the one that set the limit.
-    let baselineMs = firstBaselineMs;
+    let baselineMs = baseline.durationMs;
     for (let wayIn = waiting.shift(); wayIn !== undefined; wayIn = waiting.shift()) {
       const result = await breakInFairly(copy, wayIn, { testCommand, baselineMs, signal });
       baselineMs = result.baselineMs;
@@ -295,7 +296,7 @@ export async function survey(waysIn: readonly WayIn[], options: SurveyOptions): 
   return result;
 }
 
-function logStart(waysIn: readonly WayIn[], waiting: number, log: Log): void {
+function logStart(waysIn: readonly WayIn[], waiting: number, tests: number | null, log: Log): void {
   const files = [...new Set(waysIn.map((wayIn) => wayIn.file))];
   const alreadyKnown = waysIn.length - waiting;
   log('burglar', `casing ${files.join(', ')}: ${waysIn.length} ways in, ${alreadyKnown} already known`, {
@@ -303,6 +304,7 @@ function logStart(waysIn: readonly WayIn[], waiting: number, log: Log): void {
     files,
     waysIn: waysIn.length,
     alreadyKnown,
+    tests,
   });
 }
 
@@ -332,7 +334,7 @@ async function measureBaseline(
   copies: readonly ScratchCopy[],
   testCommand: readonly string[],
   signal: AbortSignal | undefined,
-): Promise<number> {
+): Promise<Baseline> {
   if (copies.length === 0) throw new SurveyError('A survey needs at least one scratch copy.');
   const runs = await Promise.all(copies.map((copy) => runTests(copy, testCommand, BASELINE_LIMIT_MS, signal)));
   const red = runs.find((run) => run.ending !== 'passed');
@@ -343,11 +345,63 @@ async function measureBaseline(
         `so they cannot tell a bug from the real code. The end of their output:\n${red.output.trim()}`,
     );
   }
-  return Math.max(...runs.map((run) => run.durationMs));
+  return { durationMs: Math.max(...runs.map((run) => run.durationMs)), tests: runs[0]?.tests ?? null };
 }
 
+type Baseline = Pick<Run, 'durationMs' | 'tests'>;
+
 type Ending = 'passed' | 'failed' | 'timed-out';
-type Run = Readonly<{ ending: Ending; durationMs: number; output: string }>;
+type Run = Readonly<{
+  ending: Ending;
+  durationMs: number;
+  output: string;
+  /** How many tests passed, by the runner's own account. Null when the output does not say. */
+  tests: number | null;
+}>;
+
+/** The line in which each test runner says how many tests passed. Skipped tests stop nobody, so they are left out. */
+const PASSED_LINES = [
+  // Mocha: `1998 passing (3s)`
+  /^(\d+) passing\b/,
+  // node:test: `ℹ pass 50`, or `# pass 50` as TAP
+  /^[ℹ#] pass +(\d+)$/,
+  // Jest: `Tests:  2 skipped, 48 passed, 50 total`. Vitest: `Tests  48 passed | 2 skipped (50)`
+  /^Tests:? (?:.*\D)?(\d+) passed\b/,
+];
+
+/**
+ * Adds up the passed tests while the output streams by, because a coverage
+ * table can push the count out of the tail that is kept. A command that runs
+ * several suites prints one count for each.
+ */
+class PassedTests {
+  total: number | null = null;
+  #line = '';
+
+  read(chunk: string): void {
+    const lines = (this.#line + chunk).split('\n');
+    this.#line = (lines.pop() ?? '').slice(-OUTPUT_TAIL);
+    for (const line of lines) this.#count(line);
+  }
+
+  /** Reads the last line, which may lack a line break. */
+  end(): void {
+    this.#count(this.#line);
+    this.#line = '';
+  }
+
+  #count(line: string): void {
+    const text = stripVTControlCharacters(line).trim();
+    const passed = PASSED_LINES.map((pattern) => pattern.exec(text)?.[1]).find((digits) => digits !== undefined);
+    if (passed !== undefined) this.total = (this.total ?? 0) + Number(passed);
+  }
+}
+
+/** Null when neither stream had a count. */
+function addUp(counters: readonly PassedTests[]): number | null {
+  const totals = counters.map((counter) => counter.total).filter((total) => total !== null);
+  return totals.length === 0 ? null : totals.reduce((sum, total) => sum + total, 0);
+}
 
 const VERDICTS: Readonly<Record<Ending, Verdict>> = {
   passed: 'got-away',
@@ -379,11 +433,15 @@ async function runTests(
   });
   const closed = new Promise<void>((done) => child.once('close', () => done()));
   let output = '';
-  for (const stream of [child.stdout, child.stderr]) {
+  // One counter for each stream, so that neither can break into a line of the other.
+  const counters = [child.stdout, child.stderr].map((stream) => {
+    const counter = new PassedTests();
     stream.setEncoding('utf8').on('data', (chunk: string) => {
       output = (output + chunk).slice(-OUTPUT_TAIL);
+      counter.read(chunk);
     });
-  }
+    return counter;
+  });
 
   let timedOut = false;
   const kill = (): void => killGroup(child.pid);
@@ -399,8 +457,9 @@ async function runTests(
     kill();
     await Promise.race([closed, wait(1_000, undefined, { ref: false })]);
     signal?.throwIfAborted();
+    for (const counter of counters) counter.end();
     const finished = code === 0 ? 'passed' : 'failed';
-    return { ending: timedOut ? 'timed-out' : finished, durationMs, output };
+    return { ending: timedOut ? 'timed-out' : finished, durationMs, output, tests: addUp(counters) };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', kill);

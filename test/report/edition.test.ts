@@ -9,6 +9,7 @@ import { buildEdition, writeReport } from '../../src/report/edition.ts';
 import type { Edition } from '../../src/report/edition.ts';
 import { nightFacts } from '../../src/report/facts.ts';
 import { temporaryDirectory } from '../helpers.ts';
+import { fillBigNight } from './big-night.ts';
 import {
   clockIn,
   fillBusyNight,
@@ -135,13 +136,15 @@ test('the page has no script and asks for nothing from outside', async () => {
   assert.ok(addresses.length > 0 && addresses.every((before) => before?.endsWith('<a href="')), 'an address outside a link');
 });
 
-test('the page has every part of the paper, in order', async () => {
-  const { html } = await sampleEdition();
+test('the page has every part of the paper, in order', async (t) => {
+  const night = openNight(t);
+  fillBusyNight(night);
+  const { html } = await print(night);
   const parts = [
-    'Sample edition', 'The Morning After</h1>', 'Wednesday 23 December 2026', 'No. 3', 'alone for 8 h', 'Price: one coffee',
+    'The Morning After</h1>', 'Wednesday 23 December 2026', 'No. 3', 'alone for 8 h', 'Price: one coffee',
     'Burglar gets in 9 times', 'Bugs planted', 'Missed before the night', 'Missed now', '>Needs you<',
     '>The night at a glance<', '>Police blotter<', '>Renovations<', '>Corrections<', '>Weather<', '>Shift notes<',
-    'npm run audit',
+    '>Called harmless<', 'npm run audit',
   ];
   const places = parts.map((part) => html.indexOf(part, html.indexOf('<body>')));
   assert.ok(places.every((place) => place >= 0), `missing: ${parts.filter((_, index) => places[index] === -1).join()}`);
@@ -151,17 +154,148 @@ test('the page has every part of the paper, in order', async () => {
   assert.match(section(html, 'renovations'), /javascript:S3776/);
 });
 
-test('the strip tells the same facts in words', async () => {
-  const { html } = await sampleEdition();
-  const words = /<desc[^>]*>([^<]*)<\/desc>/.exec(html)?.[1] ?? '';
-  assert.match(words, /03:52 to 05:01: Catch 2 bugs the tests missed in oilHinge\(\), left to you\./);
-  assert.match(words, /23:30: drill\. 03:12: crash\. 01:47: a wait of 48 min \(quota\)\./);
+/** The text alternative of the strip. */
+function stripText(page: string): string {
+  return /<desc[^>]*>([^<]*)<\/desc>/.exec(page)?.[1] ?? '';
+}
+
+test('the strip tells the same facts in words', async (t) => {
+  const night = openNight(t);
+  fillBusyNight(night);
+  const { html } = await print(night);
+  assert.equal(
+    stripText(html),
+    '7 jobs ran: 5 merged, 1 left to you and 1 not finished. Those left to you began at 03:52. ' +
+      'Drill at 23:30. Crash at 03:12. 1 wait (quota), 48 min in all, at 01:47.',
+  );
   assert.equal(html.match(/<rect class="(?:merged|needs-human|unfinished)"/g)?.length, 7);
+  assert.ok(html.lastIndexOf('<rect class="wait"') > html.lastIndexOf('<rect class="merged"'), 'a job covers its wait');
 });
 
-test('the notice has under 15 lines and the bulletin takes about 30 seconds', async () => {
+test('every section stays short on a night ten times as big', async (t) => {
+  const night = openNight(t);
+  fillBigNight(night);
+  const { html } = await print(night);
+  const entries = (id: string): number => (html.split(`aria-labelledby="${id}"`)[1]?.split('</section>')[0]?.match(/<li>/g) ?? []).length;
+  const { jobs, bugs } = nightFacts(night.ledger);
+  assert.ok(jobs.length >= 80 && bugs.missedBefore.known && bugs.missedBefore.value > 250);
+
+  assert.equal(entries('needs-you'), 5);
+  assert.match(html, /<a href="#more-needs-you">and 4 more below<\/a>/);
+  assert.equal(entries('more-needs-you'), 4);
+  assert.match(section(html, 'more-needs-you'), /Check \d+ bugs that Tirion calls harmless .+ The list is below\.$/);
+  assert.equal(entries('blotter'), 8);
+  const rooms = [...section(html, 'blotter').matchAll(/, in (\w+)\./g)].map((match) => match[1]);
+  assert.equal(new Set(rooms).size, 8, 'a function came up twice');
+  assert.equal(section(html, 'blotter').match(/Alarm fitted at/g)?.length, 8);
+  assert.equal(entries('renovations'), 6);
+  assert.match(section(html, 'renovations'), /and 10 more fixes\.$/);
+  assert.match(html, /<svg class="strip crowded"/);
+  assert.ok(stripText(html).length < 500);
+  assert.match(section(html, 'corrections'), /crashed once/);
+});
+
+test('every link inside the page leads somewhere', async () => {
+  const { html } = await sampleEdition();
+  const targets = [...html.matchAll(/href="#([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(targets.toSorted(), ['harmless', 'more-needs-you']);
+  for (const id of targets) assert.equal(html.split(` id="${id}"`).length, 2, id);
+});
+
+test('what holds up other work comes first, and what is settled holds up nothing', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], [
+    { key: 'settled', function: 'knock' },
+    { key: 'open', function: 'lockDoor', original: '&&', replacement: '||' },
+  ]);
+  startJob(night, '22:10', { id: 'first', title: 'No pull request', function: 'knock', holes: ['settled'] });
+  finishJob(night, '22:11', 'first', 'needs-human', 'Reason 1.');
+  startJob(night, '22:20', { id: 'second', title: 'Open pull request', jobKind: 'renovate' });
+  openPullRequest(night, '22:21', 'second', 1);
+  finishJob(night, '22:22', 'second', 'needs-human', 'Reason 2.');
+  startJob(night, '22:30', { id: 'third', title: 'Hole in the way', function: 'lockDoor', holes: ['open'] });
+  finishJob(night, '22:31', 'third', 'needs-human', `Reason 3. ${'very long '.repeat(50)}`);
+  startJob(night, '22:40', { id: 'fourth', holes: ['settled'], function: 'knock' });
+  mergeJob(night, '22:41', 'fourth', 2, ['settled']);
+  const needs = section((await print(night)).html, 'needs-you');
+  assert.match(needs, /Hole in the way Reason 3\..+… It holds up every SonarQube fix in lockDoor\(\)\. .+Open pull request.+No pull request Reason 1/);
+  assert.equal(needs.match(/holds up/g)?.length, 1);
+  assert.ok(needs.length < 600, 'a long reason was not cut');
+});
+
+test('the bugs called harmless are one entry, listed by function in a folded section', async (t) => {
+  const night = openNight(t);
+  const claim = (time: string, key: string, reason: string): void =>
+    night.at(time, 'locksmith', 'harmless', { kind: 'harmless', job: 'j', key, reason });
+  clockIn(night, '22:00');
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], [
+    { key: 'b', line: 40, function: 'lockDoor', original: '0', replacement: '1' },
+    { key: 'a', line: 12 },
+    { key: 'c', line: 14, original: '&&', replacement: '||' },
+  ]);
+  startJob(night, '22:10', { id: 'j', holes: ['a', 'b', 'c'] });
+  claim('22:11', 'a', 'Never read.');
+  claim('22:11', 'b', '<b>Set again</b> later.');
+  claim('22:11', 'c', 'Same on both sides.');
+  // Found again on another line and called harmless again: still one bug to check.
+  surveyFiles(night, ['23:00', '23:01'], ['lib/door.js'], [{ key: 'a2', line: 15 }]);
+  claim('23:10', 'a2', 'Still never read.');
+
+  const { html } = await print(night);
+  assert.match(section(html, 'needs-you'), /^Needs you Check 3 bugs that Tirion calls harmless/);
+  assert.match(html, /<details>\n<summary>3 bugs in 2 functions<\/summary>/);
+  assert.match(
+    section(html, 'harmless'),
+    /openDoor\(\) in lib\/door\.js Line 14: &amp;&amp; became \|\|\. Same on both sides\. Line 15: &lt; became &lt;=\. Still never read\. lockDoor\(\) in lib\/door\.js Line 40: 0 became 1\. &lt;b&gt;Set again/,
+  );
+});
+
+test('an alarm names its test, the suspect passes the whole suite by number, and the weather counts the issues', async (t) => {
+  async function printed(openIssues: readonly [unknown, unknown], tests?: number): Promise<string> {
+    const night = openNight(t);
+    clockIn(night, '22:00', { openIssues: openIssues[0] });
+    surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], [{ key: 'a' }], 0, tests);
+    startJob(night, '22:10', { id: 'j', holes: ['a'] });
+    mergeJob(night, '22:20', 'j', 1, ['a'], tests === undefined ? undefined : { a: 'stays <shut>' });
+    night.at('23:00', 'crew', 'clocked out', { kind: 'clock-out', reason: 'time', openIssues: openIssues[1] });
+    return (await print(night)).html;
+  }
+  const full = await printed([1214, 1198], 1998);
+  assert.match(section(full, 'blotter'), /walked past 1,998 tests\. Alarm fitted at 22:20: caught by stays &lt;shut&gt; in pull request #1\./);
+  assert.match(section(full, 'weather'), /total went from 1,214 to 1,198 open issues, 16 fewer\./);
+  assert.match(section(full, 'corrections'), /Nothing went wrong/);
+
+  const worse = await printed([5, 6]);
+  assert.match(section(worse, 'weather'), /went from 5 to 6 open issues, 1 more\./);
+  assert.match(section(worse, 'corrections'), /counts 1 more open issue than when the night began/);
+  assert.match(section(await printed([0, 0]), 'weather'), /stayed at 0 open issues\./);
+  assert.match(section(await printed([5, null]), 'weather'), /5 open issues at the start of the night\. .+ no total for the end\./);
+  assert.match(section(await printed([null, 5]), 'weather'), /5 open issues at the end of the night\. .+ no total for the start\./);
+
+  const older = await printed([undefined, undefined]);
+  assert.match(section(older, 'blotter'), /walked past the whole test suite\. Alarm fitted at 22:20: the test that catches it is in/);
+  assert.match(section(older, 'weather'), /left out, because the ledger does not record SonarQube&#39;s total\./);
+});
+
+test('the page says when the later looks were', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  const files = ['a', 'b', 'c', 'd'].map((name) => `lib/${name}.js`);
+  surveyFiles(night, ['22:01', '22:02'], files, [], 8);
+  assert.doesNotMatch((await print(night)).html, /newest look/);
+  surveyFiles(night, ['23:01', '23:02'], ['lib/a.js'], [{ key: 'late', file: 'lib/a.js' }]);
+  const { html, markdown } = await print(night);
+  assert.match(html, /<h2>Burglar finds every door shut, then gets in once on a later round<\/h2>/);
+  for (const text of [html, markdown]) assert.match(text, /The crew looked again at lib\/a\.js at 23:02\./);
+  files.slice(1).forEach((file, index) => surveyFiles(night, [`23:${index + 1}0`, `23:${index + 1}5`], [file], [], 2));
+  assert.match((await print(night)).html, /The crew looked again at 4 files between 23:02 and 23:35\./);
+});
+
+test('the notice fits in a message and has under 15 lines, and the bulletin takes about 30 seconds', async () => {
   const { markdown, bulletin } = await sampleEdition();
   assert.ok(markdown.trimEnd().split('\n').length < 15);
+  assert.ok(markdown.length <= 2_000, `${markdown.length} characters`);
   for (const part of ['Needs you', 'Police blotter', 'Renovations', 'Corrections', 'Weather', 'Shift notes', 'npm run audit']) {
     assert.ok(markdown.includes(part), part);
   }

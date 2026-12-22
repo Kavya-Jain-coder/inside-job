@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +33,17 @@ test('survey prints the number planted, caught and missed, and a second run plan
   assert.match(second.stdout, /^9 bugs to plant, 9 of them already in the ledger\.$/m);
   assert.match(second.stdout, /^planted 9, caught 7, missed 2$/m);
   assert.equal(target.runs().length, runs);
+});
+
+test('night starts a new night under runs, and fails when its crew has nothing to break into', (t) => {
+  const cwd = temporaryDirectory(t);
+  // Without the settings of whoever runs the tests, the crew has no target, so no shift can start.
+  const env = { PATH: process.env['PATH'] };
+  const { status, stdout } = spawnSync(process.execPath, [CLI, 'night'], { cwd, env, encoding: 'utf8' });
+  assert.ok(status === 1 || status === 3, `exit code ${status}`);
+  const [night = ''] = readdirSync(join(cwd, 'runs'));
+  assert.match(night, /^\d{4}-\d\d-\d\d-1$/);
+  assert.match(stdout, new RegExp(`crew {7}Starting night ${night}\\.`));
 });
 
 test('a wrong command line is refused with what is missing', (t) => {

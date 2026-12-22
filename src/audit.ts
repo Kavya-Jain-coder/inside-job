@@ -1,0 +1,315 @@
+import { execFile } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ConfigError, loadConfig } from './config.ts';
+import type { Config, SonarConfig } from './config.ts';
+import { EVENTS_FILE } from './log.ts';
+
+export type Result = 'confirmed' | 'differs' | 'cannot check';
+
+/** What came of one claim in the log. */
+export type Finding = Readonly<{ result: Result; claim: string; reason?: string }>;
+
+export type Audit = Readonly<{ findings: readonly Finding[]; longestGap: string }>;
+
+export type AuditOptions = Readonly<{
+  /** The `gh` program to run. */
+  gh?: string;
+}>;
+
+type LogEntry = Readonly<{ time: string; kind: string; data: Readonly<Record<string, unknown>> }>;
+
+/** What GitHub recorded about a pull request. */
+type PullRecord = Readonly<{
+  url: string;
+  createdAt: string;
+  mergedAt: string | null;
+  mergeCommit: { oid: string } | null;
+  headRefOid: string;
+  commits: ReadonlyArray<{ oid: string }>;
+}>;
+
+/** SonarQube only keeps the latest analysis of each pull request. */
+type Analysis = Readonly<{
+  key: string;
+  analysisDate?: string;
+  status?: { qualityGateStatus?: string };
+  commit?: { sha?: string };
+}>;
+
+type Outside = Readonly<{
+  /** Undefined when GitHub says that there is no such pull request. */
+  pullRequest(number: number): Promise<PullRecord | undefined>;
+  analysis(number: number): Promise<Analysis | undefined>;
+}>;
+
+/** The outside world has no answer, which says nothing about the log. */
+class CannotCheck extends Error {
+  override readonly name = 'CannotCheck';
+}
+
+/** The crew logs a pull request, a merge or a gate moments after it happened, by another clock. */
+const TOLERANCE_MS = 60_000;
+/** After these, an entry can rightly be much later than what it reports. */
+const DELAYS = ['restart', 'wait'];
+const REQUEST_TIMEOUT_MS = 30_000;
+const PULL_FIELDS = 'url,createdAt,mergedAt,mergeCommit,headRefOid,commits';
+const NO_SUCH_PULL_REQUEST = /Could not resolve to a PullRequest/i;
+const GATES: Readonly<Record<string, string>> = { OK: 'passed', ERROR: 'failed' };
+
+/** Compares the log in `directory` with what GitHub and SonarQube recorded. */
+export async function auditNight(
+  directory: string,
+  config: Pick<Config, 'repo' | 'sonar'>,
+  options: AuditOptions = {},
+): Promise<Audit> {
+  const { entries, unreadable } = readLog(join(directory, EVENTS_FILE));
+  const repo = entries.map(({ kind, data }) => (kind === 'clock-in' ? data['repo'] : undefined)).find(isText) ?? config.repo;
+  const outside = { pullRequest: gitHubRecords(repo, options.gh ?? 'gh'), analysis: sonarRecords(config.sonar) };
+
+  const findings: Finding[] = unreadable.map((line) => ({
+    result: 'cannot check',
+    claim: `line ${line} of ${EVENTS_FILE}`,
+    reason: 'it is not a complete event',
+  }));
+  for (const [index, entry] of entries.entries()) {
+    const check = CHECKS[entry.kind];
+    if (check !== undefined) findings.push(await findingOf(check, entry, entries.slice(0, index), outside));
+  }
+  return { findings, longestGap: longestGap(entries) };
+}
+
+/** Returns what differs. `earlier` holds the entries before this one. */
+type Compare = (
+  entry: LogEntry,
+  number: number,
+  outside: Outside,
+  earlier: readonly LogEntry[],
+) => Promise<ReadonlyArray<string | undefined>>;
+
+type Check = Readonly<{ claim(entry: LogEntry): string; compare: Compare }>;
+
+const CHECKS: Readonly<Record<string, Check | undefined>> = {
+  'pull-request': {
+    claim: ({ data }) => `pull request ${data['number']} opened with commit ${data['head']}`,
+    compare: comparePullRequest,
+  },
+  merged: {
+    claim: ({ data }) => `pull request ${data['number']} merged as commit ${data['commit']}`,
+    compare: compareMerge,
+  },
+  gate: {
+    claim: ({ data }) => `gate of pull request ${data['number']} was "${data['status']}" for commit ${data['head']}`,
+    compare: compareGate,
+  },
+};
+
+async function findingOf(
+  check: Check,
+  entry: LogEntry,
+  earlier: readonly LogEntry[],
+  outside: Outside,
+): Promise<Finding> {
+  const claim = `${seconds(entry.time)} ${check.claim(entry)}`;
+  const { number } = entry.data;
+  try {
+    if (typeof number !== 'number') throw new CannotCheck('the entry names no pull request');
+    const differences = (await check.compare(entry, number, outside, earlier)).filter(isText);
+    if (differences.length === 0) return { result: 'confirmed', claim };
+    return { result: 'differs', claim, reason: differences.join('; ') };
+  } catch (error) {
+    if (!(error instanceof CannotCheck)) throw error;
+    return { result: 'cannot check', claim, reason: error.message };
+  }
+}
+
+async function comparePullRequest(
+  entry: LogEntry,
+  number: number,
+  outside: Outside,
+  earlier: readonly LogEntry[],
+): Promise<Array<string | undefined>> {
+  const record = await outside.pullRequest(number);
+  if (record === undefined) return ['GitHub has no such pull request'];
+  const { url, head } = entry.data;
+  // A second try pushes to the same pull request and logs it again, long after it was opened.
+  const isFirst = !earlier.some(({ kind, data }) => kind === entry.kind && data['number'] === number);
+  return [
+    isFirst ? timeDifference(entry, record.createdAt, 'GitHub says it was opened', earlier) : undefined,
+    record.commits.some((commit) => commit.oid === head) ? undefined : 'GitHub does not list that commit in it',
+    String(url).toLowerCase() === record.url.toLowerCase() ? undefined : `its address is ${record.url}, not ${url}`,
+  ];
+}
+
+async function compareMerge(
+  entry: LogEntry,
+  number: number,
+  outside: Outside,
+  earlier: readonly LogEntry[],
+): Promise<Array<string | undefined>> {
+  const record = await outside.pullRequest(number);
+  if (record === undefined) return ['GitHub has no such pull request'];
+  if (record.mergedAt === null) return ['GitHub says it is not merged'];
+  const { head, commit } = entry.data;
+  const mergeCommit = record.mergeCommit?.oid;
+  return [
+    timeDifference(entry, record.mergedAt, 'GitHub says it was merged', earlier),
+    commit === mergeCommit ? undefined : `GitHub names merge commit ${mergeCommit}`,
+    head === record.headRefOid ? undefined : `the log says its head was ${head}, and GitHub says ${record.headRefOid}`,
+  ];
+}
+
+async function compareGate(
+  entry: LogEntry,
+  number: number,
+  outside: Outside,
+): Promise<Array<string | undefined>> {
+  const { head, status } = entry.data;
+  if (status === 'none') throw new CannotCheck('the log says that no gate was seen in time');
+  const analysis = await outside.analysis(number);
+  if (analysis === undefined) throw new CannotCheck('SonarQube no longer has this pull request');
+  const commit = analysis.commit?.sha;
+  if (commit !== head) throw new CannotCheck(`SonarQube now only has its gate for commit ${commit}`);
+  const recorded = GATES[analysis.status?.qualityGateStatus ?? ''];
+  if (recorded === undefined) throw new CannotCheck('SonarQube gives no gate for that commit');
+  const analysedAt = toTime(analysis.analysisDate);
+  // The crew may have waited long for this answer, but it cannot have had it before the analysis.
+  const tooEarly = analysedAt - Date.parse(entry.time) > TOLERANCE_MS;
+  return [
+    recorded === status ? undefined : `SonarQube says it ${recorded}`,
+    tooEarly ? `SonarQube analysed it later, at ${seconds(new Date(analysedAt).toISOString())}` : undefined,
+  ];
+}
+
+function timeDifference(
+  entry: LogEntry,
+  recorded: string,
+  words: string,
+  earlier: readonly LogEntry[],
+): string | undefined {
+  const [logged, actual] = [Date.parse(entry.time), Date.parse(recorded)];
+  if (Math.abs(logged - actual) <= TOLERANCE_MS) return undefined;
+  const wasDelayed = earlier.some(({ kind, time }) => DELAYS.includes(kind) && Date.parse(time) >= actual);
+  return logged > actual && wasDelayed ? undefined : `${words} at ${seconds(recorded)}`;
+}
+
+function longestGap(entries: readonly LogEntry[]): string {
+  const times = entries.map((entry) => Date.parse(entry.time));
+  const gaps = times.slice(1).map((time, index) => ({ ms: time - (times[index] ?? time), from: entries[index]?.time ?? '' }));
+  const [longest] = gaps.toSorted((one, other) => other.ms - one.ms);
+  if (longest === undefined) return 'the log has fewer than two lines';
+  const total = Math.round(longest.ms / 1000);
+  return `${Math.floor(total / 60)} min ${total % 60} s, from ${seconds(longest.from)}`;
+}
+
+/** Each pull request is asked for once. */
+function gitHubRecords(repo: string | undefined, gh: string): Outside['pullRequest'] {
+  const records = new Map<number, Promise<PullRecord | undefined>>();
+  return (number) => {
+    if (repo === undefined) throw new CannotCheck('neither the log nor INSIDE_JOB_REPO names the repository');
+    const record = records.get(number) ?? askGitHub(gh, repo, number);
+    records.set(number, record);
+    return record;
+  };
+}
+
+function askGitHub(gh: string, repo: string, number: number): Promise<PullRecord | undefined> {
+  const args = ['pr', 'view', String(number), `--repo=github.com/${repo}`, `--json=${PULL_FIELDS}`];
+  const env = { ...process.env, SONAR_TOKEN: undefined, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' };
+  return new Promise((resolve, reject) => {
+    execFile(gh, args, { env, timeout: REQUEST_TIMEOUT_MS }, (error, stdout, stderr) => {
+      if (error === null) resolve(JSON.parse(stdout) as PullRecord);
+      else if (NO_SUCH_PULL_REQUEST.test(stderr)) resolve(undefined);
+      else reject(new CannotCheck(`gh pr view failed: ${stderr.trim().split('\n')[0] || (error.code ?? error.signal)}`));
+    });
+  });
+}
+
+/** One answer holds every pull request, so SonarQube is asked once. */
+function sonarRecords(sonar: SonarConfig): Outside['analysis'] {
+  let analyses: Promise<readonly Analysis[]> | undefined;
+  return async (number) => {
+    analyses ??= askSonar(sonar);
+    return (await analyses).find((analysis) => analysis.key === String(number));
+  };
+}
+
+async function askSonar({ hostUrl, project, token }: SonarConfig): Promise<readonly Analysis[]> {
+  if (project === undefined) throw new CannotCheck('SONAR_PROJECT is not set');
+  const url = `${hostUrl}/api/project_pull_requests/list?${new URLSearchParams({ project })}`;
+  const headers = token === undefined ? undefined : { authorization: `Bearer ${token}` };
+  const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  // The reason is left out on purpose: fetch quotes a header it refuses, token included.
+  const response = await fetch(url, { headers, signal, redirect: 'manual' }).catch(() => undefined);
+  if (response === undefined) throw new CannotCheck('SonarQube could not be reached');
+  if (response.status !== 200) throw new CannotCheck(`SonarQube answered ${response.status}`);
+  const body = (await response.json().catch(() => undefined)) as { pullRequests?: Analysis[] } | undefined;
+  if (!Array.isArray(body?.pullRequests)) throw new CannotCheck('SonarQube sent an answer the audit does not understand');
+  return body.pullRequests;
+}
+
+/** SonarQube writes an offset as `+0200`, without the colon that the standard asks for. */
+function toTime(sonarDate = ''): number {
+  return Date.parse(sonarDate.replace(/([+-]\d\d)(\d\d)$/, '$1:$2'));
+}
+
+function readLog(file: string): { entries: LogEntry[]; unreadable: number[] } {
+  if (!existsSync(file)) throw new ConfigError(`There is no log at ${file}.`);
+  const entries: LogEntry[] = [];
+  const unreadable: number[] = [];
+  for (const [index, line] of readFileSync(file, 'utf8').trimEnd().split('\n').entries()) {
+    const entry = parseEntry(line);
+    if (entry === undefined) unreadable.push(index + 1);
+    else entries.push(entry);
+  }
+  return { entries, unreadable };
+}
+
+function parseEntry(line: string): LogEntry | undefined {
+  try {
+    const entry = JSON.parse(line) as Partial<LogEntry> | null;
+    const complete = isText(entry?.time) && !Number.isNaN(Date.parse(entry.time)) && isText(entry.kind);
+    return complete && typeof entry.data === 'object' && entry.data !== null ? (entry as LogEntry) : undefined;
+  } catch {
+    // A crash can cut the last line short.
+    return undefined;
+  }
+}
+
+function isText(value: unknown): value is string {
+  return typeof value === 'string';
+}
+
+function seconds(time: string): string {
+  return time.replace(/\.\d+Z$/, 'Z');
+}
+
+/** Keeps every claim on its own line, whatever the log holds. */
+function printed({ result, claim, reason }: Finding): string {
+  const line = `${result.padEnd('cannot check'.length)}  ${claim}${reason === undefined ? '' : `: ${reason}`}`;
+  return line.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ');
+}
+
+async function main([directory, ...flags]: readonly string[]): Promise<number> {
+  if (directory === undefined || directory.startsWith('-')) {
+    console.error('Usage: npm run audit -- runs/<night> [flags]');
+    return 2;
+  }
+  try {
+    const { findings, longestGap: gap } = await auditNight(directory, loadConfig(flags, process.env));
+    for (const finding of findings) console.log(printed(finding));
+    if (findings.length === 0) console.log('The log claims no pull request, merge or gate.');
+    console.log(`Longest gap between log lines: ${gap}.`);
+    return findings.some((finding) => finding.result === 'differs') ? 1 : 0;
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    console.error(error.message);
+    return 2;
+  }
+}
+
+const program = process.argv[1];
+if (program !== undefined && existsSync(program) && realpathSync(program) === fileURLToPath(import.meta.url)) {
+  process.exitCode = await main(process.argv.slice(2));
+}
