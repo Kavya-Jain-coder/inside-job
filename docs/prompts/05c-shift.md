@@ -15,7 +15,7 @@ We measured the real target. It has 269 holes, which make about 80 wire jobs, an
 - The rest stays: at most four holes in a job, from one function; ids that planning twice gives again; one job at a time.
 
 ## 2. `findAgain` loses holes
-Most jobs in `lib/parse.js` now run on a file that a renovation has shifted, so this matters. We added five lines at the top of the real files and looked for every hole again: `findAgain` lost 32 of 145 in `parse.js`, 6 of 66 in `scan.js` and 12 of 40 in the two small files. All of them are identical operators on one line, such as the two `&&` in `a && b && c`. Record the column in `WayIn`. A match at the same line of the function and the same column is the same bug; only when there is none, choose as you do now. Add a test in which nothing is lost when code above moves.
+Most jobs in `lib/parse.js` now run on a file that a renovation has shifted, so this matters. We added four lines at the top of the real files and looked for every hole again: `findAgain` lost 32 of 145 in `parse.js`, 6 of 66 in `scan.js` and 12 of 40 in the two small files. All of them are identical operators on one line, such as the two `&&` in `a && b && c`. Record the column in `WayIn`. A match at the same line of the function and the same column is the same bug; only when there is none, choose as you do now. Add a test in which nothing is lost when code above moves.
 
 ## 3. Joining the parts
 - `writeReport(ledger, runDir, editor)` from `src/report/edition.ts` exists now. Call it at clock-out, also after the breaker and after a stop by signal.
