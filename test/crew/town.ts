@@ -1,8 +1,8 @@
-import { execFileSync, spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
+import { STAND_IN_GH, emptyGitHub, gitSettings, standInSonar, startSonar } from '../../src/plug/stand-ins.ts';
 import { temporaryDirectory } from '../helpers.ts';
 
 /**
@@ -179,134 +179,6 @@ const answer = play === 'lazy' || play === 'nothing' ? 'stand-in tirion: no idea
 process.stdout.write('stand-in tirion: done\\n\\n\`\`\`json\\n' + answer + '\\n\`\`\`\\n');
 `;
 
-const STAND_IN_GH = `#!${process.execPath}
-// A stand-in for GitHub's gh. Its GitHub is a bare repository on this computer.
-const fs = require('node:fs');
-const path = require('node:path');
-const { execFileSync } = require('node:child_process');
-const home = path.join(__dirname, '..');
-const file = path.join(home, 'github.json');
-const state = JSON.parse(fs.readFileSync(file, 'utf8'));
-const script = JSON.parse(fs.readFileSync(path.join(home, 'script.json'), 'utf8'));
-const args = process.argv.slice(2);
-const flag = (name) => args.find((arg) => arg.startsWith('--' + name + '='))?.slice(name.length + 3);
-const save = () => {
-  fs.writeFileSync(file + '.new', JSON.stringify(state));
-  fs.renameSync(file + '.new', file);
-};
-const fail = (message) => {
-  save();
-  console.error('stand-in gh: ' + message);
-  process.exit(1);
-};
-const git = (...words) => execFileSync('git', ['-C', path.join(home, 'remote.git'), ...words], { encoding: 'utf8' }).trim();
-const pull = () => state.pulls.find((candidate) => String(candidate.number) === args[2]) ?? fail('no such pull request');
-const headOf = (branch) => git('rev-parse', 'refs/heads/' + branch);
-const checksOf = (head) => {
-  if (!state.heads.includes(head)) state.heads.push(head);
-  const verdicts = script.verdicts ?? [{}];
-  const { check = 'SUCCESS' } = verdicts[Math.min(state.heads.indexOf(head), verdicts.length - 1)];
-  const own = state.statuses.filter((status) => status.commit === head).map(({ context }) => ({ context, state: 'SUCCESS' }));
-  return [...own, { name: 'test (stand-in)', status: 'COMPLETED', conclusion: check }];
-};
-const steps = {
-  'repo view': () => JSON.stringify({ nameWithOwner: state.repo, viewerPermission: 'WRITE', defaultBranchRef: { name: 'main' } }),
-  'pr list': () => JSON.stringify(state.pulls.filter((candidate) => candidate.state === 'OPEN' && candidate.branch === flag('head'))),
-  'pr create': () => {
-    const number = state.pulls.length + 1;
-    const url = 'https://github.com/' + state.repo + '/pull/' + number;
-    state.pulls.push({ number, url, branch: flag('head'), baseRefName: flag('base'), title: flag('title'), body: flag('body'),
-      state: 'OPEN', mergeCommit: null, comments: [], isCrossRepository: false });
-    return url;
-  },
-  'pr view': () => {
-    const found = pull();
-    const headRefOid = found.head ?? headOf(found.branch);
-    const statusCheckRollup = checksOf(headRefOid);
-    return JSON.stringify({ ...found, headRefOid, statusCheckRollup, mergeStateStatus: 'CLEAN' });
-  },
-  'pr merge': () => {
-    const found = pull();
-    const head = headOf(found.branch);
-    if (flag('match-head-commit') !== head) fail('the head has changed');
-    const base = headOf('main');
-    const tree = git('merge-tree', '--write-tree', base, head);
-    const oid = git('commit-tree', tree, '-p', base, '-p', head, '-m', 'Merge ' + found.branch);
-    git('update-ref', 'refs/heads/main', oid);
-    Object.assign(found, { state: 'MERGED', head, mergeCommit: { oid } });
-    return '';
-  },
-  'pr close': () => {
-    const found = pull();
-    if (flag('comment') !== undefined) found.comments.push({ body: flag('comment') });
-    Object.assign(found, { state: 'CLOSED', head: headOf(found.branch) });
-    return '';
-  },
-};
-const step = args.slice(0, 2).join(' ');
-state.calls.push(args[0] === 'api' ? 'api' : step);
-if (state.outages > 0) {
-  state.outages -= 1;
-  fail('error connecting to api.github.com');
-}
-if (args[0] === 'api') {
-  const fields = args.filter((arg) => arg.startsWith('--raw-field=')).map((arg) => arg.slice(12).split(/=(.*)/s));
-  if (fields.length === 0) fail('Not Found (HTTP 404)');
-  state.statuses.push({ commit: args[1].split('/').at(-1), ...Object.fromEntries(fields) });
-} else {
-  console.log(steps[step]());
-}
-save();
-`;
-
-const STAND_IN_SONAR = `#!${process.execPath}
-// A stand-in for SonarQube. It has always analysed the newest commit already.
-const fs = require('node:fs');
-const http = require('node:http');
-const path = require('node:path');
-const { execFileSync } = require('node:child_process');
-const home = path.join(__dirname, '..');
-const read = (name) => JSON.parse(fs.readFileSync(path.join(home, name), 'utf8'));
-const git = (...words) => execFileSync('git', ['-C', path.join(home, 'remote.git'), ...words], { encoding: 'utf8' }).trim();
-const headOf = (pull) => git('rev-parse', 'refs/heads/' + pull.branch);
-const heads = [];
-const verdictOn = (number) => {
-  const head = headOf(read('github.json').pulls.find((pull) => String(pull.number) === number));
-  if (!heads.includes(head)) heads.push(head);
-  const verdicts = read('script.json').verdicts ?? [{}];
-  return verdicts[Math.min(heads.indexOf(head), verdicts.length - 1)];
-};
-const newIssues = (count) => Array.from({ length: count }, (_, index) => ({
-  key: 'new-' + index, rule: 'javascript:S1116', message: 'Remove this from the stand-in.', line: 1, file: 'test/alarm.isSmall-4.js',
-}));
-const openIssues = () => (read('script.json').openIssues ?? []).filter(({ file = '${RULES}', until }) =>
-  until === undefined || !git('show', 'main:' + file).includes(until));
-const routes = {
-  '/api/issues/search': (pull) => {
-    const issues = pull === null ? openIssues() : newIssues(verdictOn(pull).issues ?? 0);
-    const listed = issues.map(({ file = '${RULES}', ...issue }) => ({ ...issue, severity: 'MINOR', component: '${PROJECT}:' + file }));
-    return { paging: { total: listed.length }, issues: listed };
-  },
-  '/api/project_pull_requests/list': () => ({
-    pullRequests: read('github.json').pulls.map((pull) => ({ key: String(pull.number), commit: { sha: headOf(pull) } })),
-  }),
-  '/api/qualitygates/project_status': (pull) => {
-    const status = verdictOn(pull).gate ?? 'OK';
-    const conditions = [{ status, metricKey: 'new_violations', errorThreshold: '0', actualValue: status === 'OK' ? '0' : '1' }];
-    return { projectStatus: { status, conditions } };
-  },
-};
-const server = http.createServer((request, response) => {
-  const { pathname, searchParams } = new URL(request.url, 'http://localhost');
-  const answer = routes[pathname]?.(searchParams.get('pullRequest'));
-  response.writeHead(answer === undefined ? 404 : 200, { 'content-type': 'application/json', 'x-stand-in': 'sonar' });
-  response.end(JSON.stringify(answer ?? {}));
-});
-server.listen(0, '127.0.0.1', () => console.log(server.address().port));
-// The input ends when the process of the test does.
-process.stdin.resume().on('end', () => process.exit(0));
-`;
-
 export type Pull = {
   number: number;
   url: string;
@@ -368,7 +240,7 @@ export async function buildTown(t: TestContext, script: Script = {}, plan: TownP
   writeFileSync(join(paths.bin, 'package.json'), '{"type":"commonjs"}');
   writeFileSync(join(paths.bin, 'tirion'), STAND_IN_TIRION, { mode: 0o755 });
   writeFileSync(join(paths.bin, 'gh'), STAND_IN_GH, { mode: 0o755 });
-  writeFileSync(join(paths.bin, 'sonar'), STAND_IN_SONAR, { mode: 0o755 });
+  writeFileSync(join(paths.bin, 'sonar'), standInSonar(PROJECT, RULES), { mode: 0o755 });
   buildTarget(paths.target, paths.remote, plan);
 
   const stateFile = join(directory, 'github.json');
@@ -376,14 +248,16 @@ export async function buildTown(t: TestContext, script: Script = {}, plan: TownP
   const readState = (): GitHubState => JSON.parse(readFileSync(stateFile, 'utf8')) as GitHubState;
   const setScript = (next: Script): void => writeFileSync(join(directory, 'script.json'), JSON.stringify(next));
   setScript(script);
-  writeFileSync(stateFile, JSON.stringify({ repo, pulls: [], heads: [], statuses: [], calls: [], outages: 0 }));
+  writeFileSync(stateFile, emptyGitHub(repo));
+  const sonar = await startSonar(paths.bin);
+  t.after(sonar.stop);
   return {
     directory,
     ...paths,
     repo,
     nightDir: join(directory, 'night'),
     runDir: join(directory, 'runs', '2026-12-22-7'),
-    sonarUrl: await startSonar(t, paths.bin),
+    sonarUrl: sonar.url,
     github: readState,
     setGitHub: (changes) => writeFileSync(stateFile, JSON.stringify({ ...readState(), ...changes })),
     setScript,
@@ -399,15 +273,7 @@ function readLines(file: string): Launch[] {
 /** Sends pushes for the made-up repository to the bare one. The tests of one file run in one process, one after another. */
 function useGitSettings(t: TestContext, directory: string, repo: string, remote: string): void {
   const file = join(directory, 'gitconfig');
-  writeFileSync(
-    file,
-    [
-      '[user]\n\tname = Stand-in\n\temail = stand-in@localhost',
-      '[commit]\n\tgpgsign = false',
-      `[url "${remote}"]\n\tinsteadOf = https://github.com/${repo}.git`,
-      '',
-    ].join('\n'),
-  );
+  writeFileSync(file, gitSettings(repo, remote));
   const before = process.env['GIT_CONFIG_GLOBAL'];
   process.env['GIT_CONFIG_GLOBAL'] = file;
   t.after(() => {
@@ -436,12 +302,4 @@ function buildTarget(target: string, remote: string, { tested = false, more = fa
 
 export function git(directory: string, ...args: string[]): string {
   return execFileSync('git', ['-C', directory, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
-}
-
-/** Starts the stand-in for SonarQube and returns its address. It ends with the test, or with the process of the test. */
-async function startSonar(t: TestContext, bin: string): Promise<string> {
-  const sonar = spawn(join(bin, 'sonar'), { stdio: ['pipe', 'pipe', 'inherit'] });
-  t.after(() => sonar.kill('SIGKILL'));
-  const [port] = (await once(sonar.stdout, 'data')) as [Buffer];
-  return `http://127.0.0.1:${port.toString().trim()}`;
 }
