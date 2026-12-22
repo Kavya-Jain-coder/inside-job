@@ -390,12 +390,16 @@ function familyOf(root: Process, all: readonly Process[]): Process[] {
   return [...family];
 }
 
-/** Ends those of the family that still run. The start time tells them from a later process with the same id. */
+/**
+ * Ends those of the family that still run, and waits until they are gone, for a limited time. The start time tells
+ * them from a later process with the same id.
+ */
 async function endWhatIsLeft(family: readonly Process[]): Promise<void> {
   if (family.length === 0) return;
   const known = new Set(family.map(({ pid, startedAt }) => `${pid} ${startedAt}`));
   const left = (await processes()).filter(({ pid, startedAt }) => known.has(`${pid} ${startedAt}`));
   for (const { pid } of left) send(pid, 'SIGKILL');
+  await Promise.all(left.map(({ pid }) => untilGone(pid)));
 }
 
 /** Returns whether there was a process to send it to. Signal 0 only asks. */
