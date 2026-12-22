@@ -1,6 +1,6 @@
 # Brief 6: the morning paper, the plug test and the audit
 
-Read `AGENTS.md` and `docs/PLAN.md` first.
+Read `AGENTS.md`, `docs/PLAN.md` and `docs/EVENTS.md` first. The events are the contract with the crew, which is being built at the same time.
 
 ## `src/report/facts.ts`
 Computes every fact of the night from the ledger: hours unattended, bugs planted, caught and missed, holes wired, renovations merged, jobs sent to the human and why, restarts, steps repeated after a restart, waits and their reasons, and links to each pull request. Pure functions, no model.
