@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 /** A git worktree where one job is done. */
@@ -48,6 +49,8 @@ type WorkbenchRecord = Readonly<{ base: string; gitDir?: string }>;
 
 const run = promisify(execFile);
 
+/** Longer than any git command that outlived the crew that started it needs to finish. */
+const LOCK_GRACE_MS = 5_000;
 const COMMAND_LIMITS = { timeout: 10 * 60_000, maxBuffer: 256 * 1024 * 1024 };
 const MODULES = 'node_modules';
 const INSTALLED = '.inside-job-installed';
@@ -68,6 +71,22 @@ export class House {
     this.path = resolve(nightDir, 'house');
     this.#workbenches = resolve(nightDir, 'workbenches');
     this.#records = resolve(nightDir, 'workbench-records');
+  }
+
+  /**
+   * Removes the lock files that a git command left behind when it was cut off, and returns their paths. It looks only
+   * in the clone's own `.git`, which also holds the index of every workbench. A git command can outlive a killed
+   * crew for a moment, so only a lock that stays the same for a while counts as left behind.
+   */
+  async removeStaleLocks(graceMs: number = LOCK_GRACE_MS): Promise<string[]> {
+    const root = join(this.path, '.git');
+    if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return [];
+    const found = lockFilesBelow(root).map((file) => ({ file, identity: identityOf(file) }));
+    if (found.length === 0) return [];
+    await sleep(graceMs);
+    const stale = found.filter(({ file, identity }) => identity !== undefined && identityOf(file) === identity);
+    for (const { file } of stale) rmSync(file, { force: true });
+    return stale.map(({ file }) => relative(this.path, file));
   }
 
   /** Clones the target, or updates the clone, and checks out the latest commit of its default branch. */
@@ -174,6 +193,21 @@ export class House {
     writeFileSync(`${file}.partial`, JSON.stringify(record));
     renameSync(`${file}.partial`, file);
   }
+}
+
+/** Git allows no branch or tag whose name ends in `.lock`, so each of these is a lock. Symlinks are not followed. */
+function lockFilesBelow(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) return lockFilesBelow(path);
+    return entry.isFile() && entry.name.endsWith('.lock') ? [path] : [];
+  });
+}
+
+/** Tells a lock from a newer one at the same path. Undefined when the file is gone. */
+function identityOf(file: string): string | undefined {
+  const entry = lstatSync(file, { throwIfNoEntry: false });
+  return entry === undefined ? undefined : `${entry.ino} ${entry.mtimeMs} ${entry.size}`;
 }
 
 /** Every path that differs from the branch point, committed or not. Files that git ignores are left out. */

@@ -103,6 +103,36 @@ test('a house that belongs to another target is refused', async (t) => {
   await assert.rejects(house.prepare(makeTarget(t).target), /another target/);
 });
 
+test('locks that a cut-off git command left are removed, and nothing outside the crew\'s own clone is touched', async (t) => {
+  const { target, house } = makeTarget(t);
+  assert.deepEqual(await house.removeStaleLocks(0), [], 'there is no clone yet');
+  await house.prepare(target);
+  const workbench = await house.openWorkbench('job-1');
+  const own = ['index.lock', 'packed-refs.lock', 'refs/heads/main.lock'].map((name) => join(house.path, '.git', name));
+  own.push(join(workbench.gitDir, 'index.lock'));
+  const others = [join(target, '.git/index.lock'), join(workbench.path, 'lib/door.lock'), join(house.path, 'yarn.lock')];
+  for (const file of [...own, ...others]) writeFileSync(file, '');
+  symlinkSync(join(target, '.git'), join(house.path, '.git', 'elsewhere'));
+  await assert.rejects(commit(workbench, 'Blocked'), /index\.lock/);
+
+  assert.equal((await house.removeStaleLocks(10)).length, own.length);
+  assert.deepEqual(own.filter((file) => existsSync(file)), []);
+  assert.deepEqual(others.filter((file) => !existsSync(file)), []);
+  assert.ok(await commit(workbench, 'Add a lock to the door'));
+});
+
+test('a lock that a git command still holds or renews is left alone', async (t) => {
+  const { target, house } = makeTarget(t);
+  await house.prepare(target);
+  const [finished, renewed] = ['index.lock', 'config.lock'].map((name) => join(house.path, '.git', name)) as [string, string];
+  for (const file of [finished, renewed]) writeFileSync(file, '');
+  const removing = house.removeStaleLocks(200);
+  rmSync(finished);
+  writeFileSync(renewed, 'a newer command');
+  assert.deepEqual(await removing, []);
+  assert.ok(existsSync(renewed));
+});
+
 test('opening a workbench twice keeps the work', async (t) => {
   const { target, first, house, workbench } = await openJob(t);
   assert.equal(workbench.base, first);
