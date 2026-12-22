@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -17,6 +19,8 @@ type Reply = Readonly<{
   stderr?: string;
   /** Refuse this many launches first, as Tirion does while another process holds the session. */
   busyLaunches?: number;
+  /** The process that a refusal names. Without `busyLaunches`, launches are refused for as long as it runs. */
+  holder?: number;
   hang?: boolean;
   /** On this many launches, tick for ever after a finished command, while a helper holds the output open. */
   stuckLaunches?: number;
@@ -39,6 +43,13 @@ const launches = (fs.existsSync(seenFile) ? JSON.parse(fs.readFileSync(seenFile,
 const args = process.argv.slice(2);
 const stdin = fs.readFileSync(0, 'utf8');
 fs.writeFileSync(seenFile, JSON.stringify({ args, stdin, cwd: process.cwd(), env: process.env, launches }));
+const isRunning = (pid) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
 const say = (type, data) => process.stdout.write(JSON.stringify({ type, data }) + '\\n');
 // Half an event at a time, because a pipe does not keep lines together.
 const tick = () => {
@@ -59,8 +70,9 @@ const keepUp = (step, ms) => {
     setTimeout(finish, 40);
   }, ms);
 };
-if (launches <= (reply.busyLaunches ?? 0)) {
-  process.stderr.write('fake-tirion: Session x runs in another Tirion process (pid 1); try again once it ends there');
+const refused = reply.busyLaunches === undefined ? reply.holder !== undefined && isRunning(reply.holder) : launches <= reply.busyLaunches;
+if (refused) {
+  process.stderr.write('fake-tirion: Session x runs in another Tirion process (pid ' + (reply.holder ?? 1) + '); try again once it ends there');
   process.exitCode = 1;
 } else if (reply.hang) {
   setInterval(() => {}, 1000);
@@ -89,6 +101,20 @@ function isRunning(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+/** A process with a session id on its command line, as a Tirion of a former crew has. It is deaf to SIGTERM. */
+async function leaveBehind(t: TestContext, sessionId: string, endsAfterMs?: number): Promise<number> {
+  const life = endsAfterMs === undefined ? 'setInterval(() => {}, 1000)' : `setTimeout(() => process.exit(), ${endsAfterMs})`;
+  const code = `process.on('SIGTERM', () => {}); ${life}; console.log('fake-tirion: ready')`;
+  const child = spawn(process.execPath, ['-e', code, '--', '--session-id', sessionId], {
+    detached: true,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  t.after(() => child.kill('SIGKILL'));
+  await once(child.stdout, 'data');
+  assert.ok(child.pid !== undefined);
+  return child.pid;
 }
 
 function hire(t: TestContext, reply: Reply, options: Partial<CoderOptions> = {}) {
@@ -368,6 +394,34 @@ test('a Tirion that keeps talking may work for longer than the limit', LIMIT, as
   assert.equal((await work()).outcome, 'done');
   assert.equal(seen().launches, 1);
   assert.deepEqual(notes, []);
+});
+
+test('a leftover Tirion that ends by itself is waited for and not touched', LIMIT, async (t) => {
+  const holder = await leaveBehind(t, 'job-1-locksmith', 1500);
+  const { work, seen, notes } = hire(t, { holder });
+  assert.equal((await work()).outcome, 'done');
+  assert.ok(seen().launches > 1);
+  assert.deepEqual(notes, [`waits for the Tirion that a former crew left behind (process ${holder}): it still holds the session`]);
+});
+
+test('a leftover Tirion that never ends is ended, and the session is opened again', LIMIT, async (t) => {
+  const holder = await leaveBehind(t, 'job-1-locksmith');
+  const { work, notes } = hire(t, { holder }, { leftoverMs: 200 });
+  assert.equal((await work()).outcome, 'done');
+  assert.equal(isRunning(holder), false);
+  assert.equal(notes.length, 2);
+  assert.match(notes[1] ?? '', /did not end within 0\.2 seconds, so it is ended now/);
+});
+
+test('a process that is not the Tirion of this very session is never touched', LIMIT, async (t) => {
+  // Another session whose id starts with the same letters is the closest that a different program can come.
+  const holder = await leaveBehind(t, 'job-1-locksmith-2');
+  const { work, seen, notes } = hire(t, { holder, busyLaunches: 5 }, { leftoverMs: 1 });
+  assert.equal((await work()).outcome, 'done');
+  assert.equal(seen().launches, 6);
+  assert.equal(isRunning(holder), true);
+  assert.equal(notes.length, 2);
+  assert.match(notes[1] ?? '', /is not the Tirion of this session, so it is left alone/);
 });
 
 test('a program that is not installed is a failure, not a crash', async (t) => {

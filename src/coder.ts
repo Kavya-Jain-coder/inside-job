@@ -72,6 +72,8 @@ export type CoderOptions = Readonly<{
   busyWaitMs?: number;
   /** Tirion hangs when it does nothing but wait for a command for this long, or for three full checks. */
   silenceMs?: number;
+  /** How long a Tirion that a former crew left behind may go on before it is ended. */
+  leftoverMs?: number;
 }>;
 
 /** Tirion finishes by itself when its time is up. Only a run that does not is killed, this much later. */
@@ -79,6 +81,9 @@ const GRACE_MS = 60_000;
 
 const SILENCE_MS = 5 * 60_000;
 const CHECKS_OF_SILENCE = 3;
+const LEFTOVER_MS = 2 * 60_000;
+/** How long a leftover Tirion gets to save its session once it is told to end. */
+const ENDING_MS = 5000;
 const PS_LIMIT_MS = 30_000;
 
 /** Omega stores what it keeps of the output with the session, and standard output holds every event of the run. */
@@ -99,6 +104,7 @@ export class Coder {
   readonly #maxModelRequests: number;
   readonly #busyWaitMs: number;
   readonly #silenceMs: number;
+  readonly #leftoverMs: number;
   readonly #supervisor: SubagentSupervisor;
 
   constructor(options: CoderOptions) {
@@ -109,6 +115,7 @@ export class Coder {
     this.#maxModelRequests = options.maxModelRequests ?? 100;
     this.#busyWaitMs = options.busyWaitMs ?? 5000;
     this.#silenceMs = options.silenceMs ?? SILENCE_MS;
+    this.#leftoverMs = options.leftoverMs ?? LEFTOVER_MS;
     mkdirSync(this.#directory, { recursive: true });
     this.#supervisor = new SubagentSupervisor({
       store: new FileSubagentSessionStore(join(this.#directory, 'sessions.json')),
@@ -144,13 +151,41 @@ export class Coder {
   /** Runs Tirion once nobody else holds the session: a killed crew can have left a Tirion that still does. */
   async #openSession(order: WorkOrder): Promise<Attempt> {
     const giveUpAt = performance.now() + this.#timeoutSeconds * 1000 + GRACE_MS;
+    let leftover: Leftover | undefined;
     let attempt = await this.#attempt(order);
-    while (attempt.sessionIsBusy && performance.now() < giveUpAt && order.signal?.aborted !== true) {
+    while (attempt.holder !== undefined && performance.now() < giveUpAt && order.signal?.aborted !== true) {
+      if (leftover === undefined || leftover.pid !== attempt.holder.pid) leftover = this.#meetLeftover(attempt.holder, order);
+      if (performance.now() >= leftover.endAt && (await this.#endLeftover(leftover, attempt.result.sessionId, order))) {
+        leftover = { ...leftover, endAt: Infinity };
+      }
       // An abort only cuts the wait short; the loop condition and the next attempt deal with it.
       await sleep(this.#busyWaitMs, undefined, { signal: order.signal }).catch(() => undefined);
       attempt = await this.#attempt(order);
     }
     return attempt;
+  }
+
+  #meetLeftover({ pid }: Holder, order: WorkOrder): Leftover {
+    const name = pid === undefined ? '' : ` (process ${pid})`;
+    order.note(`waits for the Tirion that a former crew left behind${name}: it still holds the session`);
+    return { pid, endAt: performance.now() + this.#leftoverMs };
+  }
+
+  /** Returns whether the process was found and dealt with. It is not there when it has just ended by itself. */
+  async #endLeftover({ pid }: Leftover, sessionId: string, order: WorkOrder): Promise<boolean> {
+    const all = await processes();
+    const holder = all.find((candidate) => candidate.pid === pid);
+    if (pid === undefined || holder === undefined) return false;
+    if (!holdsSession(holder, sessionId)) {
+      order.note(`Process ${pid} is not the Tirion of this session, so it is left alone. The wait goes on`);
+      return true;
+    }
+    order.note(`The Tirion that a former crew left behind (process ${pid}) did not end within ${inWords(this.#leftoverMs)}, so it is ended now`);
+    const family = familyOf(holder, all);
+    send(pid, 'SIGTERM');
+    await untilGone(pid);
+    await endWhatIsLeft(family);
+    return true;
   }
 
   #patienceMs({ checkMs = 0 }: WorkOrder): number {
@@ -242,7 +277,12 @@ function workerArguments(worker: CoderConfig | undefined): string[] {
   return flags.flatMap(([flag, value]) => (value === undefined ? [] : [flag, value]));
 }
 
-type Attempt = Readonly<{ result: WorkerResult; sessionIsBusy: boolean; hung: boolean }>;
+/** Another process that has the session open. Tirion's message names its id. */
+type Holder = Readonly<{ pid: number | undefined }>;
+
+type Leftover = Holder & Readonly<{ endAt: number }>;
+
+type Attempt = Readonly<{ result: WorkerResult; holder: Holder | undefined; hung: boolean }>;
 
 type Process = Readonly<{ pid: number; parent: number; group: number; startedAt: string; command: string }>;
 
@@ -339,14 +379,20 @@ async function endWhatIsLeft(family: readonly Process[]): Promise<void> {
   for (const { pid } of left) send(pid, 'SIGKILL');
 }
 
-/** A process that is gone, or that belongs to somebody else, is left alone. */
-function send(pid: number, signal: NodeJS.Signals): void {
+/** Returns whether there was a process to send it to. Signal 0 only asks. */
+function send(pid: number, signal: NodeJS.Signals | 0): boolean {
   try {
-    process.kill(pid, signal);
+    return process.kill(pid, signal);
   } catch (error) {
     const code = field(error, 'code');
-    if (code !== 'ESRCH' && code !== 'EPERM') throw error;
+    if (code === 'ESRCH' || code === 'EPERM') return false;
+    throw error;
   }
+}
+
+async function untilGone(pid: number): Promise<void> {
+  const giveUpAt = performance.now() + ENDING_MS;
+  while (send(pid, 0) && performance.now() < giveUpAt) await sleep(50);
 }
 
 /** The parts of Tirion's result file that are used. */
@@ -360,6 +406,7 @@ type Report = Readonly<{
 }>;
 
 const SESSION_BUSY = /runs in another terminal|another Tirion process|try again once it ends there/i;
+const HOLDER_ID = /\bpid (\d+)/i;
 
 /** The words Tirion's guide lists for a spent plan or account, and for a provider that asks to come back later. */
 const NO_QUOTA: readonly RegExp[] = [
@@ -389,7 +436,7 @@ function notStarted(sessionId: string, reason = 'The run ended without a result.
     verdicts: [],
     reason,
   };
-  return { result, sessionIsBusy: false, hung: false };
+  return { result, holder: undefined, hung: false };
 }
 
 function readAttempt(
@@ -411,7 +458,13 @@ function readAttempt(
     verdicts: role === 'locksmith' ? verdictsIn(answer) : [],
     reason: outcome === 'done' ? undefined : reasonOf(run, report),
   };
-  return { result, sessionIsBusy: outcome === 'failed' && SESSION_BUSY.test(`${problem}\n${run.stderr}`), hung: false };
+  return { result, holder: outcome === 'failed' ? holderIn(`${problem}\n${run.stderr}`) : undefined, hung: false };
+}
+
+function holderIn(problem: string): Holder | undefined {
+  if (!SESSION_BUSY.test(problem)) return undefined;
+  const pid = HOLDER_ID.exec(problem)?.[1];
+  return { pid: pid === undefined ? undefined : Number(pid) };
 }
 
 function outcomeOf(run: SubagentRunResult, classification: string | undefined, problem: string): WorkerOutcome {
