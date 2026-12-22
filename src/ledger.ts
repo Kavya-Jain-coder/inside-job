@@ -1,6 +1,7 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
 
 export type BootKind = 'clock-in' | 'restart';
 export type Verdict = 'caught' | 'got-away' | 'timed-out';
@@ -135,10 +136,15 @@ const JOB_COLUMNS =
 export class Ledger {
   readonly #db: DatabaseSync;
 
-  constructor(path: string) {
-    mkdirSync(dirname(path), { recursive: true });
-    this.#db = new DatabaseSync(path, { timeout: 5000 });
+  /** With `readOnly`, the ledger must exist, and nothing in it or next to it changes. */
+  constructor(path: string, { readOnly = false }: Readonly<{ readOnly?: boolean }> = {}) {
+    if (!readOnly) mkdirSync(dirname(path), { recursive: true });
+    this.#db = readOnly ? openToRead(path) : new DatabaseSync(path, { timeout: 5000 });
     try {
+      if (readOnly) {
+        this.#checkVersion(path);
+        return;
+      }
       this.#db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
       this.#createTables(path);
     } catch (error) {
@@ -264,17 +270,35 @@ export class Ledger {
   #createTables(path: string): void {
     this.#db.exec('BEGIN IMMEDIATE');
     try {
-      const version = this.#db.prepare('PRAGMA user_version').get()?.['user_version'];
-      if (version === 0) this.#db.exec(`${SCHEMA} PRAGMA user_version = ${SCHEMA_VERSION};`);
-      else if (version !== SCHEMA_VERSION) {
-        throw new Error(`${path} has ledger version ${String(version)}; this crew reads version ${SCHEMA_VERSION}.`);
-      }
+      if (this.#version() === 0) this.#db.exec(`${SCHEMA} PRAGMA user_version = ${SCHEMA_VERSION};`);
+      else this.#checkVersion(path);
       this.#db.exec('COMMIT');
     } catch (error) {
       this.#db.exec('ROLLBACK');
       throw error;
     }
   }
+
+  #version(): unknown {
+    return this.#db.prepare('PRAGMA user_version').get()?.['user_version'];
+  }
+
+  #checkVersion(path: string): void {
+    const version = this.#version();
+    if (version === SCHEMA_VERSION) return;
+    throw new Error(`${path} has ledger version ${String(version)}; this crew reads version ${SCHEMA_VERSION}.`);
+  }
+}
+
+/**
+ * Even a reader leaves files next to a ledger in WAL mode, unless it says that nobody will change it. A crew that
+ * was killed leaves such a file with its last lines in it, and then the ledger has to be opened the usual way.
+ */
+function openToRead(path: string): DatabaseSync {
+  if (existsSync(`${path}-wal`)) return new DatabaseSync(path, { readOnly: true, timeout: 5000 });
+  const address = pathToFileURL(path);
+  address.searchParams.set('immutable', '1');
+  return new DatabaseSync(address, { readOnly: true });
 }
 
 function withPayload(row: Job & { payload: string }): Job {
