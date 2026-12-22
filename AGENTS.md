@@ -8,7 +8,7 @@ A night crew of Omega agents that breaks into a codebase (plants small bugs) to 
 - SQLite is `node:sqlite`. Tests are `node:test` with `node:assert/strict`.
 
 ## Dependencies
-- Allowed: `@future-agi/omega-core`, `@future-agi/omega-sdk`, `@future-agi/omega-memory`, `typescript`, `@types/node`.
+- Allowed: `@future-agi/omega-core`, `@future-agi/omega-sdk`, `@future-agi/omega-memory`, `@babel/parser`, `typescript`, `@types/node`.
 - Never install anything from the `@omega` scope. Omega's docs write `@omega/core`; here it is always `@future-agi/omega-core`.
 - When you are unsure of an Omega API, read the `.d.ts` files in `node_modules/@future-agi/omega-core`. Do not guess.
 

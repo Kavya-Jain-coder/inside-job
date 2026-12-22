@@ -3,7 +3,7 @@
 Read `AGENTS.md` and `docs/PLAN.md` first. Build the part that plants bugs and sees whether the target's tests notice.
 
 ## `src/burglar/mutate.ts`
-`findWaysIn(file, text)` parses JavaScript or TypeScript with the `typescript` package and returns one entry per possible bug: start, end, original, replacement, kind, line, and the name and line range of the enclosing function.
+`findWaysIn(file, text)` parses JavaScript or TypeScript with `@babel/parser` (add it as a dependency; TypeScript 7 no longer offers a parser to import) and returns one entry per possible bug: start, end, original, replacement, kind, line, and the name and line range of the enclosing function.
 
 Kinds: comparison (`===` and `!==`, `<` and `<=`, `>` and `>=`), logic (`&&` and `||`), arithmetic (`+` and `-`, but never string concatenation), boolean literals, a negated `if` condition, and a numeric literal plus one. Skip types, imports and enum members. The order is stable, and each entry has a key: the SHA-256 of the path, the file's hash, the position, the replacement and the test suite's hash.
 
