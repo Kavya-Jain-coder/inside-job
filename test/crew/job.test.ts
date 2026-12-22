@@ -101,6 +101,7 @@ test('a hole becomes a merged test, and every step and handoff is on record', as
   assert.equal(pull?.state, 'MERGED');
   assert.equal(pull?.title, 'Catch 2 bugs the tests missed in isSmall() near line 4');
   assert.match(pull?.body ?? '', /^\| `lib\/rules\.js:4` `<` became `<=` \| passed \| ten is not \\\| small \|$/m);
+  assert.match(pull?.body ?? '', /^Someone could have made these mistakes in `isSmall\(\)`/);
   assert.match(pull?.body ?? '', /^Tirion wrote the tests\.$/m);
   assert.deepEqual(statuses.map(({ commit, context, description }) => [commit, context, description]), [
     [heads[0], 'inside-job/proof', '2 of 2 planted bugs caught'],

@@ -971,12 +971,13 @@ class JobRun {
     const claimed = bugs
       .filter((bug) => harmless.includes(bug.key))
       .map((bug) => `- ${changeInCode(bug)}: ${inText(claims[bug.key]?.harmless ?? '')}`);
+    const isOne = rows.length === 1;
     return [
-      `Someone could have made these mistakes in ${inCode(this.#place())} without any test noticing. Not any more.`,
+      `Someone could have made ${isOne ? 'this mistake' : 'these mistakes'} in ${inCode(this.#place())} without any test noticing. Not any more.`,
       '',
       ...(this.#payload.doubted === undefined
         ? []
-        : ['Tirion had called the bugs in this table harmless. Asked for a second opinion, it found an input that shows the difference.', '']),
+        : [`Tirion had called the ${isOne ? 'bug' : 'bugs'} in this table harmless. Asked for a second opinion, it found an input that shows the difference.`, '']),
       '| Planted bug | The tests before | Caught now by |',
       '| --- | --- | --- |',
       ...rows,
