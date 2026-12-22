@@ -1,0 +1,330 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test as nodeTest } from 'node:test';
+import type { TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import type { WayIn } from '../../src/burglar/breakin.ts';
+import { findWaysIn } from '../../src/burglar/mutate.ts';
+import { hashText, nextStep, runJob, titleOf, whyWait } from '../../src/crew/job.ts';
+import type { JobPayload, JobTools } from '../../src/crew/job.ts';
+import { House } from '../../src/house.ts';
+import { GitHubError } from '../../src/inspector/github.ts';
+import { SonarError } from '../../src/inspector/sonar.ts';
+import type { Job, Ledger, LedgerEvent } from '../../src/ledger.ts';
+import { townTools } from './job-process.ts';
+import { RULES, RULES_SOURCE, buildTown, git } from './town.ts';
+import type { Script, Town } from './town.ts';
+
+/** Every test here starts processes, so a hang has to fail. The limit cannot fire while a test is blocked in `spawnSync`. */
+const TEST_LIMIT_MS = 120_000;
+const PROCESS_LIMIT_MS = 60_000;
+
+function test(name: string, body: (t: TestContext) => Promise<void> | void): void {
+  void nodeTest(name, { timeout: TEST_LIMIT_MS }, body);
+}
+
+const JOB_PROCESS = fileURLToPath(new URL('job-process.ts', import.meta.url));
+const WIRE_STEPS = ['case', 'fit', 'prove', 'open', 'gate', 'merge', 'close'];
+const ALL_STEPS = ['case', 'fit', 'prove', 'renovate', 'prove-again', 'open', 'gate', 'merge', 'close'];
+const ISSUE = { key: 'issue-1', rule: 'javascript:S117', severity: 'MINOR', message: 'Rename <this>.', file: RULES, line: 3 };
+const REPORTED = { key: ISSUE.key, rule: ISSUE.rule, message: ISSUE.message, line: ISSUE.line };
+
+const waysIn = findWaysIn(RULES, RULES_SOURCE, 'the suite of the survey');
+const inFunction = (name: string): WayIn[] => waysIn.filter((bug) => bug.function?.name === name);
+/** The bugs that the town's tests miss: two in `isSmall`, and one harmless one on each border of `clamp`. */
+const SMALL_HOLES = inFunction('isSmall');
+const CLAMP_HOLES = inFunction('clamp').filter((bug) => bug.replacement === '<=' || bug.replacement === '>=');
+
+function wire(bugs: readonly WayIn[], name: string | null = 'isSmall'): JobPayload {
+  return { file: RULES, function: name, fileHash: hashText(RULES_SOURCE), bugs, harmless: [] };
+}
+
+const RENOVATE: JobPayload = { ...wire(SMALL_HOLES), issue: ISSUE };
+
+function addJob(ledger: Ledger, payload: JobPayload, id = 'job-1'): Job {
+  const kind = payload.issue === undefined ? 'wire' : 'renovate';
+  ledger.addJob({ id, kind, title: titleOf(payload), payload });
+  const job = ledger.job(id);
+  assert.ok(job);
+  return job;
+}
+
+async function openJob(t: TestContext, payload: JobPayload, script: Script = {}, changes: Partial<JobTools> = {}) {
+  const town = await buildTown(t, script, { tested: payload.issue !== undefined });
+  await new House(town.nightDir).prepare(town.target);
+  const tools = townTools(town, changes);
+  t.after(() => tools.close());
+  const job = addJob(tools.ledger, payload);
+  const of = (kind: string): Array<Record<string, unknown>> =>
+    tools.ledger.events().filter((event) => event.kind === kind).map((event) => event.data as Record<string, unknown>);
+  return { town, tools, job, of, run: () => runJob(job, tools) };
+}
+
+const finishedSteps = (events: readonly LedgerEvent[]): unknown[] =>
+  events.filter((event) => event.kind === 'step-finished').map((event) => (event.data as { step: string }).step);
+
+test('a hole becomes a merged test, and every step and handoff is on record', async (t) => {
+  const { town, tools, of, run } = await openJob(t, wire(SMALL_HOLES));
+  const ending = await run();
+  assert.deepEqual(ending, { outcome: 'merged', reason: '2 of 2 planted bugs caught, and the gate and the checks passed.' });
+
+  const { pulls, statuses, heads } = town.github();
+  const [pull] = pulls;
+  assert.equal(pulls.length, 1);
+  assert.equal(pull?.state, 'MERGED');
+  assert.equal(pull?.title, 'Catch 2 bugs the tests missed in isSmall() near line 4');
+  assert.match(pull?.body ?? '', /^\| `lib\/rules\.js:4` `<` became `<=` \| passed \| ten is not \\\| small \|$/m);
+  assert.match(pull?.body ?? '', /^Tirion wrote the tests\.$/m);
+  assert.deepEqual(statuses.map(({ commit, context, description }) => [commit, context, description]), [
+    [heads[0], 'inside-job/proof', '2 of 2 planted bugs caught'],
+  ]);
+  assert.match(town.merged('test/alarm.isSmall-4.js'), /by a stand-in/);
+  assert.equal(git(town.remote, 'log', '-1', '--format=%B', `${heads[0]}`), pull?.title);
+
+  assert.deepEqual(finishedSteps(tools.ledger.events()), WIRE_STEPS);
+  const keys = SMALL_HOLES.map((bug) => bug.key);
+  assert.deepEqual(of('job-started')[0]?.['holes'], keys);
+  assert.deepEqual(of('proof'), [
+    { green: true, caught: keys, stillOpen: [], caughtBy: Object.fromEntries(keys.map((key) => [key, 'ten is not | small'])), attempt: 1 },
+  ]);
+  assert.deepEqual(of('merged'), [{ number: 1, head: heads[0], commit: pull?.mergeCommit?.oid }]);
+  assert.deepEqual(tools.ledger.handoffs('job-1').map(({ fromRole, toRole }) => `${fromRole} to ${toRole}`), [
+    'burglar to locksmith',
+    'locksmith to burglar',
+    'burglar to inspector',
+  ]);
+  const deliveries = await tools.mailbox.listDeliveries({ sessionId: 'job-1', includeExpired: true });
+  assert.deepEqual(deliveries.map((delivery) => delivery.status), ['acknowledged', 'acknowledged', 'acknowledged']);
+  assert.deepEqual(of('handoff').map((data) => data['delivery']).sort(), deliveries.map(({ id }) => id).sort());
+
+  const { state, outcome, pullRequest, mergeCommit } = tools.ledger.job('job-1') ?? {};
+  assert.deepEqual({ state, outcome, pullRequest, mergeCommit }, {
+    state: 'finished',
+    outcome: 'merged',
+    pullRequest: pull?.url,
+    mergeCommit: pull?.mergeCommit?.oid,
+  });
+  assert.match(town.launches()[0]?.task ?? '', />=12/, 'the task names the supported versions of Node');
+  assert.deepEqual(readdirSync(join(town.nightDir, 'workbenches')), []);
+});
+
+test('a renovation runs all nine steps and is merged when every bug is still caught', async (t) => {
+  const { town, tools, of, run } = await openJob(t, RENOVATE, { openIssues: [REPORTED] });
+  assert.equal((await run())?.outcome, 'merged');
+  assert.deepEqual(finishedSteps(tools.ledger.events()), ALL_STEPS);
+  assert.match(town.merged(RULES), /isSmall\(number\)/);
+  assert.deepEqual(town.launches().map(({ role }) => role), ['renovator']);
+  const keys = SMALL_HOLES.map((bug) => bug.key);
+  assert.deepEqual(of('proof').at(-1), { green: true, caught: keys, stillOpen: [], caughtBy: {}, attempt: 1 });
+  const [pull] = town.github().pulls;
+  assert.equal(pull?.title, 'Fix javascript:S117 in isSmall() near line 3');
+  assert.match(pull?.body ?? '', /`javascript:S117`: Rename &lt;this>\./);
+});
+
+test('a renovation that changes behaviour goes back, and the second try is merged', async (t) => {
+  const { town, of, run } = await openJob(t, RENOVATE, { openIssues: [REPORTED], renovator: ['breaks', 'good'] });
+  // The second try starts from what the first one left, so the stand-in has to find its place again.
+  town.setScript({ openIssues: [REPORTED], renovator: ['nothing', 'good'] });
+  assert.equal((await run())?.outcome, 'merged');
+  assert.deepEqual(of('proof').map((proof) => [proof['green'], proof['attempt']]), [[true, 1], [false, 1], [true, 2]]);
+  assert.match(town.launches()[1]?.task ?? '', /No file was changed/);
+});
+
+test('a renovation that breaks the tests three times goes to the human without a pull request', async (t) => {
+  const { town, of, run } = await openJob(t, RENOVATE, { openIssues: [REPORTED], renovator: ['breaks', 'nothing'] });
+  const ending = await run();
+  assert.equal(ending?.outcome, 'needs-human');
+  assert.match(ending?.reason ?? '', /^Stopped after 3 tries: The full check .* failed with exit code 1/);
+  assert.deepEqual(of('proof').slice(1).map((proof) => proof['green']), [false, false, false]);
+  assert.deepEqual(town.github().pulls, []);
+});
+
+test('nobody renovates a function in which a bug still goes unnoticed, or an issue that is gone', async (t) => {
+  const clamp = { ...RENOVATE, function: 'clamp', bugs: inFunction('clamp') };
+  const open = await openJob(t, clamp, { openIssues: [REPORTED] });
+  const ending = await open.run();
+  assert.equal(ending?.outcome, 'needs-human');
+  assert.match(ending?.reason ?? '', /the tests still miss 2 bugs there: lib\/rules\.js:8 < became <=/);
+  assert.deepEqual(open.town.launches(), []);
+
+  const harmless = await openJob(t, { ...clamp, harmless: CLAMP_HOLES.map((bug) => bug.key) }, { openIssues: [REPORTED], renovator: ['nothing'] });
+  await harmless.run();
+  assert.equal(harmless.town.launches().length, 3, 'bugs that were called harmless do not stand in the way');
+
+  const gone = await openJob(t, RENOVATE);
+  assert.match((await gone.run())?.reason ?? '', /no longer reports/);
+});
+
+test('a gate that fails once and passes after the fix is merged', async (t) => {
+  const { town, of, run } = await openJob(t, wire(SMALL_HOLES), {
+    verdicts: [{ gate: 'ERROR', issues: 1 }, { gate: 'OK' }],
+  });
+  assert.equal((await run())?.outcome, 'merged');
+  assert.deepEqual(of('gate').map((gate) => gate['status']), ['failed', 'passed']);
+  const { heads, pulls, statuses } = town.github();
+  assert.equal(pulls.length, 1);
+  assert.deepEqual(statuses.map(({ commit }) => commit), heads);
+  assert.deepEqual(of('gate').map((gate) => gate['head']), heads);
+  assert.match(town.launches()[1]?.task ?? '', /new_violations is 1[\s\S]*javascript:S1116 at test\/alarm/);
+  assert.equal(town.launches()[0]?.session, town.launches()[1]?.session);
+  assert.equal(git(town.remote, 'log', '-1', '--format=%s', `${heads[1]}`), 'Address the findings on pull request 1');
+});
+
+test('new issues under a passed gate, and a failed check, go back to Tirion too', async (t) => {
+  const { town, run } = await openJob(t, wire(SMALL_HOLES), { verdicts: [{ issues: 1 }, { check: 'FAILURE' }, {}] });
+  assert.equal((await run())?.outcome, 'merged');
+  const tasks = town.launches().map((launch) => launch.task);
+  assert.match(tasks[1] ?? '', /javascript:S1116/);
+  assert.match(tasks[2] ?? '', /GitHub's check "test \(stand-in\)" failed/);
+});
+
+test('a gate that never passes ends with the human, and the pull request says why', async (t) => {
+  const { town, run } = await openJob(t, wire(SMALL_HOLES), { verdicts: [{ gate: 'ERROR' }] });
+  const ending = await run();
+  assert.equal(ending?.outcome, 'needs-human');
+  assert.match(ending?.reason ?? '', /^Stopped after 3 tries: SonarQube's gate failed: new_violations/);
+  const [pull] = town.github().pulls;
+  assert.equal(pull?.state, 'CLOSED');
+  assert.deepEqual(pull?.comments, [{ body: ending?.reason }]);
+  assert.equal(town.launches().length, 3);
+});
+
+test('a bug that is missed without a reason fails the proof, and so does a test that is red on the real code', async (t) => {
+  const { town, of, run } = await openJob(t, wire(SMALL_HOLES), { locksmith: ['lazy', 'red', 'good'] });
+  assert.equal((await run())?.outcome, 'merged');
+  assert.deepEqual(
+    of('proof').map(({ green, caught, stillOpen }) => [green, (caught as string[]).length, (stillOpen as string[]).length]),
+    [[true, 0, 2], [false, 0, 0], [true, 2, 0]],
+  );
+  assert.match(town.launches()[1]?.task ?? '', /Bug 1, lib\/rules\.js:4 < became <=, still gets past the tests/);
+  assert.match(town.launches()[2]?.task ?? '', /The full check .* failed/);
+});
+
+test('harmless bugs are listed in the pull request, and a job with nothing else opens none', async (t) => {
+  const mixed = await openJob(t, wire([...SMALL_HOLES, ...CLAMP_HOLES], null));
+  assert.match((await mixed.run())?.reason ?? '', /^2 of 4 planted bugs caught, 2 called harmless/);
+  assert.deepEqual(mixed.of('harmless').map(({ key }) => key), CLAMP_HOLES.map((bug) => bug.key));
+  const [pull] = mixed.town.github().pulls;
+  assert.match(pull?.body ?? '', /^- `lib\/rules\.js:8` `<` became `<=`: both sides give the same &lt;value>$/m);
+  assert.equal(pull?.title, 'Catch 2 bugs the tests missed in lib/rules.js near line 4');
+
+  const harmless = await openJob(t, wire(CLAMP_HOLES, 'clamp'));
+  assert.equal((await harmless.run())?.outcome, 'harmless');
+  assert.deepEqual(harmless.town.github().pulls, []);
+});
+
+test('a change outside the allowed file is thrown away and tried again', async (t) => {
+  const { town, of, run } = await openJob(t, wire(SMALL_HOLES), { locksmith: ['stray', 'good'] });
+  assert.equal((await run())?.outcome, 'merged');
+  assert.deepEqual(of('rejected').map(({ paths }) => paths), [[RULES]]);
+  assert.equal(town.merged(RULES), RULES_SOURCE.trim());
+});
+
+test('a hole is found again after its file changed, and one that is gone is dropped', async (t) => {
+  const { town, of, run } = await openJob(t, wire([...SMALL_HOLES, ...CLAMP_HOLES], null));
+  const moved = RULES_SOURCE.replace("'use strict';\n", "'use strict';\n\n// moved\n").replace('  if (value > high) return high;\n', '');
+  writeFileSync(join(town.target, RULES), moved);
+  writeFileSync(join(town.target, 'test/rules.js'), "require('../lib/rules.js');\n");
+  git(town.target, 'commit', '--quiet', '--all', '--message=Move');
+  git(town.target, 'push', '--quiet', 'origin', 'main');
+  assert.match((await run())?.reason ?? '', /^2 of 3 planted bugs caught, 1 called harmless/);
+  assert.deepEqual(of('proof')[0]?.['caught'], SMALL_HOLES.map((bug) => bug.key));
+  assert.deepEqual(of('note').map(({ key }) => key), [CLAMP_HOLES[1]?.key]);
+});
+
+test('a spent quota and a lost connection are waited out, and no try is lost', async (t) => {
+  const { town, tools, of, run } = await openJob(t, wire(SMALL_HOLES), { locksmith: ['quota', 'offline', 'good'] });
+  town.setGitHub({ outages: 1 });
+  assert.equal((await run())?.outcome, 'merged');
+  assert.deepEqual(tools.waits, ['quota', 'connection', 'connection']);
+  assert.deepEqual(of('tirion').map(({ result, attempt }) => [result, attempt]), [['out-of-quota', 1], ['connection-lost', 1], ['done', 1]]);
+});
+
+test('a clock-out finishes the current step, and the next run continues after it', async (t) => {
+  const stop = new AbortController();
+  const { town, tools, job, run } = await openJob(t, wire(SMALL_HOLES), {}, { stop: stop.signal });
+  const { log } = tools;
+  const stopping: JobTools = {
+    ...tools,
+    log: (role, message, data) => {
+      if (data?.['step'] === 'fit') stop.abort();
+      log(role, message, data);
+    },
+  };
+  assert.equal(await runJob(job, stopping), undefined);
+  assert.deepEqual(finishedSteps(tools.ledger.events()), ['case', 'fit']);
+  assert.deepEqual(nextStep(job, tools.ledger.events()), { step: 'prove', number: 3, of: 7 });
+  assert.equal(await run(), undefined, 'a shift that is over starts no step');
+  assert.equal((await runJob(job, { ...tools, stop: new AbortController().signal }))?.outcome, 'merged');
+  assert.deepEqual(finishedSteps(tools.ledger.events()), WIRE_STEPS);
+  assert.equal(town.launches().length, 1);
+});
+
+function runUntilDone(town: Town, payload: JobPayload): { kills: number; events: LedgerEvent[] } {
+  const places = join(town.directory, 'places.json');
+  writeFileSync(places, JSON.stringify(town));
+  const before = townTools(town);
+  addJob(before.ledger, payload);
+  before.close();
+  let kills = 0;
+  for (;;) {
+    const { signal, status, stderr } = spawnSync(process.execPath, [JOB_PROCESS, places], {
+      encoding: 'utf8',
+      timeout: PROCESS_LIMIT_MS,
+    });
+    if (signal !== 'SIGKILL') {
+      assert.equal(status, 0, `ended with ${signal ?? status}: ${stderr}`);
+      const after = townTools(town);
+      const events = after.ledger.events();
+      after.close();
+      return { kills, events };
+    }
+    kills += 1;
+    assert.ok(kills <= ALL_STEPS.length, 'a step was killed twice');
+  }
+}
+
+for (const [name, payload, steps] of [
+  ['a wire job', wire(SMALL_HOLES), WIRE_STEPS],
+  ['a renovation', RENOVATE, ALL_STEPS],
+] as const) {
+  test(`${name} that is killed during each of its steps finishes, and nothing happens twice`, async (t) => {
+    const town = await buildTown(t, { openIssues: [REPORTED] }, { tested: payload.issue !== undefined });
+    await new House(town.nightDir).prepare(town.target);
+    const { kills, events } = runUntilDone(town, payload);
+    assert.equal(kills, steps.length);
+    assert.deepEqual(finishedSteps(events), steps);
+    for (const kind of ['job-started', 'pull-request', 'merged', 'job-finished']) {
+      assert.equal(events.filter((event) => event.kind === kind).length, 1, kind);
+    }
+    const deliveries = events.filter((event) => event.kind === 'handoff').map((event) => (event.data as { delivery: string }).delivery);
+    assert.equal(new Set(deliveries).size, deliveries.length);
+    const { pulls, calls } = town.github();
+    assert.equal(pulls.length, 1);
+    assert.equal(pulls[0]?.state, 'MERGED');
+    assert.equal(calls.filter((call) => call === 'pr merge').length, 1);
+    assert.equal(git(town.remote, 'rev-list', '--count', '--merges', 'main'), '1');
+    assert.ok(!existsSync(join(town.nightDir, 'proof', 'scratch')));
+  });
+}
+
+test('only trouble that can pass is waited for', () => {
+  const passing = [
+    new GitHubError('gh pr view failed', true),
+    new SonarError('could not be reached (ENOTFOUND)', '/api', undefined, true),
+    new SonarError('answered 503', '/api', 503),
+    new GitHubError("git failed: fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com"),
+    new Error('git fetch failed in /night/house: ssh: connect to host github.com port 22: Operation timed out'),
+    new Error('npm ci failed in /night/house: npm error code ECONNRESET'),
+  ];
+  for (const error of passing) assert.equal(whyWait(error), 'connection', error.message);
+  const lasting = [
+    new GitHubError('Refused to merge'),
+    new SonarError('answered 401', '/api', 401),
+    new Error("git fetch failed in /night/house: fatal: couldn't find remote ref"),
+    'no error at all',
+  ];
+  for (const error of lasting) assert.equal(whyWait(error), undefined, String(error));
+});

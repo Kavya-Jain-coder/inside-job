@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { parse } from '@babel/parser';
 import type { ParserPlugin } from '@babel/parser';
 import { SurveyError } from './breakin.ts';
-import type { WayIn, WayInKind } from './breakin.ts';
+import type { FunctionPlace, WayIn, WayInKind } from './breakin.ts';
 
 /** The few things this file needs from any syntax node. */
 type SyntaxNode = Readonly<Record<string, unknown> & { type: string; start: number; end: number }>;
@@ -14,6 +14,7 @@ type Search = Readonly<{
   /** Left parts of string concatenations, such as `a + 1` in `a + 1 + 'px'`. */
   concatenations: Set<SyntaxNode>;
   found: Array<Bug & { function: EnclosingFunction }>;
+  functions: FunctionPlace[];
 }>;
 
 const OPERATORS: Readonly<Record<string, readonly [kind: WayInKind, replacement: string]>> = {
@@ -59,22 +60,33 @@ const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/;
  */
 export function findWaysIn(file: string, text: string, suiteHash: string): WayIn[] {
   if (/\.d\.[cm]?ts$/.test(file)) return [];
-  const search: Search = { text, concatenations: new Set(), found: [] };
-  visit(parseFile(file, text), null, search);
   const fileHash = sha256(text);
-  return search.found
+  return searchIn(file, text)
+    .found
     .toSorted((a, b) => a.start - b.start || a.original.length - b.original.length)
     .map((bug) => {
       const end = bug.start + bug.original.length;
       const key = sha256(JSON.stringify([file, fileHash, bug.start, end, bug.replacement, suiteHash]));
-      return { ...bug, key, file, end, line: lineAt(text, bug.start) };
+      return { ...bug, key, file, end, line: lineAt(text, bug.start), column: columnAt(text, bug.start) };
     });
+}
+
+/** Every function that has a name, the outer ones first. One without a name counts as part of the one around it. */
+export function functionsIn(file: string, text: string): FunctionPlace[] {
+  return searchIn(file, text).functions;
+}
+
+function searchIn(file: string, text: string): Search {
+  const search: Search = { text, concatenations: new Set(), found: [], functions: [] };
+  visit(parseFile(file, text), null, search);
+  return search;
 }
 
 /**
  * Finds the same bug in a newer version of its file. Lines are counted from the
- * start of the function, because code added above it moves them all. Returns
- * undefined rather than guess between two equally good matches.
+ * start of the function, because code added above it moves them all. The same
+ * place in the function is the same bug. Without one, the nearest line wins, and
+ * the answer is undefined rather than a guess between two equally good matches.
  */
 export function findAgain(wayIn: WayIn, text: string, suiteHash: string): WayIn | undefined {
   const matches = findWaysIn(wayIn.file, text, suiteHash).filter(
@@ -87,7 +99,10 @@ export function findAgain(wayIn: WayIn, text: string, suiteHash: string): WayIn 
   // Two classes can each have a method of this name, so the nearest function comes first.
   const inFunction = nearest(matches, startOfFunction(wayIn), startOfFunction);
   const left = nearest(inFunction, lineInFunction(wayIn), lineInFunction);
-  return left.length === 1 ? left[0] : undefined;
+  // On another line the column still tells apart two operators that moved together.
+  const sameColumn = left.filter((match) => match.column === wayIn.column);
+  const best = sameColumn.length === 1 ? sameColumn : left;
+  return best.length === 1 ? best[0] : undefined;
 }
 
 function nearest(waysIn: readonly WayIn[], line: number, lineOf: (wayIn: WayIn) => number): WayIn[] {
@@ -112,6 +127,10 @@ function lineAt(text: string, offset: number): number {
   return text.slice(0, offset).split(LINE_BREAK).length;
 }
 
+function columnAt(text: string, offset: number): number {
+  return (text.slice(0, offset).split(LINE_BREAK).at(-1) ?? '').length + 1;
+}
+
 function parseFile(file: string, text: string): SyntaxNode {
   try {
     const { program } = parse(text, {
@@ -134,6 +153,7 @@ function pluginsFor(file: string): ParserPlugin[] {
 function visit(node: SyntaxNode, enclosing: EnclosingFunction, search: Search, givenName?: string): void {
   if (isSkipped(node)) return;
   const inside = FUNCTIONS.has(node.type) ? describeFunction(node, enclosing, search.text, givenName) : enclosing;
+  if (inside !== null && inside !== enclosing) search.functions.push(inside);
   const bug = bugAt(node, search);
   if (bug !== undefined) search.found.push({ ...bug, function: inside });
   const name = nameGivenBy(node, search.text);

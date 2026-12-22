@@ -1,0 +1,1074 @@
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import {
+  AgentWorkflowRunner,
+  CommandSubagentRunner,
+  LocalSandbox,
+  createOmega,
+  createShellSubagentProfile,
+  defineWorkflow,
+  inputStep,
+  outputStep,
+  tool,
+  toolStep,
+} from '@future-agi/omega-core';
+import type { AgentWorkflowCheckpoint, FileAgentMailboxStore } from '@future-agi/omega-core';
+import { SurveyError, closeScratchCopies, confirm, defaultCopyCount, openScratchCopies } from '../burglar/breakin.ts';
+import type { FunctionPlace, WayIn } from '../burglar/breakin.ts';
+import { findAgain, functionsIn } from '../burglar/mutate.ts';
+import { locksmithTask, renovatorTask } from '../coder.ts';
+import type { BugVerdict, Coder, Hole, SonarIssue, WorkerResult, WorkerRole } from '../coder.ts';
+import { alarmFile, changes, commit, enforce, supportedNode } from '../house.ts';
+import type { House, Workbench } from '../house.ts';
+import type { CommitChecks } from '../inspector/checks.ts';
+import { GitHubError } from '../inspector/github.ts';
+import type { GitHub } from '../inspector/github.ts';
+import { SonarError } from '../inspector/sonar.ts';
+import type { CommitGate, SonarClient } from '../inspector/sonar.ts';
+import type { Job, Ledger, LedgerEvent } from '../ledger.ts';
+import type { Log, Role } from '../log.ts';
+import type { Failure, Thinkers } from './agents.ts';
+
+export type JobKind = 'wire' | 'renovate';
+
+/** What the shift writes down about a job when it plans it. */
+export type JobPayload = Readonly<{
+  file: string;
+  /** Null when the bugs sit outside any function. */
+  function: string | null;
+  /** The hash of the file's text that `bugs` point into. */
+  fileHash: string;
+  /** The holes of a `wire` job. For a `renovate` job, every bug that can be planted in the function. */
+  bugs: readonly WayIn[];
+  /** Keys of bugs that Tirion already called harmless before a renovation gave them new keys. */
+  harmless: readonly string[];
+  /** Only a `renovate` job has one. */
+  issue?: SonarIssue;
+  /** Other issues in the same function. Each gets a job of its own after this one. */
+  later?: readonly SonarIssue[];
+}>;
+
+export type Outcome = 'merged' | 'needs-human' | 'harmless';
+export type Ending = Readonly<{ outcome: Outcome; reason: string }>;
+export type WaitReason = 'quota' | 'connection';
+
+export type JobTools = Readonly<{
+  /** The key of the target's project in SonarQube. */
+  project: string;
+  /** The fast tests, run for every planted bug. */
+  testCommand: readonly string[];
+  /** The full check, run once for each proof. */
+  checkCommand: readonly string[];
+  nightDir: string;
+  gateWaitMinutes: number;
+  pollMs?: number;
+  ledger: Ledger;
+  log: Log;
+  house: House;
+  coder: Coder;
+  github: GitHub;
+  sonar: SonarClient;
+  thinkers: Thinkers;
+  mailbox: FileAgentMailboxStore;
+  /** Fires at clock-out. The step under way is finished, and no other one starts. */
+  stop: AbortSignal;
+  /** Returns when it is time to try again. Throws `ShiftOver` when the shift ends first. */
+  wait(why: WaitReason, tries: number, detail: string): Promise<void>;
+}>;
+
+/** The shift ended before the job did. Everything the job needs to go on is in the ledger. */
+export class ShiftOver extends Error {
+  override readonly name = 'ShiftOver';
+
+  constructor() {
+    super('The shift is over.');
+  }
+}
+
+/** Something the job needs is out of reach for now, which says nothing about the job. */
+class OutOfReach extends Error {
+  override readonly name = 'OutOfReach';
+  readonly why: WaitReason;
+
+  constructor(why: WaitReason, detail: string) {
+    super(detail);
+    this.why = why;
+  }
+}
+
+type StepName = 'case' | 'fit' | 'prove' | 'renovate' | 'prove-again' | 'open' | 'gate' | 'merge' | 'close';
+type Step = Readonly<{ name: StepName; role: Role }>;
+export type StepPlace = Readonly<{ step: string; number: number; of: number }>;
+
+const STEPS: readonly Step[] = [
+  { name: 'case', role: 'burglar' },
+  { name: 'fit', role: 'locksmith' },
+  { name: 'prove', role: 'burglar' },
+  { name: 'renovate', role: 'renovator' },
+  { name: 'prove-again', role: 'burglar' },
+  { name: 'open', role: 'inspector' },
+  { name: 'gate', role: 'inspector' },
+  { name: 'merge', role: 'inspector' },
+  { name: 'close', role: 'crew' },
+];
+const ONLY_WITH_ISSUE: ReadonlySet<StepName> = new Set(['renovate', 'prove-again']);
+
+const TRIES = 3;
+const CHECK_LIMIT_MINUTES = 10;
+const BUGS_PER_COPY = 4;
+/** The clients stop up to one poll before their limit. */
+const SLICE_IS_OVER = 0.75;
+const OUTPUT_TAIL = 4000;
+const LONGEST_REASON = 500;
+/** A longer function is not quoted whole, because Tirion can open the file. */
+const LONGEST_SOURCE_LINES = 120;
+
+/** How git and npm word a lost connection. The clients of GitHub and SonarQube mark their own. */
+const NETWORK_TROUBLE =
+  /could not resolve (?:host|proxy)|name resolution|failed to connect|couldn't connect|connection (?:timed out|reset|refused|closed)|operation timed out|network is (?:unreachable|down)|no route to host|early eof|hung up unexpectedly|returned error: (?:429|5\d\d)|ENOTFOUND|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN/i;
+
+/** Why an error is worth waiting out, or undefined when waiting cannot help. */
+export function whyWait(error: unknown): WaitReason | undefined {
+  if (error instanceof OutOfReach) return error.why;
+  // A SurveyError quotes the output of the target's tests, which can be about a connection of their own.
+  if (!(error instanceof Error) || error instanceof SurveyError) return undefined;
+  const busy = error instanceof SonarError && (error.unreachable || error.status === 429 || (error.status ?? 0) >= 500);
+  const outage = error instanceof GitHubError && error.outage;
+  return busy || outage || NETWORK_TROUBLE.test(error.message) ? 'connection' : undefined;
+}
+
+/** Such as `Catch 4 bugs the tests missed in parse() near line 1208`. */
+export function titleOf({ bugs, issue, ...place }: JobPayload, caught: number = bugs.length): string {
+  const line = issue?.line ?? bugs[0]?.line;
+  const where = `in ${placeName(place)}${line === undefined ? '' : ` near line ${line}`}`;
+  return issue === undefined ? `Catch ${count(caught, 'bug')} the tests missed ${where}` : `Fix ${issue.rule} ${where}`;
+}
+
+export function placeName({ file, function: name }: Readonly<{ file: string; function: string | null }>): string {
+  return name === null || name === '(anonymous)' ? file : `${onOneLine(name).slice(0, 40)}()`;
+}
+
+/** The step where the job goes on: the one that was interrupted, or the one after the last that finished. */
+export function nextStep(job: Job, events: readonly LedgerEvent[]): StepPlace | undefined {
+  const steps = stepsOf(job.payload as JobPayload);
+  const started = events.findLast((event) => event.kind === 'step-started' && event.job === job.id);
+  const last = steps.findIndex(({ name }) => name === (started?.data as { step?: unknown } | undefined)?.step);
+  const index = last !== -1 && hasFinished(steps[last]?.name ?? 'close', job.id, events) ? last + 1 : Math.max(last, 0);
+  const step = steps[index];
+  return step === undefined ? undefined : { step: step.name, number: index + 1, of: steps.length };
+}
+
+/** Runs the target's full check in a copy of `directory`. Returns what is wrong, or undefined when it is green. */
+export async function fullCheck(
+  directory: string,
+  command: readonly string[],
+  nightDir: string,
+): Promise<string | undefined> {
+  const [program = '', ...args] = command;
+  const [copy] = openScratchCopies(directory, 1, proofDirectory(nightDir));
+  // It runs the target's code, so it sees none of the crew's environment.
+  const sandbox = new LocalSandbox({ mode: 'local', root: copy?.directory ?? '', inheritEnv: false });
+  try {
+    const run = await new CommandSubagentRunner().run({
+      task: 'Run the full check.',
+      sandbox,
+      profile: createShellSubagentProfile({
+        id: 'full-check',
+        name: "The target's full check",
+        command: program,
+        args,
+        timeoutMs: CHECK_LIMIT_MINUTES * 60_000,
+      }),
+    });
+    if (run.status === 'succeeded') return undefined;
+    const problem = run.timedOut ? `did not finish in ${CHECK_LIMIT_MINUTES} minutes` : `failed with exit code ${run.exitCode}`;
+    const output = `${run.stdout}\n${run.stderr}`.trim().slice(-OUTPUT_TAIL);
+    return `The full check (${command.join(' ')}) ${problem}. The end of its output:\n${output}`;
+  } finally {
+    await sandbox.dispose();
+    closeScratchCopies(proofDirectory(nightDir));
+  }
+}
+
+/** Runs the job, or continues it after its last checkpoint. Undefined when the shift ended before the job did. */
+export async function runJob(job: Job, tools: JobTools): Promise<Ending | undefined> {
+  return new JobRun(job, tools).run();
+}
+
+type Proof = Readonly<{
+  green: boolean;
+  caught: readonly string[];
+  stillOpen: readonly string[];
+  /** Set when the proof failed. */
+  problem: string | undefined;
+}>;
+
+/** What the job knows between two steps, and between two tries inside a step. Saved after every change. */
+type Progress = {
+  /** From 1. It goes up when Tirion has to try again. */
+  attempt: number;
+  /** The bugs as they are in today's code, under the keys of the survey. */
+  bugs: WayIn[];
+  /** Bugs in the function of a `renovate` job that the tests miss and nobody called harmless. */
+  open: WayIn[];
+  issue?: SonarIssue;
+  /** The Locksmith's one file. */
+  alarm?: string;
+  /** The latest try whose changes are in the workbench. */
+  worked?: number;
+  /** The latest try that passed its proof and is committed. */
+  proven?: number;
+  /** What went wrong with the try before this one. */
+  findings?: string;
+  /** Why Tirion stopped before it was done, when it did. */
+  stoppedBecause?: string | undefined;
+  claims: Record<string, Pick<BugVerdict, 'test' | 'harmless'>>;
+  caught: string[];
+  harmless: string[];
+  published?: { attempt: number; number: number; url: string; head: string };
+  passed?: { gate: CommitGate; checks: CommitChecks };
+  ending?: Ending;
+};
+
+/** A row of the ledger's `checkpoints` holds one of the two. */
+type Saved = Readonly<{ workflow?: AgentWorkflowCheckpoint; progress?: Progress }>;
+
+class JobRun {
+  readonly #job: Job;
+  readonly #payload: JobPayload;
+  readonly #tools: JobTools;
+  readonly #worker: WorkerRole;
+  readonly #progress: Progress;
+  #lastCheckpoint: AgentWorkflowCheckpoint | undefined;
+  #sequence: number;
+
+  constructor(job: Job, tools: JobTools) {
+    this.#job = job;
+    this.#payload = job.payload as JobPayload;
+    this.#tools = tools;
+    this.#worker = this.#payload.issue === undefined ? 'locksmith' : 'renovator';
+    const rows = tools.ledger.checkpoints(job.id);
+    const saved = rows.map((row) => row.body as Saved);
+    this.#sequence = (rows.at(-1)?.sequence ?? 0) + 1;
+    this.#lastCheckpoint = saved.findLast((entry) => entry.workflow !== undefined)?.workflow;
+    this.#progress = saved.findLast((entry) => entry.progress !== undefined)?.progress ?? {
+      attempt: 1,
+      bugs: [],
+      open: [],
+      claims: {},
+      caught: [],
+      harmless: [],
+    };
+  }
+
+  async run(): Promise<Ending | undefined> {
+    await this.#start();
+    if (!this.#hasFinished('close')) await this.#runWorkflow();
+    const { ending } = this.#progress;
+    if (ending === undefined || !this.#hasFinished('close')) return undefined;
+    this.#finish(ending);
+    return ending;
+  }
+
+  async #start(): Promise<void> {
+    const { id, kind, title } = this.#job;
+    const { file, function: name, bugs, issue } = this.#payload;
+    const { ledger, mailbox } = this.#tools;
+    ledger.updateJob(id, { state: 'running' });
+    if (!this.#hasLogged('job-started')) {
+      const holes = issue === undefined ? bugs.map((bug) => bug.key) : [];
+      const data = { jobKind: kind, title, file, function: name, holes, ...(issue === undefined ? {} : { issue }) };
+      this.#log('crew', `takes a job: ${title}`, 'job-started', data);
+    }
+    if ((await mailbox.getSession(id)) !== undefined) return;
+    await mailbox.saveSession({
+      id,
+      objective: title,
+      participants: [
+        { role: 'main', endpoint: mailboxName('burglar') },
+        { role: 'worker', endpoint: mailboxName(this.#worker) },
+        // In a `renovate` job the Locksmith vouches for the alarms.
+        ...(this.#worker === 'locksmith' ? [] : [{ role: 'worker' as const, endpoint: mailboxName('locksmith') }]),
+        { role: 'reviewer', endpoint: mailboxName('inspector') },
+      ],
+    });
+  }
+
+  /** The event goes first: once the ledger calls the job finished, no crew looks at it again. */
+  #finish({ outcome, reason }: Ending): void {
+    if (!this.#hasLogged('job-finished')) {
+      this.#log('crew', `${this.#job.title}: ${outcome}. ${reason}`, 'job-finished', { outcome, reason });
+    }
+    this.#tools.ledger.updateJob(this.#job.id, { state: 'finished', outcome, reason });
+  }
+
+  async #runWorkflow(): Promise<void> {
+    const steps = stepsOf(this.#payload);
+    let failure: unknown;
+    const tools = steps.map((step, index) =>
+      tool({
+        name: step.name,
+        description: `The step ${step.name} of a job, done by the ${step.role}.`,
+        inputSchema: { job: 'string' },
+        execute: async () => {
+          try {
+            await this.#runStep(step, { step: step.name, number: index + 1, of: steps.length });
+          } catch (error) {
+            // Omega keeps only the message.
+            failure = error;
+            throw error;
+          }
+          return { step: step.name };
+        },
+      }),
+    );
+    const { workflow } = defineWorkflow({
+      name: `inside-job-${this.#job.kind}`,
+      steps: [
+        inputStep(),
+        ...tools.map((step) => toolStep(step.name, step, { arguments: { job: '{{input.job}}' } })),
+        outputStep('final'),
+      ],
+    });
+    const runner = new AgentWorkflowRunner({
+      runtime: createOmega({ tools }).runtime,
+      agents: [],
+      onEvent: ({ kind, checkpoint }) => {
+        if (kind === 'workflow.checkpointed' && checkpoint !== undefined) this.#store({ workflow: checkpoint });
+      },
+    });
+    const input = { input: { job: this.#job.id }, drain: this.#tools.stop };
+    const checkpoint = this.#lastCheckpoint;
+    const { status } = await (checkpoint === undefined
+      ? runner.run(workflow, input)
+      : runner.resume(workflow, input, { checkpoint }));
+    if (status === 'failed' && !(failure instanceof ShiftOver)) {
+      throw failure ?? new Error(`The workflow of ${this.#job.id} failed.`);
+    }
+  }
+
+  async #runStep({ name, role }: Step, place: StepPlace): Promise<void> {
+    // The crew can die after a step has finished and before its checkpoint is saved.
+    if (this.#hasFinished(name)) return;
+    const decided = this.#progress.ending !== undefined && name !== 'close';
+    // A step that decided the ending just before the crew died has done its work, but nothing says so yet.
+    if (decided && !this.#hasLogged('step-started', (data) => data['step'] === name)) return;
+    const position = `step ${place.number} of ${place.of}, ${name}`;
+    this.#log(role, `starts ${position}`, 'step-started', place);
+    const started = performance.now();
+    if (!decided) await this.#patiently(name);
+    this.#log(role, `finished ${position}`, 'step-finished', { ...place, ms: performance.now() - started });
+  }
+
+  /** Waits out a spent quota and a lost connection. Any other error sends the job to the human. */
+  async #patiently(name: StepName): Promise<void> {
+    for (let tries = 0; ; tries += 1) {
+      try {
+        await this.#perform(name);
+        return;
+      } catch (error) {
+        if (error instanceof ShiftOver) throw error;
+        const why = whyWait(error);
+        if (why === undefined) {
+          this.#giveUp(name, error);
+          return;
+        }
+        await this.#tools.wait(why, tries, messageOf(error));
+      }
+    }
+  }
+
+  #giveUp(name: StepName, error: unknown): void {
+    const reason = `The step ${name} could not go on: ${messageOf(error)}`;
+    this.#log('crew', reason, 'note', {});
+    if (this.#progress.ending === undefined) this.#end('needs-human', reason);
+  }
+
+  #perform(name: StepName): Promise<void> {
+    const renovating = this.#payload.issue !== undefined;
+    switch (name) {
+      case 'case':
+        return this.#confirmHoles();
+      case 'fit':
+        return renovating ? this.#vouchForAlarms() : this.#work();
+      case 'prove':
+        return renovating ? this.#proveBefore() : this.#workUntilProven();
+      case 'renovate':
+        return this.#work();
+      case 'prove-again':
+        return this.#workUntilProven();
+      case 'open':
+        return this.#publish();
+      case 'gate':
+        return this.#passTheGate();
+      case 'merge':
+        return this.#merge();
+      case 'close':
+        return this.#close();
+    }
+  }
+
+  /** Plants every bug of the job in today's code, which may have changed since the survey. */
+  async #confirmHoles(): Promise<void> {
+    const { bugs, issue, harmless } = this.#payload;
+    const bench = await this.#workbench();
+    if (issue !== undefined) {
+      const current = await this.#currentIssue(issue);
+      if (current === undefined) return this.#end('harmless', 'SonarQube no longer reports this issue, so nothing was changed.');
+      this.#progress.issue = current;
+    }
+    const found = this.#findBugs(bench, bugs);
+    const missed = await this.#plant(bench, found);
+    const caught = found.filter((bug) => !missed.has(bug.key));
+    const open = found.filter((bug) => missed.has(bug.key));
+    if (issue === undefined) {
+      this.#progress.bugs = open;
+      for (const bug of caught) this.#note(`${describe(bug)} is caught by now, so it needs no alarm`, bug.key);
+      if (open.length === 0) {
+        const gone = count(bugs.length - found.length, 'bug');
+        return this.#end('harmless', `Nothing is left to wire: ${caught.length} caught by now, ${gone} not found again.`);
+      }
+      await this.#handOff('burglar', 'locksmith', `${count(open.length, 'bug')} got past the tests in ${this.#place()}.`);
+    } else {
+      const known = new Set([...harmless, ...this.#keysCalledHarmless()]);
+      this.#progress.bugs = caught;
+      this.#progress.harmless = open.filter((bug) => known.has(bug.key)).map((bug) => bug.key);
+      this.#progress.open = open.filter((bug) => !known.has(bug.key));
+      const score = `${caught.length} of ${count(found.length, 'bug')}`;
+      await this.#handOff('burglar', 'locksmith', `The tests catch ${score} in ${this.#place()}.`);
+    }
+    this.#save();
+  }
+
+  /** The issue as SonarQube reports it now. An earlier renovation can have solved or moved it. */
+  async #currentIssue(issue: SonarIssue): Promise<SonarIssue | undefined> {
+    const issues = await this.#tools.sonar.openIssues(this.#tools.project);
+    const current = issues.find(({ key }) => key === issue.key);
+    return current === undefined ? undefined : { ...issue, line: current.line ?? undefined };
+  }
+
+  #findBugs(bench: Workbench, bugs: readonly WayIn[]): WayIn[] {
+    const text = this.#sourceIn(bench);
+    if (hashText(text) === this.#payload.fileHash) return [...bugs];
+    return bugs.flatMap((bug) => {
+      const again = findAgain(bug, text, '');
+      if (again !== undefined) return [{ ...again, key: bug.key }];
+      this.#note(`${describe(bug)} cannot be found in today's code, so it is dropped`, bug.key);
+      return [];
+    });
+  }
+
+  /** Nobody may renovate a function in which a mistake could go unnoticed. */
+  async #vouchForAlarms(): Promise<void> {
+    await this.#receive('locksmith');
+    const { open, bugs } = this.#progress;
+    if (open.length > 0) {
+      const list = open.map(describe).join('; ');
+      return this.#end('needs-human', `No renovation in ${this.#place()}: the tests still miss ${count(open.length, 'bug')} there: ${list}`);
+    }
+    if (bugs.length === 0) {
+      return this.#end('needs-human', `No renovation in ${this.#place()}: no bug is caught there, so nothing would notice a mistake.`);
+    }
+    await this.#handOff('locksmith', 'burglar', `Every alarm in ${this.#place()} is in place, so there is nothing to wire.`);
+  }
+
+  /** Makes sure that a red check later on is the Renovator's doing. */
+  async #proveBefore(): Promise<void> {
+    await this.#receive('burglar');
+    const { bugs, harmless } = this.#progress;
+    const red = await this.#fullCheck(await this.#workbench());
+    const caught = red === undefined ? bugs.map((bug) => bug.key) : [];
+    this.#logProof({ green: red === undefined, caught, stillOpen: harmless, problem: red });
+    if (red !== undefined) return this.#end('needs-human', `The target was not green before the renovation. ${red}`);
+    await this.#handOff('burglar', 'renovator', `The check is green and ${count(bugs.length, 'bug')} set off an alarm.`);
+  }
+
+  /** Lets Tirion work until its changes stay within the allowed paths. */
+  async #work(): Promise<void> {
+    const progress = this.#progress;
+    while (progress.ending === undefined && progress.worked !== progress.attempt) {
+      await this.#receive(this.#worker);
+      const bench = await this.#workbench();
+      progress.alarm ??= this.#worker === 'locksmith' ? await alarmFile(bench, this.#alarmName()) : undefined;
+      const { verdicts, reason } = await this.#askTirion(bench);
+      for (const { bug, test, harmless } of verdicts) {
+        const key = progress.bugs[bug - 1]?.key;
+        if (key !== undefined && this.#worker === 'locksmith') progress.claims[key] = { test, harmless };
+      }
+      progress.stoppedBecause = reason;
+      const refused = await this.#refusedPaths(bench);
+      if (refused.length === 0) {
+        progress.worked = progress.attempt;
+        await this.#handOff(this.#worker, 'burglar', `Try ${progress.attempt} is in the workbench, ready to be tested.`);
+        this.#save();
+      } else {
+        await this.#throwAway(refused);
+      }
+    }
+  }
+
+  async #askTirion(bench: Workbench): Promise<WorkerResult> {
+    const { attempt } = this.#progress;
+    const result = await this.#tools.coder.work({ workbench: bench, role: this.#worker, task: await this.#task(bench) });
+    const { outcome, sessionId, durationMs, sessionCostUsd, reason } = result;
+    this.#log(this.#worker, `Tirion worked ${Math.round(durationMs / 1000)} s on try ${attempt}: ${outcome}`, 'tirion', {
+      session: sessionId,
+      result: outcome,
+      ms: durationMs,
+      costUsd: sessionCostUsd ?? null,
+      attempt,
+    });
+    if (outcome === 'out-of-quota') throw new OutOfReach('quota', reason ?? 'Tirion is out of quota.');
+    if (outcome === 'connection-lost') throw new OutOfReach('connection', reason ?? 'Tirion lost its connection.');
+    return result;
+  }
+
+  async #task(bench: Workbench): Promise<string> {
+    const { bugs, alarm, issue, findings } = this.#progress;
+    const text = this.#sourceIn(bench);
+    const node = await supportedNode(bench);
+    const earlier = findings === undefined ? {} : { findings };
+    if (issue === undefined) {
+      return locksmithTask(bugs.map((bug) => holeOf(bug, text)), { file: alarm ?? '', node, ...earlier });
+    }
+    const { file, function: name } = this.#payload;
+    const place = functionNow(file, text, name, issue.line);
+    const source = place === undefined ? text : linesOf(text, place.startLine, place.endLine);
+    return renovatorTask(issue, { function: name, source, node, ...earlier });
+  }
+
+  async #refusedPaths(bench: Workbench): Promise<string[]> {
+    const found = await changes(bench);
+    const { alarm } = this.#progress;
+    return alarm === undefined ? enforce(found, [this.#payload.file]) : enforce(found, [alarm], { newFilesOnly: true });
+  }
+
+  async #throwAway(refused: readonly string[]): Promise<void> {
+    const why = `The ${this.#worker} may only change ${this.#progress.alarm ?? this.#payload.file}.`;
+    this.#log('crew', `threw away a change to ${refused.join(', ')}. ${why}`, 'rejected', { why, paths: refused });
+    // Reopened at its last commit, a workbench has none of the uncommitted changes.
+    await this.#tools.house.closeWorkbench(this.#job.id);
+    await this.#review('paths', `These files were changed and must stay as they are: ${refused.join(', ')}. ${why}`);
+  }
+
+  async #workUntilProven(): Promise<void> {
+    const progress = this.#progress;
+    while (progress.ending === undefined && progress.proven !== progress.attempt) {
+      await this.#work();
+      if (progress.ending !== undefined) return;
+      await this.#receive('burglar');
+      const bench = await this.#workbench();
+      const proof = await (this.#worker === 'locksmith' ? this.#proveAlarms(bench) : this.#proveRenovation(bench));
+      this.#logProof(proof);
+      if (proof.problem === undefined) await this.#accept(bench, proof);
+      else await this.#review('proof', this.#withReason(proof.problem));
+    }
+  }
+
+  /** A stopped or failed run may still have left good work, so only the proof decides. */
+  #withReason(problem: string): string {
+    const { stoppedBecause } = this.#progress;
+    return stoppedBecause === undefined ? problem : `${problem}\nTirion did not finish that try: ${stoppedBecause}`;
+  }
+
+  async #proveAlarms(bench: Workbench): Promise<Proof> {
+    const { bugs, claims } = this.#progress;
+    const tried = await this.#test(bench, bugs);
+    if ('red' in tried) return { green: false, caught: [], stillOpen: [], problem: tried.red };
+    const open = bugs.filter((bug) => tried.missed.has(bug.key));
+    const unexplained = open.filter((bug) => !claims[bug.key]?.harmless);
+    const problems = unexplained.map((bug) => {
+      const claimed = claims[bug.key]?.test ?? null;
+      const claim = claimed === null ? 'no reason was given why it would be harmless' : `"${claimed}" does not catch it`;
+      return `Bug ${bugs.indexOf(bug) + 1}, ${describe(bug)}, still gets past the tests, and ${claim}.`;
+    });
+    return {
+      green: true,
+      caught: bugs.filter((bug) => !tried.missed.has(bug.key)).map((bug) => bug.key),
+      stillOpen: open.map((bug) => bug.key),
+      problem: problems.length === 0 ? undefined : problems.join('\n'),
+    };
+  }
+
+  /** The renovation may have moved the code, so every bug that was caught before is looked for again. */
+  async #proveRenovation(bench: Workbench): Promise<Proof> {
+    const nothing = { green: false, caught: [], stillOpen: [] };
+    if ((await changes(bench)).length === 0) return { ...nothing, problem: 'No file was changed.' };
+    const red = await this.#fullCheck(bench);
+    if (red !== undefined) return { ...nothing, problem: red };
+
+    const { bugs } = this.#progress;
+    const text = this.#sourceIn(bench);
+    const found = bugs.flatMap((bug) => {
+      const again = findAgain(bug, text, '');
+      return again === undefined ? [] : [{ ...again, key: bug.key }];
+    });
+    this.#note(`${found.length} of ${count(bugs.length, 'bug')} can be planted again in the new code`);
+    if (found.length === 0) {
+      return { ...nothing, green: true, problem: 'None of the bugs that were caught before can be planted in the new code, so nothing shows that the alarms still work. Make a smaller change.' };
+    }
+    const missed = await this.#plant(bench, found);
+    const silent = found.filter((bug) => missed.has(bug.key));
+    const list = silent.map(describe).join('; ');
+    return {
+      green: true,
+      caught: found.filter((bug) => !missed.has(bug.key)).map((bug) => bug.key),
+      stillOpen: silent.map((bug) => bug.key),
+      problem: silent.length === 0 ? undefined : `The tests caught these bugs before the change and miss them now: ${list}`,
+    };
+  }
+
+  /** The full check once on the real code, then the fast tests on each bug. */
+  async #test(bench: Workbench, bugs: readonly WayIn[]): Promise<{ red: string } | { missed: Set<string> }> {
+    const red = await this.#fullCheck(bench);
+    if (red !== undefined) return { red };
+    try {
+      return { missed: await this.#plant(bench, bugs) };
+    } catch (error) {
+      if (error instanceof SurveyError) return { red: error.message };
+      throw error;
+    }
+  }
+
+  #fullCheck(bench: Workbench): Promise<string | undefined> {
+    return fullCheck(bench.path, this.#tools.checkCommand, this.#tools.nightDir);
+  }
+
+  /** Plants the bugs one at a time in copies of the workbench, and returns the keys of those the tests missed. */
+  async #plant(bench: Workbench, bugs: readonly WayIn[]): Promise<Set<string>> {
+    const { nightDir, testCommand } = this.#tools;
+    const wanted = Math.max(1, Math.ceil(bugs.length / BUGS_PER_COPY));
+    const copies = openScratchCopies(bench.path, Math.min(defaultCopyCount(), wanted), proofDirectory(nightDir));
+    try {
+      const shares = copies.map((copy, index) =>
+        confirm(copy, bugs.filter((_, position) => position % copies.length === index), { testCommand }),
+      );
+      // The copies are removed below, so every share has to end first, even when one fails.
+      await Promise.allSettled(shares);
+      const confirmations = (await Promise.all(shares)).flat();
+      return new Set(confirmations.filter(({ verdict }) => verdict === 'got-away').map(({ key }) => key));
+    } finally {
+      closeScratchCopies(proofDirectory(nightDir));
+    }
+  }
+
+  async #accept(bench: Workbench, { caught, stillOpen }: Proof): Promise<void> {
+    const progress = this.#progress;
+    progress.caught = [...caught];
+    if (this.#worker === 'locksmith') {
+      progress.harmless = [...stillOpen];
+      for (const key of stillOpen) this.#recordHarmless(key);
+      if (caught.length === 0) {
+        return this.#end('harmless', `Tirion gave a reason why ${count(stillOpen.length, 'bug')} cannot change anything. Please confirm.`);
+      }
+    }
+    await commit(bench, this.#commitMessage());
+    progress.proven = progress.attempt;
+    await this.#handOff('burglar', 'inspector', `${this.#score()}, and the check is green.`);
+    this.#save();
+  }
+
+  #recordHarmless(key: string): void {
+    if (this.#hasLogged('harmless', (data) => data['key'] === key)) return;
+    const bug = this.#progress.bugs.find((candidate) => candidate.key === key);
+    const reason = this.#progress.claims[key]?.harmless ?? '';
+    const what = bug === undefined ? key : describe(bug);
+    this.#log('locksmith', `calls ${what} harmless: ${reason}`, 'harmless', { key, reason });
+  }
+
+  #logProof({ green, caught, stillOpen, problem }: Proof): void {
+    const { attempt, claims } = this.#progress;
+    const names = caught.flatMap((key) => (claims[key]?.test ? [[key, claims[key].test] as const] : []));
+    const result = `${caught.length} caught, ${stillOpen.length} still open`;
+    const message = green ? `the real code is green; ${result}` : `the real code is red: ${problem ?? ''}`;
+    this.#log('burglar', message.slice(0, LONGEST_REASON), 'proof', {
+      green,
+      caught,
+      stillOpen,
+      caughtBy: Object.fromEntries(names),
+      attempt,
+    });
+  }
+
+  /** Lets the Inspector read what went wrong. Its note goes back to Tirion, or to the human after the last try. */
+  async #review(what: Failure['what'], findings: string): Promise<void> {
+    const progress = this.#progress;
+    const { attempt } = progress;
+    const { action, note, source } = await this.#tools.thinkers.reviewFailure({ job: this.#job.id, attempt, what, findings });
+    const next = action === 'retry' && attempt < TRIES ? 'back to Tirion' : 'to the human';
+    this.#log('inspector', `try ${attempt} did not pass (${what}); it goes ${next}`, 'note', { attempt, what, findings, source });
+    if (next === 'to the human') return this.#end('needs-human', `Stopped after ${count(attempt, 'try', 'tries')}: ${note}`);
+    progress.attempt = attempt + 1;
+    progress.findings = note;
+    await this.#handOff('inspector', this.#worker, note);
+    this.#save();
+    if (this.#tools.stop.aborted) throw new ShiftOver();
+  }
+
+  async #publish(): Promise<void> {
+    const { attempt, published } = this.#progress;
+    if (published?.attempt === attempt) return;
+    await this.#receive('inspector');
+    const { github, ledger } = this.#tools;
+    const bench = await this.#workbench();
+    const head = await github.pushBranch(bench.path, bench.branch);
+    const { number, url } = await github.ensurePullRequest({
+      branch: bench.branch,
+      title: titleOf(this.#payload, this.#progress.caught.length),
+      body: this.#pullRequestBody(),
+    });
+    await github.postProof(head, this.#score());
+    ledger.updateJob(this.#job.id, { pullRequest: url });
+    if (!this.#hasLogged('pull-request', (data) => data['number'] === number && data['head'] === head)) {
+      const data = { number, url, branch: bench.branch, head };
+      this.#log('inspector', `pull request ${number} is at ${head.slice(0, 9)}: ${url}`, 'pull-request', data);
+    }
+    this.#progress.published = { attempt, number, url, head };
+    this.#save();
+  }
+
+  /** Waits for SonarQube and for GitHub's checks, and sends what they find back to Tirion. */
+  async #passTheGate(): Promise<void> {
+    const progress = this.#progress;
+    while (progress.ending === undefined && progress.passed === undefined) {
+      await this.#workUntilProven();
+      if (progress.ending !== undefined) return;
+      await this.#publish();
+      const { gate, checks } = await this.#verdicts();
+      const failure = await this.#whatFailed(gate, checks);
+      if (failure !== undefined) {
+        await this.#review(failure.what, failure.findings);
+      } else if (gate.status === 'none' || checks.status === 'none') {
+        await this.#noVerdict(gate, checks);
+      } else {
+        progress.passed = { gate, checks };
+        this.#save();
+      }
+    }
+  }
+
+  async #verdicts(): Promise<{ gate: CommitGate; checks: CommitChecks }> {
+    const { sonar, github, project, pollMs } = this.#tools;
+    const { number, head } = this.#pullRequest();
+    const poll = pollMs === undefined ? {} : { pollMs };
+    const gate = await this.#untilDecided((limitMinutes) => sonar.waitForGate(project, number, head, { limitMinutes, ...poll }));
+    const { status, conditions, issues } = gate;
+    const found = count(issues.length, 'issue');
+    this.#log('inspector', `SonarQube's gate for ${head.slice(0, 9)}: ${status}, ${found}`, 'gate', { number, head, status, conditions, issues });
+    const checks = await this.#untilDecided((limitMinutes) => github.waitForChecks(number, head, { limitMinutes, ...poll }));
+    const data = { number, head, status: checks.status, checks: checks.checks };
+    this.#log('inspector', `GitHub's checks for ${head.slice(0, 9)}: ${checks.status}`, 'checks', data);
+    return { gate, checks };
+  }
+
+  /** Waits in slices of a minute, so that the end of the shift does not have to wait for the whole limit. */
+  async #untilDecided<T extends CommitGate | CommitChecks>(ask: (limitMinutes: number) => Promise<T>): Promise<T> {
+    for (let left = this.#tools.gateWaitMinutes; ; left -= 1) {
+      const slice = Math.min(1, left);
+      const asked = performance.now();
+      const answer = await ask(slice);
+      // An answer before the limit is final: waiting longer cannot change it.
+      const early = performance.now() - asked < slice * SLICE_IS_OVER * 60_000;
+      if (answer.status !== 'none' || early) return answer;
+      if (this.#tools.stop.aborted) throw new ShiftOver();
+      if (left <= 1) return answer;
+    }
+  }
+
+  async #whatFailed(gate: CommitGate, checks: CommitChecks): Promise<Pick<Failure, 'what' | 'findings'> | undefined> {
+    const findings = [
+      ...gate.conditions
+        .filter((condition) => gate.status === 'failed' && !condition.passed)
+        .map(({ metric, actual, threshold }) => `SonarQube's gate failed: ${metric} is ${actual}, and the limit is ${threshold}.`),
+      ...gate.issues.map(({ rule, severity, message, file, line }) => `${severity} ${rule} at ${file ?? 'the project'}:${line ?? '-'}: ${message}`),
+    ];
+    for (const check of checks.checks.filter(({ result }) => result === 'failed')) {
+      const log = await this.#tools.github.failedLog(check);
+      findings.push(`GitHub's check "${check.name}" failed.${log === null ? '' : ` The end of its log:\n${log}`}`);
+    }
+    const text = findings.join('\n');
+    if (gate.status === 'failed') return { what: 'gate', findings: text };
+    if (gate.issues.length > 0) return { what: 'issues', findings: text };
+    return checks.status === 'failed' ? { what: 'checks', findings: text } : undefined;
+  }
+
+  /** Both clients sit out an outage until their limit, so ask once more whether that was the reason. */
+  async #noVerdict(gate: CommitGate, checks: CommitChecks): Promise<void> {
+    const { github, sonar, project, gateWaitMinutes } = this.#tools;
+    const { number, head } = this.#pullRequest();
+    try {
+      await github.checkAccess();
+      await sonar.gate(project, { pullRequest: number });
+    } catch (error) {
+      if (whyWait(error) !== undefined) throw error;
+      this.#note(messageOf(error));
+    }
+    const who = gate.status === 'none' ? 'SonarQube gave no verdict' : `GitHub's checks did not pass (merge state ${checks.mergeState})`;
+    this.#end('needs-human', `${who} for ${head.slice(0, 9)} within ${gateWaitMinutes} minutes.`);
+  }
+
+  async #merge(): Promise<void> {
+    const { passed } = this.#progress;
+    if (passed === undefined) throw new Error('There is no passed gate to merge with.');
+    const { number, head } = this.#pullRequest();
+    const mergeCommit = await this.#tools.github.mergeWhenPassed({ pullRequest: number, headCommit: head, ...passed });
+    this.#tools.ledger.updateJob(this.#job.id, { mergeCommit });
+    if (!this.#hasLogged('merged')) {
+      const data = { number, head, commit: mergeCommit };
+      this.#log('inspector', `merged pull request ${number} as ${mergeCommit.slice(0, 9)}`, 'merged', data);
+    }
+    this.#end('merged', `${this.#score()}, and the gate and the checks passed.`);
+  }
+
+  async #close(): Promise<void> {
+    const { ending, published } = this.#progress;
+    if (ending?.outcome === 'needs-human' && published !== undefined) {
+      await this.#tools.github.closeWithReason(published.number, ending.reason);
+    }
+    await this.#tools.house.closeWorkbench(this.#job.id);
+  }
+
+  /** A delivery with a name of its own, so that a step that runs again does not send it twice. */
+  async #handOff(from: Role, to: Role, note: string): Promise<void> {
+    const { ledger, mailbox } = this.#tools;
+    const { id: job } = this.#job;
+    const delivery = `${job}.${this.#progress.attempt}.${from}-${to}`;
+    if ((await mailbox.getDelivery(delivery)) === undefined) {
+      const message = { from: mailboxName(from), to: mailboxName(to), intent: 'delegation' as const, content: note };
+      await mailbox.appendDelivery({ id: delivery, sessionId: job, message });
+    }
+    if (this.#hasLogged('handoff', (data) => data['delivery'] === delivery)) return;
+    ledger.recordHandoff({ job, fromRole: from, toRole: to, note });
+    this.#log(from, `hands over to the ${to}: ${note.slice(0, LONGEST_REASON)}`, 'handoff', { from, to, note, delivery });
+  }
+
+  /** Claims and acknowledges what waits for the role, also when an earlier crew died between the two. */
+  async #receive(role: Role): Promise<void> {
+    const { mailbox } = this.#tools;
+    const sessionId = this.#job.id;
+    const by = mailboxName(role);
+    const waiting = await mailbox.listDeliveries({ sessionId, toId: role, statuses: ['queued', 'claimed'] });
+    for (const delivery of waiting) {
+      const claimed = delivery.status === 'claimed' ? delivery : await mailbox.claimNextDelivery({ sessionId, toId: role }, by);
+      if (claimed !== undefined) await mailbox.acknowledgeDelivery(claimed.id, { by, status: 'handled' });
+    }
+  }
+
+  #pullRequestBody(): string {
+    const { caught, harmless, bugs, claims, issue, alarm } = this.#progress;
+    const [check, tests] = [this.#tools.checkCommand, this.#tools.testCommand].map((words) => inCode(words.join(' ')));
+    const proof = `Proof: ${check} is green on this commit. Then each bug was planted on its own and ${tests} was run: ${this.#score()}.`;
+    if (issue !== undefined) {
+      return [
+        `Fixes one SonarQube issue, ${inCode(issue.rule)}: ${inText(issue.message)}`,
+        '',
+        `Before the change, every bug planted in ${inCode(this.#place())} set off a test, or was called harmless. The same bugs were planted again after it.`,
+        '',
+        proof,
+        '',
+        'Tirion made the change.',
+      ].join('\n');
+    }
+    const rows = bugs
+      .filter((bug) => caught.includes(bug.key))
+      .map((bug) => `| ${changeInCode(bug)} | passed | ${inText(claims[bug.key]?.test ?? alarm ?? '')} |`);
+    const claimed = bugs
+      .filter((bug) => harmless.includes(bug.key))
+      .map((bug) => `- ${changeInCode(bug)}: ${inText(claims[bug.key]?.harmless ?? '')}`);
+    return [
+      `Someone could have made these mistakes in ${inCode(this.#place())} without any test noticing. Not any more.`,
+      '',
+      '| Planted bug | The tests before | Caught now by |',
+      '| --- | --- | --- |',
+      ...rows,
+      '',
+      ...(claimed.length === 0 ? [] : ['Tirion says that these bugs change nothing. Please confirm:', ...claimed, '']),
+      proof,
+      '',
+      'Tirion wrote the tests.',
+    ].join('\n');
+  }
+
+  #commitMessage(): string {
+    const { published, caught } = this.#progress;
+    if (published !== undefined) return `Address the findings on pull request ${published.number}`;
+    const title = titleOf(this.#payload, caught.length);
+    return title.length <= 72 ? title : title.replace(/ in .*$/, '').slice(0, 72);
+  }
+
+  /** Such as `3 of 4 planted bugs caught, 1 called harmless`. */
+  #score(): string {
+    const { caught, harmless } = this.#progress;
+    const claimed = this.#worker === 'locksmith' ? harmless.length : 0;
+    const ending = claimed === 0 ? '' : `, ${claimed} called harmless`;
+    return `${caught.length} of ${count(caught.length + claimed, 'planted bug')} caught${ending}`;
+  }
+
+  #alarmName(): string {
+    const { function: name, bugs } = this.#payload;
+    const place = (name ?? '').replaceAll(/\W+/g, '-').replaceAll(/^-+|-+$/g, '').slice(0, 40);
+    return `alarm.${place === '' ? 'code' : place}-${bugs[0]?.line ?? 0}`;
+  }
+
+  #workbench(): Promise<Workbench> {
+    return this.#tools.house.openWorkbench(this.#job.id);
+  }
+
+  /** Empty when the file is gone. */
+  #sourceIn(bench: Workbench): string {
+    const path = join(bench.path, this.#payload.file);
+    return existsSync(path) ? readFileSync(path, 'utf8') : '';
+  }
+
+  #pullRequest(): { number: number; head: string } {
+    const { published } = this.#progress;
+    if (published === undefined) throw new Error('There is no pull request yet.');
+    return published;
+  }
+
+  #place(): string {
+    return placeName(this.#payload);
+  }
+
+  #keysCalledHarmless(): string[] {
+    const events = this.#tools.ledger.events().filter((event) => event.kind === 'harmless');
+    return events.map((event) => String((event.data as Record<string, unknown>)['key']));
+  }
+
+  #end(outcome: Outcome, reason: string): void {
+    this.#progress.ending = { outcome, reason: onOneLine(reason).slice(0, LONGEST_REASON) };
+    this.#save();
+  }
+
+  #save(): void {
+    this.#store({ progress: this.#progress });
+  }
+
+  #store(body: Saved): void {
+    this.#tools.ledger.saveCheckpoint({ job: this.#job.id, sequence: this.#sequence, body });
+    this.#sequence += 1;
+  }
+
+  #hasFinished(step: StepName): boolean {
+    return hasFinished(step, this.#job.id, this.#tools.ledger.events());
+  }
+
+  #hasLogged(kind: string, matches: (data: Readonly<Record<string, unknown>>) => boolean = () => true): boolean {
+    const own = this.#tools.ledger.events().filter((event) => event.job === this.#job.id && event.kind === kind);
+    return own.some((event) => matches(event.data as Record<string, unknown>));
+  }
+
+  #note(message: string, key?: string): void {
+    this.#log('burglar', message, 'note', key === undefined ? {} : { key });
+  }
+
+  #log(role: Role, message: string, kind: string, data: Readonly<Record<string, unknown>>): void {
+    this.#tools.log(role, message, { kind, job: this.#job.id, ...data });
+  }
+}
+
+function stepsOf({ issue }: JobPayload): Step[] {
+  return STEPS.filter(({ name }) => issue !== undefined || !ONLY_WITH_ISSUE.has(name));
+}
+
+/** The log is the one record of what has finished, so nothing can disagree with it. */
+function hasFinished(step: StepName, job: string, events: readonly LedgerEvent[]): boolean {
+  return events.some(
+    (event) => event.kind === 'step-finished' && event.job === job && (event.data as { step?: unknown }).step === step,
+  );
+}
+
+function proofDirectory(nightDir: string): string {
+  return resolve(nightDir, 'proof');
+}
+
+function mailboxName(role: Role): { kind: 'agent'; id: Role } {
+  return { kind: 'agent', id: role };
+}
+
+export function hashText(text: string): string {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+function holeOf(bug: WayIn, text: string): Hole {
+  const start = text.lastIndexOf('\n', bug.start - 1) + 1;
+  const newline = text.indexOf('\n', bug.end);
+  const end = newline === -1 ? text.length : newline;
+  const { startLine, endLine } = bug.function ?? { startLine: 1, endLine: Infinity };
+  const whole = endLine - startLine < LONGEST_SOURCE_LINES;
+  const around = LONGEST_SOURCE_LINES / 4;
+  return {
+    file: bug.file,
+    line: bug.line,
+    function: bug.function?.name ?? null,
+    before: text.slice(start, end),
+    after: text.slice(start, bug.start) + bug.replacement + text.slice(bug.end, end),
+    source: whole ? linesOf(text, startLine, endLine) : linesOf(text, Math.max(startLine, bug.line - around), Math.min(endLine, bug.line + around)),
+  };
+}
+
+/** Where the function is in `text`: of two with the same name, the one nearest to `line`. */
+export function functionNow(
+  file: string,
+  text: string,
+  name: string | null,
+  line: number | undefined,
+): FunctionPlace | undefined {
+  try {
+    const places = functionsIn(file, text).filter((place) => place.name === name);
+    const distance = ({ startLine }: FunctionPlace): number => Math.abs(startLine - (line ?? 1));
+    return places.toSorted((a, b) => distance(a) - distance(b))[0];
+  } catch (error) {
+    // An earlier try can have left a file that does not parse.
+    if (error instanceof SurveyError) return undefined;
+    throw error;
+  }
+}
+
+function linesOf(text: string, first: number, last: number): string {
+  return text.split('\n').slice(first - 1, last).join('\n');
+}
+
+function describe(bug: WayIn): string {
+  return `${bug.file}:${bug.line} ${shortCode(bug.original)} became ${shortCode(bug.replacement)}`;
+}
+
+function shortCode(code: string): string {
+  const line = onOneLine(code);
+  return line.length <= 60 ? line : `${line.slice(0, 57)}...`;
+}
+
+function changeInCode(bug: WayIn): string {
+  return `${inCode(`${bug.file}:${bug.line}`)} ${inCode(shortCode(bug.original))} became ${inCode(shortCode(bug.replacement))}`;
+}
+
+/** A code span for a table: a bar would end the cell, and the fence must be longer than any run of backticks inside. */
+function inCode(code: string): string {
+  const longest = Math.max(0, ...(code.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = '`'.repeat(longest + 1);
+  const space = longest === 0 ? '' : ' ';
+  return `${fence}${space}${code.replaceAll('|', String.raw`\|`)}${space}${fence}`;
+}
+
+/** Text from a model or from SonarQube, which must not become markup, a mention or a link to another issue. */
+function inText(text: string): string {
+  return onOneLine(text)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll(/[\\`*_[\]|~]/g, String.raw`\$&`)
+    .replaceAll('@', '&#64;')
+    .replaceAll(/#(?=\d)/g, '&#35;');
+}
+
+function onOneLine(text: string): string {
+  return text.replaceAll(/[\p{Cc}\s]+/gu, ' ').trim();
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function count(number: number, one: string, many = `${one}s`): string {
+  return `${number} ${number === 1 ? one : many}`;
+}
