@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { inspect } from 'node:util';
 import { CONFIG_VARIABLES, ConfigError, loadConfig } from '../src/config.ts';
@@ -31,7 +31,7 @@ test('a flag wins over its variable, and an empty variable counts as unset', (t)
     INSIDE_JOB_REPO: 'someone/picomatch',
     INSIDE_JOB_MODEL: '',
   });
-  assert.equal(config.target, target);
+  assert.equal(config.target, realpathSync(target));
   assert.equal(config.hours, 0.05);
   assert.deepEqual(config.files, ['lib/a.js', 'lib/b.js']);
   assert.equal(config.repo, 'someone/picomatch');
@@ -118,6 +118,27 @@ for (const [variable, values, accepts] of INVALID) {
     }
   });
 }
+
+test('a target must be inside the home, the current or the temporary directory once its links are resolved', (t) => {
+  const directory = realpathSync(temporaryDirectory(t));
+  const target = join(directory, 'target');
+  mkdirSync(target);
+  symlinkSync(target, join(directory, 'link'));
+  symlinkSync('/usr', join(directory, 'way-out'));
+  const targetOf = (path: string): string | undefined => loadConfig(['--target', path], {}).target;
+  const refused = /\(--target\) is not valid.* inside your home directory, the current directory or the temporary directory/;
+  assert.equal(targetOf(join(directory, 'link')), target);
+  assert.equal(targetOf('examples/tiny-house'), realpathSync('examples/tiny-house'));
+  const outside = ['/', '/usr', '/usr/bin', join(directory, 'way-out'), join(directory, 'way-out', 'bin')];
+  for (const path of outside) assert.throws(() => targetOf(path), refused, path);
+
+  const before = process.cwd();
+  t.after(() => process.chdir(before));
+  process.chdir('/');
+  assert.throws(() => targetOf('usr'), refused);
+  process.chdir(directory);
+  assert.equal(targetOf('target'), target);
+});
 
 test('an empty flag, an unknown flag and a stray argument are refused', () => {
   assert.throws(() => loadConfig(['--hours='], {}), /INSIDE_JOB_HOURS \(--hours\)/);
