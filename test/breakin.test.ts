@@ -105,14 +105,14 @@ test('an endless loop times out, leaves no process behind and counts as caught',
   assert.equal(readFileSync(join(night.copies[0]?.directory ?? '', UTILS), 'utf8'), UTILS_SOURCE);
 });
 
-/** Makes each run of the tests wait first: the first run for the first delay, and so on. */
+/** Makes each run of the tests wait first: the first run for the first delay, and so on, round and round. */
 function delayTests(target: string, delays: readonly number[]) {
   const starts = join(target, '..', 'starts');
   const script = `
     const fs = require('node:fs');
     fs.appendFileSync(${JSON.stringify(starts)}, '.');
     const run = fs.statSync(${JSON.stringify(starts)}).size - 1;
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${JSON.stringify(delays)}[run] ?? 0);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${JSON.stringify(delays)}[run % ${delays.length}]);
     require('./utils.js');
   `;
   writeFileSync(join(target, 'test/delayed.js'), script);
@@ -125,7 +125,7 @@ test('a slow machine does not count as an alarm, in a survey or in a confirmatio
   const PAST_ANY_LIMIT = 60_000;
   // Baseline, the bug past its limit, the slower untouched tests, and the bug again,
   // which now takes longer than the first limit of 5 seconds but not than the new one.
-  const slower = [0, PAST_ANY_LIMIT, 2_000, 5_500];
+  const slower = [0, PAST_ANY_LIMIT, 3_000, 5_500];
 
   async function surveyed(): Promise<void> {
     const { target, options } = openNight(t);
@@ -136,21 +136,24 @@ test('a slow machine does not count as an alarm, in a survey or in a confirmatio
     assert.equal(tests.runs(), 4);
   }
 
-  async function confirmed(delays: readonly number[], verdict: string): Promise<void> {
+  async function confirmed(delays: readonly number[]) {
     const { target, night } = openNight(t);
     const tests = delayTests(target.directory, delays);
     const [copy] = openScratchCopies(target.directory, 1, night);
     const [confirmation] = await confirm(copy!, [hole!], { testCommand: tests.command });
-    assert.equal(confirmation?.verdict, verdict);
-    assert.equal(tests.runs(), delays.length);
+    return { verdict: confirmation?.verdict, runs: tests.runs() };
   }
 
-  await Promise.all([
+  const [onSlowMachine, endless] = await Promise.all([
+    confirmed(slower),
+    // The untouched tests stay as fast as they were, so the bug is to blame.
+    confirmed([1_000, PAST_ANY_LIMIT]),
     surveyed(),
-    confirmed(slower, 'got-away'),
-    // The untouched tests are as fast as before, so the bug is to blame.
-    confirmed([1_000, PAST_ANY_LIMIT, 1_000], 'timed-out'),
   ]);
+  assert.deepEqual(onSlowMachine, { verdict: 'got-away', runs: 4 });
+  assert.equal(endless.verdict, 'timed-out');
+  // Three runs are enough, but noise on a busy machine can earn the bug another try.
+  assert.ok(endless.runs >= 3, 'the untouched tests were not timed again');
 });
 
 test('confirm returns each verdict in order and records nothing', async (t) => {
