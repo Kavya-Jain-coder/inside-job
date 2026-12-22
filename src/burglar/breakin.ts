@@ -61,6 +61,8 @@ export type SurveyOptions = Readonly<{
   log: Log;
   /** Stops the survey. The break-ins under way are undone and not recorded. */
   signal?: AbortSignal | undefined;
+  /** Logs the end even when no bug is left to plant, for a survey that was killed just before that line. */
+  logEnd?: boolean;
 }>;
 
 export type SurveyResult = Readonly<{
@@ -268,7 +270,11 @@ export async function confirm(
 export async function survey(waysIn: readonly WayIn[], options: SurveyOptions): Promise<SurveyResult> {
   const { copies, testCommand, ledger, boot, log } = options;
   const waiting = waysIn.filter((wayIn) => !ledger.hasBreakIn(wayIn.key));
-  if (waiting.length === 0) return tally(waysIn, ledger);
+  if (waiting.length === 0) {
+    const known = tally(waysIn, ledger);
+    if (options.logEnd === true) logFinish(known, 0, log);
+    return known;
+  }
 
   const failure = new AbortController();
   const signal = AbortSignal.any(options.signal === undefined ? [failure.signal] : [failure.signal, options.signal]);
@@ -322,6 +328,7 @@ function logFinish({ planted, breakIns }: SurveyResult, ms: number, log: Log): v
     caught,
     gotAway,
     timedOut,
+    missed: breakIns.filter((entry) => entry.verdict === 'got-away').map((entry) => entry.key),
     ms,
   });
 }
