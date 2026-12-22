@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { STAND_IN_GH, emptyGitHub, gitSettings, standInSonar, startSonar } from '../../src/plug/stand-ins.ts';
@@ -261,7 +261,7 @@ export async function buildTown(t: TestContext, script: Script = {}, plan: TownP
   const stateFile = join(directory, 'github.json');
   const launchesFile = join(directory, 'launches.jsonl');
   const readState = (): GitHubState => JSON.parse(readFileSync(stateFile, 'utf8')) as GitHubState;
-  const setScript = (next: Script): void => writeFileSync(join(directory, 'script.json'), JSON.stringify(next));
+  const setScript = (next: Script): void => replaceFile(join(directory, 'script.json'), JSON.stringify(next));
   setScript(script);
   writeFileSync(stateFile, emptyGitHub(repo));
   const sonar = await startSonar(paths.bin);
@@ -274,11 +274,21 @@ export async function buildTown(t: TestContext, script: Script = {}, plan: TownP
     runDir: join(directory, 'runs', '2026-12-22-7'),
     sonarUrl: sonar.url,
     github: readState,
-    setGitHub: (changes) => writeFileSync(stateFile, JSON.stringify({ ...readState(), ...changes })),
+    setGitHub: (changes) => replaceFile(stateFile, JSON.stringify({ ...readState(), ...changes })),
     setScript,
     launches: () => (existsSync(launchesFile) ? readLines(launchesFile) : []),
     merged: (file) => git(paths.remote, 'show', `main:${file}`),
   };
+}
+
+/**
+ * Replaces a file in one step. The stand-ins read these files at any moment, and one that is overwritten in place
+ * is empty for an instant: a stand-in that reads it then dies. The name is not the `.new` that the stand-in `gh` uses.
+ */
+function replaceFile(file: string, text: string): void {
+  const next = `${file}.next`;
+  writeFileSync(next, text);
+  renameSync(next, file);
 }
 
 function readLines(file: string): Launch[] {
