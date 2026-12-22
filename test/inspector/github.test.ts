@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { inspect } from 'node:util';
-import type { Check } from '../../src/inspector/checks.ts';
-import { GitHub, GitHubError } from '../../src/inspector/github.ts';
+import type { Check, CommitChecks } from '../../src/inspector/checks.ts';
+import { GitHub, GitHubError, PROOF_STATUS } from '../../src/inspector/github.ts';
 import type { CommitGate, GateStatus } from '../../src/inspector/sonar.ts';
 import { temporaryDirectory } from '../helpers.ts';
 
@@ -63,6 +63,11 @@ if (state.failWith) fail(state.failWith);
 if (state.outages.length > 0) fail(state.outages.shift());
 if (args[0] === 'api') {
   if (flag('hostname') !== 'github.com') fail('wrong host');
+  if (flag('method') === 'POST') {
+    state.posts.push(args.filter((arg) => arg.startsWith('--raw-field=')).map((arg) => arg.slice(12)).concat(args[1]));
+    save();
+    process.exit(0);
+  }
   process.stdout.write(state.logs[args[1]] ?? fail('Not Found (HTTP 404)'));
   process.exit(0);
 }
@@ -100,6 +105,8 @@ type State = {
   views: Array<Partial<Pull>>;
   /** Messages for the first calls to fail with. */
   outages: string[];
+  /** The fields of every status that was posted, and then its path. */
+  posts: string[][];
   /** Job logs by their path in GitHub's API. */
   logs: Record<string, string>;
   failWith?: string;
@@ -129,7 +136,7 @@ function standInGitHub(t: TestContext, changes: Partial<State> = {}) {
   const gh = join(directory, 'stand-in-gh');
   const stateFile = join(directory, 'stand-in-state.json');
   writeFileSync(gh, STAND_IN_GH, { mode: 0o755 });
-  const nothing = { pulls: [], calls: [], views: [], outages: [], logs: {} };
+  const nothing = { pulls: [], calls: [], views: [], outages: [], posts: [], logs: {} };
   const start: State = { repository: REPOSITORY, head: HEAD_COMMIT, ...nothing, ...changes };
   writeFileSync(stateFile, JSON.stringify(start));
   const state = (): State => JSON.parse(readFileSync(stateFile, 'utf8')) as State;
@@ -145,6 +152,17 @@ function standInGitHub(t: TestContext, changes: Partial<State> = {}) {
 function gateFor(commit: string, status: GateStatus = 'passed', pullRequest = 1): CommitGate {
   return { status, conditions: [], issues: [], pullRequest, commit };
 }
+
+function checksFor(commit: string, status: GateStatus = 'passed', pullRequest = 1): CommitChecks {
+  return { status, checks: [], mergeState: 'CLEAN', pullRequest, commit };
+}
+
+const PASSED = {
+  pullRequest: 1,
+  headCommit: HEAD_COMMIT,
+  gate: gateFor(HEAD_COMMIT),
+  checks: checksFor(HEAD_COMMIT),
+};
 
 function git(directory: string, ...args: string[]): string {
   const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@localhost', '-c', 'commit.gpgsign=false'];
@@ -189,22 +207,27 @@ test("a stranger's pull request from a branch with the same name is not taken fo
 
 test('merging twice gives one merge', async (t) => {
   const { github, count } = standInGitHub(t, { pulls: [openPull()] });
-  const request = { pullRequest: 1, headCommit: HEAD_COMMIT, gate: gateFor(HEAD_COMMIT) };
-  assert.equal(await github.mergeWhenPassed(request), MERGE_COMMIT);
-  assert.equal(await github.mergeWhenPassed(request), MERGE_COMMIT);
+  assert.equal(await github.mergeWhenPassed(PASSED), MERGE_COMMIT);
+  assert.equal(await github.mergeWhenPassed(PASSED), MERGE_COMMIT);
   assert.equal(count('pr merge'), 1);
 });
 
-test('only a passed gate for the same commit and pull request merges', async (t) => {
+test('only a passed gate without issues and passed checks, all for the same commit and pull request, merge', async (t) => {
   const { github, state } = standInGitHub(t, { pulls: [openPull()] });
-  const gates = [
-    gateFor(HEAD_COMMIT, 'none'),
-    gateFor(HEAD_COMMIT, 'failed'),
-    gateFor(OTHER_COMMIT),
-    gateFor(HEAD_COMMIT, 'passed', 2),
+  const issue = { key: 'I', rule: 'r', severity: 'MINOR', message: 'm', file: null, line: null, effort: null };
+  const reasons = [
+    { gate: gateFor(HEAD_COMMIT, 'none') },
+    { gate: gateFor(HEAD_COMMIT, 'failed') },
+    { gate: gateFor(OTHER_COMMIT) },
+    { gate: gateFor(HEAD_COMMIT, 'passed', 2) },
+    { gate: { ...gateFor(HEAD_COMMIT), issues: [issue] } },
+    { checks: checksFor(HEAD_COMMIT, 'none') },
+    { checks: checksFor(HEAD_COMMIT, 'failed') },
+    { checks: checksFor(OTHER_COMMIT) },
+    { checks: checksFor(HEAD_COMMIT, 'passed', 2) },
   ];
-  for (const gate of gates) {
-    const merging = github.mergeWhenPassed({ pullRequest: 1, headCommit: HEAD_COMMIT, gate });
+  for (const reason of reasons) {
+    const merging = github.mergeWhenPassed({ ...PASSED, ...reason });
     await assert.rejects(merging, { name: 'GitHubError', message: /^Refused to merge/ });
   }
   assert.deepEqual(state().calls, []);
@@ -218,7 +241,7 @@ test('a pull request that is closed, has moved on or goes into another branch is
   ];
   for (const [changes, message] of cases) {
     const { github, count } = standInGitHub(t, { pulls: [openPull(changes)] });
-    const merging = github.mergeWhenPassed({ pullRequest: 1, headCommit: HEAD_COMMIT, gate: gateFor(HEAD_COMMIT) });
+    const merging = github.mergeWhenPassed(PASSED);
     await assert.rejects(merging, { name: 'GitHubError', message });
     assert.equal(count('pr merge'), 0);
   }
@@ -280,6 +303,25 @@ test('checks that do not pass before the limit give none', async (t) => {
     assert.equal(status, 'none', inspect(changes));
     assert.equal(checks.length, found);
   }
+});
+
+test("the crew's own status is posted on the commit and never counts as a check", async (t) => {
+  const own = { __typename: 'StatusContext', context: PROOF_STATUS, state: 'SUCCESS', targetUrl: '' };
+  const { github, state } = standInGitHub(t, {
+    pulls: [openPull({ statusCheckRollup: [own], mergeStateStatus: 'CLEAN' })],
+  });
+  await github.postProof(HEAD_COMMIT, `4 of 4 planted bugs caught${'.'.repeat(200)}`);
+  assert.deepEqual(state().posts, [
+    [
+      'state=success',
+      'context=inside-job/proof',
+      `description=4 of 4 planted bugs caught${'.'.repeat(114)}`,
+      `repos/${REPO}/statuses/${HEAD_COMMIT}`,
+    ],
+  ]);
+  const { status, checks } = await github.waitForChecks(1, HEAD_COMMIT, { limitMinutes: 0.0001, pollMs: 1 });
+  assert.equal(status, 'none');
+  assert.deepEqual(checks, []);
 });
 
 test('a failed check fails the commit once the others are done', async (t) => {
@@ -385,8 +427,9 @@ test('any other repository, and one this account cannot write to, are refused be
     const problem = { name: 'GitHubError', message };
     await assert.rejects(github.pushBranch(copy, 'inside-job/one'), problem);
     await assert.rejects(github.ensurePullRequest({ branch: 'inside-job/two', title: 'T', body: 'B' }), problem);
-    const merge = { pullRequest: 1, headCommit: HEAD_COMMIT, gate: gateFor(HEAD_COMMIT) };
-    await assert.rejects(github.mergeWhenPassed(merge), problem);
+    await assert.rejects(github.checkAccess(), problem);
+    await assert.rejects(github.postProof(HEAD_COMMIT, 'Proof.'), problem);
+    await assert.rejects(github.mergeWhenPassed(PASSED), problem);
     await assert.rejects(github.closeWithReason(1, 'No.'), problem);
     assert.deepEqual(new Set(state().calls.map((call) => call.step)), new Set(['repo view']));
     assert.equal(git(remote, 'branch', '--list'), '');

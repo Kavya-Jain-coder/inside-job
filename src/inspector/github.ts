@@ -12,7 +12,12 @@ export type PullRequest = {
 
 export type NewPullRequest = Readonly<{ branch: string; title: string; body: string }>;
 
-export type MergeRequest = Readonly<{ pullRequest: number; headCommit: string; gate: CommitGate }>;
+export type MergeRequest = Readonly<{
+  pullRequest: number;
+  headCommit: string;
+  gate: CommitGate;
+  checks: CommitChecks;
+}>;
 
 export type GitHubOptions = Readonly<{
   /** The `gh` program to run. */
@@ -51,6 +56,10 @@ type RepositoryView = {
 const OUTAGE = /\bHTTP (?:429|5\d\d)\b|error connecting to |\b(?:Get|Post) "https:|rate limit/i;
 const NOT_FOUND = /\bHTTP (?:404|410)\b/;
 const CAN_WRITE = ['WRITE', 'MAINTAIN', 'ADMIN'];
+/** The crew's own word on a commit, shown on its pull request next to SonarQube's. */
+export const PROOF_STATUS = 'inside-job/proof';
+/** GitHub refuses a longer one. */
+const LONGEST_DESCRIPTION = 140;
 const COMMAND_TIMEOUT_MS = 120_000;
 const LARGEST_OUTPUT = 32 * 1024 * 1024;
 const VIEW_FIELDS = 'number,url,state,headRefOid,baseRefName,mergeCommit,comments';
@@ -84,6 +93,11 @@ export class GitHub {
       GH_NO_UPDATE_NOTIFIER: '1',
       GIT_TERMINAL_PROMPT: '0',
     };
+  }
+
+  /** Throws when the repository cannot be reached, is not the configured one, or cannot be written to. */
+  async checkAccess(): Promise<void> {
+    await this.#checkRepository();
   }
 
   /** Pushes the branch from the checkout at `copy`, without force, and returns the commit it pushed. */
@@ -120,10 +134,25 @@ export class GitHub {
     return this.#pullRequest(Number(number));
   }
 
+  /** Marks a pushed commit as proven. GitHub shows only the latest status of a name, so a repeat changes nothing. */
+  async postProof(commit: string, description: string): Promise<void> {
+    await this.#checkRepository();
+    await this.#execute(this.#gh, [
+      'api',
+      `repos/${this.#repo}/statuses/${commit}`,
+      '--hostname=github.com',
+      '--method=POST',
+      '--raw-field=state=success',
+      `--raw-field=context=${PROOF_STATUS}`,
+      `--raw-field=description=${description.slice(0, LONGEST_DESCRIPTION)}`,
+    ]);
+  }
+
   /**
    * Waits, through any outage, until GitHub's checks of exactly `headCommit` are done.
    * `passed` means that none is pending or failed, that there is at least one, and that
-   * GitHub would merge the pull request. `none` must be treated as not passed.
+   * GitHub would merge the pull request. `none` must be treated as not passed. The
+   * crew's own status does not count, because it is there before any test has run.
    */
   async waitForChecks(pullRequest: number, headCommit: string, options: WaitOptions): Promise<CommitChecks> {
     const { limitMinutes, pollMs = 10_000 } = options;
@@ -156,14 +185,17 @@ export class GitHub {
   }
 
   /**
-   * Merges `headCommit` when its own gate passed, and returns the merge commit.
-   * GitHub checks the head again, so a commit pushed in between is not merged.
+   * The one merge rule: the gate passed and lists no issue, and GitHub's checks passed, all for
+   * `headCommit`. Returns the merge commit. GitHub checks the head again, so a commit pushed in
+   * between is not merged.
    */
-  async mergeWhenPassed({ pullRequest, headCommit, gate }: MergeRequest): Promise<string> {
-    const sameCommit = gate.pullRequest === pullRequest && gate.commit === headCommit;
-    if (gate.status !== 'passed' || !sameCommit) {
-      const found = `${gate.status} for ${gate.commit} in pull request ${gate.pullRequest}`;
-      throw new GitHubError(`Refused to merge ${headCommit} in pull request ${pullRequest}: the gate is ${found}.`);
+  async mergeWhenPassed({ pullRequest, headCommit, gate, checks }: MergeRequest): Promise<string> {
+    const refusal =
+      whyNotPassed('the gate is', gate, pullRequest, headCommit) ??
+      (gate.issues.length > 0 ? `the pull request adds ${gate.issues.length} SonarQube issues` : undefined) ??
+      whyNotPassed('the result of the checks is', checks, pullRequest, headCommit);
+    if (refusal !== undefined) {
+      throw new GitHubError(`Refused to merge ${headCommit} in pull request ${pullRequest}: ${refusal}.`);
     }
     const base = await this.#checkRepository();
     const before = await this.#view(pullRequest);
@@ -235,7 +267,10 @@ export class GitHub {
   /** Undefined during an outage. */
   async #checksView(number: number): Promise<ChecksView | undefined> {
     try {
-      return JSON.parse(await this.#run(['pr', 'view', String(number), `--json=${CHECKS_FIELDS}`])) as ChecksView;
+      const output = await this.#run(['pr', 'view', String(number), `--json=${CHECKS_FIELDS}`]);
+      const view = JSON.parse(output) as ChecksView;
+      const others = (view.statusCheckRollup ?? []).filter((entry) => entry.context !== PROOF_STATUS);
+      return { ...view, statusCheckRollup: others };
     } catch (error) {
       if (error instanceof GitHubError && error.outage) return undefined;
       throw error;
@@ -282,6 +317,16 @@ export class GitHub {
     }
     return cleaned;
   }
+}
+
+function whyNotPassed(
+  what: string,
+  { status, commit, pullRequest }: CommitGate | CommitChecks,
+  wantedPullRequest: number,
+  wantedCommit: string,
+): string | undefined {
+  if (status === 'passed' && pullRequest === wantedPullRequest && commit === wantedCommit) return undefined;
+  return `${what} ${status} for ${commit} in pull request ${pullRequest}`;
 }
 
 function whyNotMergeable(view: PullRequestView, headCommit: string, base: string): string | undefined {
