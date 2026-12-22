@@ -75,7 +75,8 @@ test('the survey finds the holes in the poorly tested function and none in the o
     result.breakIns.filter((entry) => entry.verdict === 'got-away').map((entry) => entry.key),
     HOLES.map((hole) => hole.key),
   );
-  assert.deepEqual(ledger.events().map((event) => event.message).toSorted(), [
+  const breakIns = ledger.events().filter((event) => event.kind === 'break-in');
+  assert.deepEqual(breakIns.map((event) => event.message).toSorted(), [
     `got in at ${UTILS}:8`,
     `got in at ${UTILS}:9`,
   ]);
@@ -174,6 +175,29 @@ test('confirm returns each verdict in order and records nothing', async (t) => {
   assert.deepEqual(await confirm(copy, [], options), []);
 });
 
+test('a survey logs its start and its finish, and nothing when all is known', async (t) => {
+  const { ledger, options } = openNight(t);
+  const surveyEvents = () => ledger.events().filter((event) => event.kind.startsWith('survey-'));
+  await survey(WAYS_IN.slice(0, 2), options(1));
+  const before = ledger.events().length;
+  await survey(WAYS_IN, options(1));
+  const events = ledger.events();
+  assert.equal(events[before]?.kind, 'survey-started');
+  assert.equal(events.at(-1)?.kind, 'survey-finished');
+
+  const [started, finished] = surveyEvents().slice(2);
+  assert.ok(started && finished);
+  assert.deepEqual([started.role, finished.role], ['burglar', 'burglar']);
+  assert.deepEqual(started.data, { files: [UTILS], waysIn: 6, alreadyKnown: 2 });
+  const { ms, ...counts } = finished.data as { ms: number };
+  assert.deepEqual(counts, { planted: 6, caught: 4, gotAway: 2, timedOut: 0 });
+  assert.ok(ms > 0);
+
+  await survey(WAYS_IN, options(1));
+  await survey([], options(1));
+  assert.equal(ledger.events().length, events.length);
+});
+
 test('the file is put back byte for byte even when the break-in throws', async (t) => {
   const { target, night } = openNight(t);
   // A byte that is not valid UTF-8 would be lost if the text were written back.
@@ -234,6 +258,7 @@ test('a target whose tests are red is refused with the reason', async (t) => {
   await assert.rejects(survey(WAYS_IN, options(2)), { name: 'SurveyError', message: /fail without any bug.*the roof leaks/s });
   await assert.rejects(survey(WAYS_IN, options(1, ['no-such-program'])), /no-such-program: not found/);
   assert.deepEqual(ledger.breakIns(), []);
+  assert.deepEqual(ledger.events(), [], 'a refused survey was logged as started');
 });
 
 test('code that changed since it was parsed is not broken into', async (t) => {

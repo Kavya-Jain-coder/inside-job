@@ -268,6 +268,8 @@ export async function survey(waysIn: readonly WayIn[], options: SurveyOptions): 
   const failure = new AbortController();
   const signal = AbortSignal.any(options.signal === undefined ? [failure.signal] : [failure.signal, options.signal]);
   const firstBaselineMs = await measureBaseline(copies, testCommand, signal);
+  const started = performance.now();
+  logStart(waysIn, waiting.length, log);
 
   async function work(copy: ScratchCopy): Promise<void> {
     // Each copy keeps its own, so that a new baseline is always compared with the one that set the limit.
@@ -288,7 +290,34 @@ export async function survey(waysIn: readonly WayIn[], options: SurveyOptions): 
   // Every worker must have put its file back before the survey ends, even when one fails.
   await Promise.all(copies.map((copy) => work(copy).catch((error: unknown) => failure.abort(error))));
   signal.throwIfAborted();
-  return tally(waysIn, ledger);
+  const result = tally(waysIn, ledger);
+  logFinish(result, performance.now() - started, log);
+  return result;
+}
+
+function logStart(waysIn: readonly WayIn[], waiting: number, log: Log): void {
+  const files = [...new Set(waysIn.map((wayIn) => wayIn.file))];
+  const alreadyKnown = waysIn.length - waiting;
+  log('burglar', `casing ${files.join(', ')}: ${waysIn.length} ways in, ${alreadyKnown} already known`, {
+    kind: 'survey-started',
+    files,
+    waysIn: waysIn.length,
+    alreadyKnown,
+  });
+}
+
+/** Here `caught` leaves out `timedOut`, so that the three verdicts add up to `planted`. */
+function logFinish({ planted, breakIns }: SurveyResult, ms: number, log: Log): void {
+  const count = (verdict: Verdict): number => breakIns.filter((entry) => entry.verdict === verdict).length;
+  const [caught, gotAway, timedOut] = [count('caught'), count('got-away'), count('timed-out')];
+  log('burglar', `planted ${planted}: ${caught} caught, ${gotAway} got away, ${timedOut} timed out`, {
+    kind: 'survey-finished',
+    planted,
+    caught,
+    gotAway,
+    timedOut,
+    ms,
+  });
 }
 
 function tally(waysIn: readonly WayIn[], ledger: Ledger): SurveyResult {
