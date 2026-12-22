@@ -342,18 +342,25 @@ test('the Locksmith gets every bug as a before and after pair and may write one 
     assert.ok(data.includes(text), text);
   }
   assert.match(instructions, /It is the only file you may write/);
+  assert.match(instructions, /may already hold alarms from earlier jobs\. Add your tests after them in the same style/);
   assert.match(instructions, /Bug 2 of 2/);
   assert.match(instructions, /End your answer with one JSON block/);
   assert.throws(() => locksmithTask([], PLACE), /at least one hole/);
 });
 
-test('the Locksmith hears what went wrong with an earlier try, and that its alarm file is still there', () => {
+test('the Locksmith is told which statement was left out', () => {
+  const skipped = { ...HOLE, before: 'if (a) stop();', after: 'if (a) ;', leftOut: 'stop();' };
+  assert.ok(split(locksmithTask([skipped], PLACE)).data.includes('this statement is left out:\nstop();\n'));
+  assert.ok(!split(locksmithTask([HOLE], PLACE)).data.includes('left out'));
+});
+
+test('the Locksmith hears what went wrong with an earlier try, and that it may change its own lines', () => {
   const first = split(locksmithTask([HOLE], PLACE));
-  assert.doesNotMatch(first.instructions, /An earlier try had this problem|still in place/);
+  assert.doesNotMatch(first.instructions, /An earlier try had this problem|from that try/);
 
   const again = split(locksmithTask([HOLE], { ...PLACE, findings: 'Bug 1 was not caught' }));
   assert.match(again.instructions, /An earlier try had this problem/);
-  assert.match(again.instructions, /still in place, at the path given above\. You may change it/);
+  assert.match(again.instructions, /lines from that try are still in the file, you may change them, but no line of an earlier job/);
   assert.match(again.data, /Bug 1 was not caught/);
   assert.doesNotMatch(again.instructions, /Bug 1 was not caught/);
 });

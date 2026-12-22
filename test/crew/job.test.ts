@@ -9,7 +9,7 @@ import type { WayIn } from '../../src/burglar/breakin.ts';
 import { findWaysIn } from '../../src/burglar/mutate.ts';
 import { hashText, nextStep, runJob, titleOf, whyWait } from '../../src/crew/job.ts';
 import type { JobPayload, JobTools } from '../../src/crew/job.ts';
-import { House } from '../../src/house.ts';
+import { ALARM_COMMENT, House } from '../../src/house.ts';
 import { GitHubError } from '../../src/inspector/github.ts';
 import { SonarError } from '../../src/inspector/sonar.ts';
 import type { Job, Ledger, LedgerEvent } from '../../src/ledger.ts';
@@ -34,7 +34,7 @@ const REPORTED = { key: ISSUE.key, rule: ISSUE.rule, message: ISSUE.message, lin
 const waysIn = findWaysIn(RULES, RULES_SOURCE, 'the suite of the survey');
 const inFunction = (name: string): WayIn[] => waysIn.filter((bug) => bug.function?.name === name);
 /** The bugs that the town's tests miss: two in `isSmall`, and one harmless one on each border of `clamp`. */
-const SMALL_HOLES = inFunction('isSmall');
+const SMALL_HOLES = inFunction('isSmall').filter((bug) => bug.kind !== 'skipped-line');
 const CLAMP_HOLES = inFunction('clamp').filter((bug) => bug.replacement === '<=' || bug.replacement === '>=');
 
 function wire(bugs: readonly WayIn[], name: string | null = 'isSmall'): JobPayload {
@@ -80,7 +80,7 @@ test('a hole becomes a merged test, and every step and handoff is on record', as
   assert.deepEqual(statuses.map(({ commit, context, description }) => [commit, context, description]), [
     [heads[0], 'inside-job/proof', '2 of 2 planted bugs caught'],
   ]);
-  assert.match(town.merged('test/alarm.isSmall-4.js'), /by a stand-in/);
+  assert.match(town.merged('test/alarm.rules.isSmall.js'), /^\/\/ Alarms by Inside Job\. .+\n[\s\S]+by a stand-in/);
   assert.equal(git(town.remote, 'log', '-1', '--format=%B', `${heads[0]}`), pull?.title);
 
   assert.deepEqual(finishedSteps(tools.ledger.events()), WIRE_STEPS);
@@ -220,6 +220,36 @@ test('a change outside the allowed file is thrown away and tried again', async (
   assert.equal((await run())?.outcome, 'merged');
   assert.deepEqual(of('rejected').map(({ paths }) => paths), [[RULES]]);
   assert.equal(town.merged(RULES), RULES_SOURCE.trim());
+});
+
+/** Puts one more test file on the default branch, before the job begins. */
+function addTest(town: Town, file: string, text: string): void {
+  writeFileSync(join(town.target, file), text);
+  git(town.target, 'add', '--all');
+  git(town.target, 'commit', '--quiet', '--message=Add a test');
+  git(town.target, 'push', '--quiet', 'origin', 'main');
+}
+
+const ALARM = 'test/alarm.rules.isSmall.js';
+const EARLIER = `${ALARM_COMMENT}\nconst assert = require('node:assert');\nassert.ok(require('../lib/rules.js').isSmall(1));\n`;
+
+test('a later job adds to the alarm file of its function, and a change to an earlier alarm is thrown away', async (t) => {
+  const { town, of, run } = await openJob(t, wire(SMALL_HOLES), { locksmith: ['weakens', 'good'] });
+  addTest(town, ALARM, EARLIER);
+  assert.equal((await run())?.outcome, 'merged');
+  const why = `The locksmith may only add lines to ${ALARM}.`;
+  assert.deepEqual(of('rejected').map(({ paths, why: reason }) => [paths, reason]), [[[ALARM], why]]);
+  assert.ok(town.launches()[1]?.task.includes(why));
+  const merged = town.merged(ALARM);
+  assert.ok(merged.startsWith(`${EARLIER}// Written on launch 2 by a stand-in`), merged);
+});
+
+test('a file of somebody else with the name of the alarm file is left alone', async (t) => {
+  const { town, run } = await openJob(t, wire(SMALL_HOLES));
+  addTest(town, ALARM, '// Not from the crew.\n');
+  assert.equal((await run())?.outcome, 'merged');
+  assert.equal(town.merged(ALARM), '// Not from the crew.');
+  assert.ok(town.merged('test/alarm.rules.isSmall-2.js').startsWith(ALARM_COMMENT));
 });
 
 test('a hole is found again after its file changed, and one that is gone is dropped', async (t) => {

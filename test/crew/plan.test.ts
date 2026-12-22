@@ -18,7 +18,7 @@ const NIGHT = { id: 'night', holesPerJob: 4 };
 
 /** `isAbove` has one bug for each comparison and number, so `size` decides how many holes it can have. */
 const compare = (name: string, size: number): string =>
-  [`function ${name}(n) {`, ...Array.from({ length: size }, (_, index) => `  if (n === ${index}) go();`), '}'].join('\n');
+  [`function ${name}(n) {`, ...Array.from({ length: size }, (_, index) => `  const is${index} = n === ${index};`), '}'].join('\n');
 
 /** The tests miss every bug, or only those in the functions named. */
 function surveyed(file: string, text: string, missedIn?: readonly string[]): SurveyedFile {
@@ -142,7 +142,7 @@ test('the holes of a function inside another one with an issue are wired once', 
   assert.deepEqual(inShort(jobsInOrder(batch, [], NIGHT)), [
     'wire a.js inner 2',
     'renovate a.js inner',
-    'wire a.js outer 1',
+    'wire a.js outer 2',
     'renovate a.js outer',
   ]);
 });
@@ -155,7 +155,7 @@ test('after a renovation its new holes go first, then the next issue, with the b
   assert.equal(renovation?.later?.length, 1);
 
   // The new `f` got a line, and a helper that the file did not have.
-  const newer = `${compare('helper', 1)}\n${text.replace('if (n === 0) go();', 'if (n === 0) go();\n  if (n === 7) stop();')}`;
+  const newer = `${compare('helper', 1)}\n${text.replace('const is0 = n === 0;', 'const is0 = n === 0;\n  const is7 = n === 7;')}`;
   const all = findWaysIn('a.js', newer, 'suite');
   const waysIn = bugsToLookAt(renovation, all, newer, new Set(['f', 'g']));
   assert.deepEqual([...new Set(waysIn.map((bug) => bug.function?.name))], ['helper', 'f']);

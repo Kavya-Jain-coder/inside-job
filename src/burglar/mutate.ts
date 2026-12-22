@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { parse } from '@babel/parser';
 import type { ParserPlugin } from '@babel/parser';
-import { SurveyError } from './breakin.ts';
+import { LEFT_OUT, SurveyError } from './breakin.ts';
 import type { FunctionPlace, WayIn, WayInKind } from './breakin.ts';
 
 /** The few things this file needs from any syntax node. */
@@ -13,6 +13,8 @@ type Search = Readonly<{
   text: string;
   /** Left parts of string concatenations, such as `a + 1` in `a + 1 + 'px'`. */
   concatenations: Set<SyntaxNode>;
+  /** A `!` or a `return` whose bug would change nothing, or would be the same as another one. */
+  exempt: Set<SyntaxNode>;
   found: Array<Bug & { function: EnclosingFunction }>;
   functions: FunctionPlace[];
 }>;
@@ -61,14 +63,22 @@ const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/;
 export function findWaysIn(file: string, text: string, suiteHash: string): WayIn[] {
   if (/\.d\.[cm]?ts$/.test(file)) return [];
   const fileHash = sha256(text);
-  return searchIn(file, text)
-    .found
-    .toSorted((a, b) => a.start - b.start || a.original.length - b.original.length)
-    .map((bug) => {
-      const end = bug.start + bug.original.length;
-      const key = sha256(JSON.stringify([file, fileHash, bug.start, end, bug.replacement, suiteHash]));
-      return { ...bug, key, file, end, line: lineAt(text, bug.start), column: columnAt(text, bug.start) };
-    });
+  const bugs = searchIn(file, text).found.toSorted(
+    (a, b) => a.start - b.start || a.original.length - b.original.length,
+  );
+  const twins = Map.groupBy(bugs, changeOf);
+  return bugs.map((bug) => {
+    const end = bug.start + bug.original.length;
+    const key = sha256(JSON.stringify([file, fileHash, bug.start, end, bug.replacement, suiteHash]));
+    const alike = twins.get(changeOf(bug)) ?? [bug];
+    const twin = { number: alike.indexOf(bug) + 1, of: alike.length };
+    return { ...bug, key, file, end, line: lineAt(text, bug.start), column: columnAt(text, bug.start), twin };
+  });
+}
+
+/** The same for bugs that change the same code in the same way, in functions of the same name. */
+function changeOf({ function: place, kind, original, replacement }: Bug & Pick<WayIn, 'function'>): string {
+  return JSON.stringify([place?.name, kind, original, replacement]);
 }
 
 /** Every function that has a name, the outer ones first. One without a name counts as part of the one around it. */
@@ -77,25 +87,23 @@ export function functionsIn(file: string, text: string): FunctionPlace[] {
 }
 
 function searchIn(file: string, text: string): Search {
-  const search: Search = { text, concatenations: new Set(), found: [], functions: [] };
+  const search: Search = { text, concatenations: new Set(), exempt: new Set(), found: [], functions: [] };
   visit(parseFile(file, text), null, search);
   return search;
 }
 
 /**
- * Finds the same bug in a newer version of its file. Lines are counted from the
- * start of the function, because code added above it moves them all. The same
- * place in the function is the same bug. Without one, the nearest line wins, and
- * the answer is undefined rather than a guess between two equally good matches.
+ * Finds the same bug in a newer version of its file. While there are as many bugs
+ * like it as before, their order tells them apart, however far the code moved.
+ * Otherwise lines are counted from the start of the function, because code added
+ * above it moves them all. The same place in the function is the same bug. Without
+ * one, the nearest line wins, and the answer is undefined rather than a guess
+ * between two equally good matches.
  */
 export function findAgain(wayIn: WayIn, text: string, suiteHash: string): WayIn | undefined {
-  const matches = findWaysIn(wayIn.file, text, suiteHash).filter(
-    (match) =>
-      match.function?.name === wayIn.function?.name &&
-      match.kind === wayIn.kind &&
-      match.original === wayIn.original &&
-      match.replacement === wayIn.replacement,
-  );
+  const change = changeOf(wayIn);
+  const matches = findWaysIn(wayIn.file, text, suiteHash).filter((match) => changeOf(match) === change);
+  if (matches.length === wayIn.twin?.of) return matches[wayIn.twin.number - 1];
   // Two classes can each have a method of this name, so the nearest function comes first.
   const inFunction = nearest(matches, startOfFunction(wayIn), startOfFunction);
   const left = nearest(inFunction, lineInFunction(wayIn), lineInFunction);
@@ -154,10 +162,44 @@ function visit(node: SyntaxNode, enclosing: EnclosingFunction, search: Search, g
   if (isSkipped(node)) return;
   const inside = FUNCTIONS.has(node.type) ? describeFunction(node, enclosing, search.text, givenName) : enclosing;
   if (inside !== null && inside !== enclosing) search.functions.push(inside);
+  for (const exempt of exemptBelow(node)) search.exempt.add(exempt);
   const bug = bugAt(node, search);
   if (bug !== undefined) search.found.push({ ...bug, function: inside });
   const name = nameGivenBy(node, search.text);
   for (const child of childrenOf(node)) visit(child, inside, search, name);
+}
+
+/** The nodes right below this one that get no bug of their own. */
+function exemptBelow(node: SyntaxNode): SyntaxNode[] {
+  if (FUNCTIONS.has(node.type)) return lastReturns(node['body']);
+  switch (node.type) {
+    // `negated-if` plants the same bug.
+    case 'IfStatement':
+      return [node['test']].filter(isNode);
+    // Nothing reads the value, as in `!function () {}()`.
+    case 'ExpressionStatement':
+      return [node['expression']].filter(isNode);
+    // Either half of `!!x` leaves `!x`.
+    case 'UnaryExpression':
+      return node['operator'] === '!' ? [node['argument']].filter(isNode) : [];
+    default:
+      return [];
+  }
+}
+
+/** Every `return` without a value after which the function would end anyway. */
+function lastReturns(statement: unknown): SyntaxNode[] {
+  if (!isNode(statement)) return [];
+  switch (statement.type) {
+    case 'ReturnStatement':
+      return isNode(statement['argument']) ? [] : [statement];
+    case 'BlockStatement':
+      return lastReturns((statement['body'] as unknown[]).at(-1));
+    case 'IfStatement':
+      return [...lastReturns(statement['consequent']), ...lastReturns(statement['alternate'])];
+    default:
+      return [];
+  }
 }
 
 function isSkipped(node: SyntaxNode): boolean {
@@ -219,9 +261,114 @@ function bugAt(node: SyntaxNode, search: Search): Bug | undefined {
       return addOne(node, text);
     case 'IfStatement':
       return negate(node['test'] as SyntaxNode, text);
+    case 'ConditionalExpression':
+      return swapBranches(node, text);
+    case 'UnaryExpression':
+      return search.exempt.has(node) ? undefined : dropNot(node, text);
+    case 'UpdateExpression':
+      return turnStep(node, text);
+    case 'AssignmentExpression':
+      return node['operator'] === '+=' ? forgetOldValue(node, text) : undefined;
+    case 'ExpressionStatement':
+      return doesSomething(node['expression'], text) ? leaveOut(node, text) : undefined;
+    case 'ReturnStatement':
+      return search.exempt.has(node) ? undefined : leaveOut(node, text);
+    case 'ContinueStatement':
+    case 'BreakStatement':
+      return leaveOut(node, text);
     default:
       return undefined;
   }
+}
+
+function leaveOut(node: SyntaxNode, text: string): Bug {
+  return { kind: 'skipped-line', start: node.start, original: text.slice(node.start, node.end), replacement: LEFT_OUT };
+}
+
+const EXPORTS = /^(?:module\s*\.\s*)?exports(?![\w$])/;
+
+/** A call, an assignment or a step. Without `super()` or its exports a file is broken for everyone, so no test is needed. */
+function doesSomething(expression: unknown, text: string): boolean {
+  if (!isNode(expression)) return false;
+  switch (expression.type) {
+    case 'AwaitExpression':
+      return doesSomething(expression['argument'], text);
+    case 'CallExpression':
+    case 'OptionalCallExpression':
+      return (expression['callee'] as SyntaxNode).type !== 'Super';
+    case 'AssignmentExpression':
+      return !writesExports(expression, text);
+    case 'UpdateExpression':
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** Also true for `parse = module.exports = …`. */
+function writesExports(value: unknown, text: string): boolean {
+  if (!isNode(value) || value.type !== 'AssignmentExpression') return false;
+  const target = value['left'] as SyntaxNode;
+  return EXPORTS.test(text.slice(target.start, target.end)) || writesExports(value['right'], text);
+}
+
+/** Leaves out conditions where another kind turns the condition around, which is the very same bug. */
+function swapBranches(node: SyntaxNode, text: string): Bug | undefined {
+  const test = node['test'] as SyntaxNode;
+  if (isNot(test) || isTurnedBySwap(test)) return undefined;
+  const consequent = node['consequent'] as SyntaxNode;
+  const firstStart = afterSpace(operatorAfter(test, text) + 1, text);
+  const firstEnd = afterBrackets(consequent, text);
+  const secondStart = afterSpace(operatorAfter(consequent, text) + 1, text);
+  const [first, second] = [text.slice(firstStart, firstEnd), text.slice(secondStart, node.end)];
+  if (first === second) return undefined;
+  const replacement = text.slice(node.start, firstStart) + second + text.slice(firstEnd, secondStart) + first;
+  return { kind: 'swapped-branches', start: node.start, original: text.slice(node.start, node.end), replacement };
+}
+
+/** Two characters that would become one word, one operator or a comment. */
+const JOINS_UP = /^(?:[\p{ID_Continue}$]{2}|\+\+|--|\/[/*])$/u;
+
+function dropNot(node: SyntaxNode, text: string): Bug | undefined {
+  if (!isNot(node) || isTurnedBySwap(node)) return undefined;
+  const original = text.slice(node.start, node.end);
+  const rest = original.slice(1).trimStart();
+  // `return!x` must become `return x`.
+  const space = JOINS_UP.test(`${text[node.start - 1] ?? ''}${rest[0] ?? ''}`) ? ' ' : '';
+  return { kind: 'lost-not', start: node.start, original, replacement: `${space}${rest}` };
+}
+
+function turnStep(node: SyntaxNode, text: string): Bug {
+  const original = String(node['operator']);
+  const turned = original === '++' ? '--' : '++';
+  const isPrefix = node['prefix'] === true;
+  const start = isPrefix ? node.start : node.end - original.length;
+  // `a-++b` must become `a- --b`, because `a---b` takes the step on `a`.
+  const replacement = isPrefix && text[start - 1] === turned[0] ? ` ${turned}` : turned;
+  return { kind: 'wrong-step', start, original, replacement };
+}
+
+function forgetOldValue(node: SyntaxNode, text: string): Bug {
+  return { kind: 'wrong-step', start: operatorAfter(node['left'] as SyntaxNode, text), original: '+=', replacement: '=' };
+}
+
+/** Where the operator after this operand starts. Closing brackets, white space and comments can stand between them. */
+function operatorAfter(operand: SyntaxNode, text: string): number {
+  return afterSpace(afterBrackets(operand, text), text);
+}
+
+/** The end of the operand together with the brackets around it, which are not part of its node. */
+function afterBrackets(operand: SyntaxNode, text: string): number {
+  let end = operand.end;
+  for (let next = afterSpace(end, text); text[next] === ')'; next = afterSpace(end, text)) end = next + 1;
+  return end;
+}
+
+function afterSpace(start: number, text: string): number {
+  const space = /(?:\s|\/\*[\s\S]*?\*\/|\/\/.*)*/y;
+  space.lastIndex = start;
+  space.test(text);
+  return space.lastIndex;
 }
 
 function swapOperator(node: SyntaxNode, text: string): Bug | undefined {
@@ -229,11 +376,7 @@ function swapOperator(node: SyntaxNode, text: string): Bug | undefined {
   const operator = Object.hasOwn(OPERATORS, original) ? OPERATORS[original] : undefined;
   if (operator === undefined) return undefined;
   const [kind, swapped] = operator;
-  // Between the two sides there can also be white space, comments and closing brackets.
-  const gap = /(?:[\s)]|\/\*[\s\S]*?\*\/|\/\/.*)*/y;
-  gap.lastIndex = (node['left'] as SyntaxNode).end;
-  gap.test(text);
-  const start = gap.lastIndex;
+  const start = operatorAfter(node['left'] as SyntaxNode, text);
   // `a+-b` must become `a- -b`, because `a--b` does not parse.
   const replacement = kind === 'arithmetic' && text[start + 1] === swapped ? `${swapped} ` : swapped;
   return { kind, start, original, replacement };
@@ -250,10 +393,19 @@ function addOne(node: SyntaxNode, text: string): Bug | undefined {
 
 /** Leaves out conditions where swapping the operator or the literal plants the very same bug. */
 function negate(test: SyntaxNode, text: string): Bug | undefined {
-  const sameAsSwap = test['operator'] === '===' || test['operator'] === '!==' || test.type === 'BooleanLiteral';
-  if (sameAsSwap) return undefined;
+  if (isTurnedBySwap(test)) return undefined;
   const original = text.slice(test.start, test.end);
   return { kind: 'negated-if', start: test.start, original, replacement: `!(${original})` };
+}
+
+function isNot(node: SyntaxNode): boolean {
+  return node.type === 'UnaryExpression' && node['operator'] === '!';
+}
+
+/** True when swapping the operator or the literal turns the whole condition around, as in `!(a === b)`. */
+function isTurnedBySwap(condition: SyntaxNode): boolean {
+  if (isNot(condition)) return isTurnedBySwap(condition['argument'] as SyntaxNode);
+  return condition['operator'] === '===' || condition['operator'] === '!==' || condition.type === 'BooleanLiteral';
 }
 
 /**

@@ -234,25 +234,31 @@ export async function changes(workbench: Workbench): Promise<Change[]> {
 /**
  * Returns the paths that were not allowed to change. A pattern is a file's exact path, or a directory
  * written as `test/` or `test/**`. No pattern can allow a symlink, git's own files, a lockfile or a config file.
- * With `newFilesOnly`, a file that was there at the branch point may not be changed, deleted or renamed either.
+ * With `newFilesOnly`, a file that was there at the branch point may not be changed, deleted or renamed either,
+ * except that the files in `grown` may be changed: those for which `onlyAddsLines` holds.
  */
 export function enforce(
   found: readonly Change[],
   allowed: readonly string[],
-  options: Readonly<{ newFilesOnly?: boolean }> = {},
+  { newFilesOnly = false, grown = [] }: Readonly<{ newFilesOnly?: boolean; grown?: readonly string[] }> = {},
 ): string[] {
   const refused = found.flatMap((change) => {
     const paths = change.from === undefined ? [change.path] : [change.from, change.path];
-    const rightKind = change.type === 'file' && (change.kind === 'added' || options.newFilesOnly !== true);
+    const isNewOrGrown = change.kind === 'added' || (change.kind === 'modified' && grown.includes(change.path));
+    const rightKind = change.type === 'file' && (isNewOrGrown || !newFilesOnly);
     return rightKind ? paths.filter((path) => !mayChange(path, allowed)) : paths;
   });
   return [...new Set(refused)];
 }
 
+/** The first line of every alarm file, which tells the crew's own files from those of somebody else. */
+export const ALARM_COMMENT = '// Alarms by Inside Job. Each test here fails when one planted bug comes back.';
+
 /**
- * The path of a new test file, in the folder and with the ending that most of the target's own tests have:
- * `alarm.parse-1208` can become `test/alarm.parse-1208.js` or `src/alarm.parse-1208.test.ts`. It looks at the
- * branch point only, so asking again after the file was written gives the same path.
+ * The path of the test file with this name, in the folder and with the ending that most of the target's own tests
+ * have: `alarm.parse.scan` can become `test/alarm.parse.scan.js` or `src/alarm.parse.scan.test.ts`. A file that is
+ * there already is used when the crew started it, and otherwise the next free name is. It looks at the branch point
+ * only, so asking again after the file was written gives the same path.
  */
 export async function alarmFile(workbench: Workbench, name: string): Promise<string> {
   const files = await filesAtBase(workbench);
@@ -261,19 +267,53 @@ export async function alarmFile(workbench: Workbench, name: string): Promise<str
   if (folder === undefined) throw new Error('The target has no test files, so there is no place for a new one.');
   const ending = mostCommon(tests.filter((file) => posix.dirname(file) === folder).map(testEnding)) ?? '';
 
-  const taken = new Set(files.map((file) => file.toLowerCase()));
-  let path = posix.join(folder, `${name}${ending}`);
-  for (let next = 2; taken.has(path.toLowerCase()); next += 1) path = posix.join(folder, `${name}-${next}${ending}`);
-  if (!/^[a-z\d][\w.-]*$/i.test(name) || !mayChange(path, [path])) {
-    throw new Error(`${JSON.stringify(name)} cannot be the name of a test file.`);
+  if (!/^[a-z\d][\w.-]*$/i.test(name)) throw new Error(`${JSON.stringify(name)} cannot be the name of a test file.`);
+
+  // The file system may ignore case, so a name in other letters can be the same file.
+  const atBase = new Map(files.map((file) => [file.toLowerCase(), file]));
+  for (let number = 1; ; number += 1) {
+    const path = posix.join(folder, `${name}${number === 1 ? '' : `-${number}`}${ending}`);
+    // The alarms of a function called `config` must not look like a config file, which nobody may change.
+    if (!mayChange(path, [path])) continue;
+    const there = atBase.get(path.toLowerCase());
+    if (there === undefined) return path;
+    if (linesOf(await textAtBase(workbench, there))[0] === ALARM_COMMENT) return there;
   }
-  return path;
+}
+
+/** Makes sure that the alarm file is there and begins with the crew's comment. Doing it twice changes nothing. */
+export function startAlarmFile(workbench: Workbench, file: string): void {
+  const path = join(workbench.path, file);
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  if (entry === undefined) writeFileSync(path, `${ALARM_COMMENT}\n`, { flag: 'wx' });
+  // Writing through a link could change any file. `enforce` refuses what is no plain file.
+  if (entry?.isFile() !== true) return;
+  const lines = readFileSync(path, 'utf8').split('\n');
+  if (lines[0]?.trimEnd() === ALARM_COMMENT) return;
+  const others = lines.filter((line) => line.trimEnd() !== ALARM_COMMENT);
+  writeFileSync(path, [ALARM_COMMENT, ...others].join('\n'));
+}
+
+/** True when the file still has every line of the branch point, in the same order, and still begins with the first one. */
+export async function onlyAddsLines(workbench: Workbench, file: string): Promise<boolean> {
+  const path = join(workbench.path, file);
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return false;
+  const before = linesOf(await textAtBase(workbench, file));
+  const now = linesOf(readFileSync(path, 'utf8'));
+  let kept = 0;
+  for (const line of now) if (line === before[kept]) kept += 1;
+  return kept === before.length && now[0] === before[0];
+}
+
+/** Without the empty one after the last line break. Git may check a file out with other line breaks than it keeps. */
+function linesOf(text: string): string[] {
+  return text.replace(/\r?\n$/, '').split(/\r?\n/);
 }
 
 /** The versions of Node that the target supports, such as `>=12`. Undefined when its package.json does not say. */
 export async function supportedNode(workbench: Workbench): Promise<string | undefined> {
   if (!(await filesAtBase(workbench)).includes('package.json')) return undefined;
-  const manifest = await gitIn(workbench, ['cat-file', 'blob', `${workbench.base}:package.json`]);
+  const manifest = await textAtBase(workbench, 'package.json');
   const node = (JSON.parse(manifest) as { engines?: { node?: unknown } }).engines?.node;
   return typeof node === 'string' && node.trim() !== '' ? node.trim() : undefined;
 }
@@ -296,6 +336,10 @@ export async function commit(workbench: Workbench, message: string): Promise<str
 async function filesAtBase(workbench: Workbench): Promise<string[]> {
   const listing = await gitIn(workbench, ['ls-tree', '-r', '--name-only', '-z', workbench.base]);
   return listing.split('\0').filter((file) => file !== '');
+}
+
+function textAtBase(workbench: Workbench, file: string): Promise<string> {
+  return gitIn(workbench, ['cat-file', 'blob', `${workbench.base}:${file}`]);
 }
 
 const MARKED_TEST = /[._-](?:test|spec)\.[cm]?[jt]sx?$/i;

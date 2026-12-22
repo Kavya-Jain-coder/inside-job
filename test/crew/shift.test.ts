@@ -117,24 +117,29 @@ test('a night starts with the SonarQube issue, follows its renovation, and ends 
     'wire isBig in lib/more.js: merged',
     // The renovations moved these, and they are found again.
     'wire clamp in lib/rules.js: harmless',
-    // The second opinions, on the two harmless bugs of the new line and on those of `clamp`.
+    // The second opinions, on the three harmless bugs of the new line and on those of `clamp`.
     'wire isSmall in lib/rules.js: harmless',
     'wire clamp in lib/rules.js: harmless',
   ]);
+  // Both jobs for `isSmall` put their alarms in one file.
+  const alarms = git(town.remote, 'ls-tree', '--name-only', 'main', 'test/').split('\n').filter((file) => file.includes('alarm.'));
+  assert.deepEqual(alarms, ['test/alarm.more.isBig.js', 'test/alarm.rules.isSmall.js']);
+  assert.equal(town.merged('test/alarm.rules.isSmall.js').match(/^\/\/ Written on launch \d+ by a stand-in for wire-isSmall/gm)?.length, 2);
   assert.match(town.merged(RULES), /if \(number > 1000\) \{ return false; \}\n {2}return number < 10;/);
-  assert.deepEqual(ofKind(events, 'harmless').map((event) => dataOf(event)['opinion'] ?? 1), [1, 1, 1, 1, 2, 2, 2, 2]);
+  assert.deepEqual(ofKind(events, 'harmless').map((event) => dataOf(event)['opinion'] ?? 1), [1, 1, 1, 1, 1, 2, 2, 2, 2, 2]);
+  assert.ok(town.github().pulls.some(({ body }) => /^- `lib\/rules\.js:4` `return false;` was left out: both sides/m.test(body)));
   assert.ok(!events.some(({ message }) => message.includes('cannot be found')));
 
   // The second renovation is judged by the bugs of the new code.
   const renovations = jobs.filter(({ kind }) => kind === 'renovate').map(({ payload }) => payload as JobPayload);
-  assert.deepEqual(renovations.map(({ bugs, harmless }) => [bugs.length, harmless.length]), [[2, 0], [6, 0]]);
+  assert.deepEqual(renovations.map(({ bugs, harmless }) => [bugs.length, harmless.length]), [[3, 0], [8, 0]]);
 
   const surveys = ofKind(events, 'survey-started').map((event) => dataOf(event)['last']);
   assert.deepEqual(surveys, [undefined, true], 'a look at one function is not a survey of the file');
   assert.deepEqual(ofKind(events, 'look-finished').map((event) => dataOf(event)['function']), ['isSmall', 'isSmall']);
   assert.deepEqual(ofKind(events, 'last-look').map(dataOf), [{ jobs: [] }]);
   // Only the bugs called harmless are left.
-  assert.deepEqual([facts.bugs.missedBefore, facts.bugs.missedNow], [{ known: true, value: 6 }, { known: true, value: 4 }]);
+  assert.deepEqual([facts.bugs.missedBefore, facts.bugs.missedNow], [{ known: true, value: 6 }, { known: true, value: 5 }]);
   assert.equal(dataOf(ofKind(events, 'clock-in')[0])['openIssues'], 2);
   assert.deepEqual(dataOf(ofKind(events, 'clock-out')[0]), { reason: 'stopped', openIssues: 0 });
   assert.equal(dataOf(ofKind(events, 'clock-in')[0])['night'], 7);
@@ -225,7 +230,7 @@ test('a shift that ends during a rest says so, and takes its last look all the s
 });
 
 test('the last look finds an alarm that got lost, and the hole is closed again', async (t) => {
-  const loses = { pull: 2, file: 'test/alarm.isBig-4.js' };
+  const loses = { pull: 2, file: 'test/alarm.more.isBig.js' };
   const town = await buildTown(t, { loses }, { more: true });
   const { events, jobs, facts } = await workShift(town, isIdle);
   assert.deepEqual(inShort(jobs, events), [
@@ -427,6 +432,7 @@ test('the real watchman restarts a crew that was killed in a job, which goes on 
   const { cause, step, number, of } = dataOf(ofKind(events, 'restart')[0]);
   assert.deepEqual({ cause, step, number, of }, { cause: 'crash', step: 'prove', number: 3, of: 7 });
   assert.match(output(), /picked up again at step 3 of 7/);
+  assert.doesNotMatch(output(), /OMEGA_WORKFLOW_TOOL_JOURNAL_ABSENT/);
   assert.ok(jobs.every(({ outcome }) => outcome === 'merged' || outcome === 'harmless'));
   const finished = ofKind(events, 'step-finished').map((event) => `${event.job} ${String(dataOf(event)['step'])}`);
   assert.equal(new Set(finished).size, finished.length, 'no finished step ran twice');

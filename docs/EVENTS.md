@@ -8,7 +8,7 @@ The contract between the crew, which writes events, and the report and the audit
 | `restart` | crew | `boot`, `cause` (`crash` or `drill`), `step`, `number`, `of` when a job was running |
 | `drill` | crew | `boot`: the planned kill, logged by the watchman just before it happens |
 | `survey-started` | burglar | `files`, `waysIn`, `alreadyKnown`, `tests`: how many tests the target's runner reports, or null |
-| `break-in` | burglar | `key`, `original`, `replacement`: a planted bug that the tests missed |
+| `break-in` | burglar | `key`, `original`, `replacement`: a planted bug that the tests missed. A `replacement` of `;` means that the statement was left out |
 | `survey-finished` | burglar | `planted`, `caught`, `gotAway`, `timedOut`, `missed` (the keys of all bugs that got away, those known before included), `ms` |
 | `look-started` | burglar | `file`, `function`, `renovation` (the job), `waysIn`, `alreadyKnown`, `tests`: a look at one function after its renovation was merged |
 | `look-finished` | burglar | `file`, `function`, `renovation`, `replaces` (keys of the function's holes from before the renovation), and the counts, `missed` and `ms` of `survey-finished`. It replaces what was known about that function, and nothing else |
