@@ -9,6 +9,14 @@ export type SonarConfig = Readonly<{
   token: string | undefined;
 }>;
 
+/** Who does the work in Tirion. Anything undefined is left to Tirion's own settings. */
+export type CoderConfig = Readonly<{
+  /** A provider profile saved in Tirion. */
+  profile: string | undefined;
+  model: string | undefined;
+  effort: string | undefined;
+}>;
+
 export type Config = Readonly<{
   /** The checkout to break into. */
   target: string | undefined;
@@ -16,6 +24,8 @@ export type Config = Readonly<{
   files: readonly string[];
   /** The target's test command as an argument array. */
   testCommand: readonly string[];
+  /** The target's full check, linter included, run once for each job. The survey uses the faster `testCommand`. */
+  checkCommand: readonly string[];
   /** Where scratch copies, the ledger and other working files live. */
   nightDir: string;
   /** Length of the shift. When `until` is also set, the earlier one wins. */
@@ -23,6 +33,7 @@ export type Config = Readonly<{
   /** Local clock time to stop at, as HH:MM. */
   until: string | undefined;
   model: string;
+  coder: CoderConfig;
   /** The only GitHub repository the crew may touch, as owner/name. */
   repo: string | undefined;
   gateWaitMinutes: number;
@@ -42,6 +53,8 @@ type Setting = Readonly<{
   accepts: string;
 }>;
 
+const COMMAND = 'a program and its arguments separated by spaces, without quotes or shell operators';
+
 const SETTINGS = {
   target: {
     variable: 'INSIDE_JOB_TARGET',
@@ -56,7 +69,12 @@ const SETTINGS = {
   testCommand: {
     variable: 'INSIDE_JOB_TEST_COMMAND',
     flag: 'test-command',
-    accepts: 'a program and its arguments separated by spaces, without quotes or shell operators',
+    accepts: COMMAND,
+  },
+  checkCommand: {
+    variable: 'INSIDE_JOB_CHECK_COMMAND',
+    flag: 'check-command',
+    accepts: COMMAND,
   },
   nightDir: {
     variable: 'INSIDE_JOB_NIGHT_DIR',
@@ -77,6 +95,21 @@ const SETTINGS = {
     variable: 'INSIDE_JOB_MODEL',
     flag: 'model',
     accepts: 'tirion/ask or a vendor:model string',
+  },
+  coderProfile: {
+    variable: 'INSIDE_JOB_CODER_PROFILE',
+    flag: 'coder-profile',
+    accepts: 'the name of a provider profile in Tirion, such as claude-plan',
+  },
+  coderModel: {
+    variable: 'INSIDE_JOB_CODER_MODEL',
+    flag: 'coder-model',
+    accepts: 'the id of a model, without spaces and not starting with a hyphen',
+  },
+  coderEffort: {
+    variable: 'INSIDE_JOB_CODER_EFFORT',
+    flag: 'coder-effort',
+    accepts: 'a reasoning effort as one word, such as low, medium, high or max',
   },
   repo: {
     variable: 'INSIDE_JOB_REPO',
@@ -125,15 +158,23 @@ export function loadConfig(args: readonly string[], env: Environment): Config {
 
   const until = read(SETTINGS.until, matching(/^(?:[01]\d|2[0-3]):[0-5]\d$/));
   const hours = read(SETTINGS.hours, numberUpTo(24));
+  const testCommand = Object.freeze(read(SETTINGS.testCommand, commandWords) ?? ['npm', 'test']);
 
   return Object.freeze({
     target: read(SETTINGS.target, existingDirectory),
     files: Object.freeze(read(SETTINGS.files, relativePaths) ?? []),
-    testCommand: Object.freeze(read(SETTINGS.testCommand, commandWords) ?? ['npm', 'test']),
+    testCommand,
+    checkCommand: Object.freeze(read(SETTINGS.checkCommand, commandWords) ?? testCommand),
     nightDir: read(SETTINGS.nightDir, (text) => resolve(text)) ?? resolve('.night'),
     hours: hours ?? (until === undefined ? DEFAULT_HOURS : undefined),
     until,
     model: read(SETTINGS.model, matching(/^(?:tirion\/ask|[\w.-]+:\S+)$/)) ?? 'tirion/ask',
+    coder: Object.freeze({
+      profile: read(SETTINGS.coderProfile, matching(/^[A-Za-z\d][\w.-]*$/)),
+      // They become arguments of their own, so a leading hyphen would be read as a flag.
+      model: read(SETTINGS.coderModel, matching(/^[^\s-]\S*$/)),
+      effort: read(SETTINGS.coderEffort, matching(/^[A-Za-z\d][\w.-]*$/)),
+    }),
     repo: read(SETTINGS.repo, matching(/^[A-Za-z\d][A-Za-z\d-]*\/(?!\.{1,2}$)[\w.-]+$/)),
     gateWaitMinutes: read(SETTINGS.gateWaitMinutes, numberUpTo(120)) ?? 15,
     sonar: sonarConfig(
