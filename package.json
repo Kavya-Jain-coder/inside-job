@@ -15,6 +15,7 @@
     "check": "npm run typecheck && npm test"
   },
   "dependencies": {
+    "@babel/parser": "8.1.9",
     "@future-agi/omega-core": "1.9.0",
     "@future-agi/omega-memory": "1.9.0",
     "@future-agi/omega-sdk": "1.9.0"
