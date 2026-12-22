@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, sym
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { House, changes, commit, enforce } from '../src/house.ts';
+import { House, alarmFile, changes, commit, enforce, supportedNode } from '../src/house.ts';
 import type { Change, Workbench } from '../src/house.ts';
 import { temporaryDirectory } from './helpers.ts';
 
@@ -228,6 +228,89 @@ test('a path outside the allowed patterns is reported', () => {
   ];
   assert.deepEqual(enforce(refused.map(file), allowed), refused);
   assert.deepEqual(enforce(['package.json', '.npmrc'].map(file), ['package.json', '.npmrc']), ['package.json', '.npmrc']);
+});
+
+test('with new files only, an existing test may not be changed, deleted or renamed', async (t) => {
+  const { workbench } = await openJob(t);
+  write(workbench.path, 'test/alarm.js', '// new\n');
+  const onlyNew = { newFilesOnly: true };
+  assert.deepEqual(enforce(await changes(workbench), ['test/alarm.js'], onlyNew), []);
+  // Still a new file on the next try, after the first one was committed.
+  await commit(workbench, 'Wire an alarm');
+  write(workbench.path, 'test/alarm.js', '// better\n');
+  assert.deepEqual(enforce(await changes(workbench), ['test/alarm.js'], onlyNew), []);
+
+  write(workbench.path, 'test/add.test.js', '// weaker\n');
+  assert.deepEqual(enforce(await changes(workbench), ['test/']), []);
+  assert.deepEqual(enforce(await changes(workbench), ['test/'], onlyNew), ['test/add.test.js']);
+
+  const file = { type: 'file', path: 'test/a.js' } as const;
+  assert.deepEqual(enforce([{ ...file, kind: 'deleted' }], ['test/'], onlyNew), ['test/a.js']);
+  const renamed = enforce([{ ...file, kind: 'renamed', from: 'test/b.js' }], ['test/'], onlyNew);
+  assert.deepEqual(renamed, ['test/b.js', 'test/a.js']);
+});
+
+/** A workbench whose branch point holds exactly these files. */
+function workbenchWith(t: TestContext, files: Readonly<Record<string, string>>): Workbench {
+  const path = temporaryDirectory(t);
+  git(path, 'init', '--quiet', '--initial-branch=trunk');
+  for (const [file, text] of Object.entries(files)) write(path, file, text);
+  const base = save(path, 'Start');
+  return { jobId: 'job-1', path, branch: 'trunk', base, gitDir: join(path, '.git'), modules: undefined };
+}
+
+const LAYOUTS: ReadonlyArray<readonly [name: string, files: readonly string[], expected: string]> = [
+  [
+    'plain names in a test folder',
+    ['test/api.scan.js', 'test/dots.js', 'test/support/a.js', 'test/support/b.js', 'test/support/c.js', 'lib/scan.js'],
+    'test/alarm.parse-1208.js',
+  ],
+  [
+    'marked names next to helpers',
+    ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.js', 'tests/d.js', 'tests/e.js'],
+    'tests/alarm.parse-1208.test.ts',
+  ],
+  ['tests next to the source', ['src/a.spec.mjs', 'src/a.mjs', 'src/b.mjs'], 'src/alarm.parse-1208.spec.mjs'],
+  ['tests in deeper folders only', ['test/unit/a.js', 'test/unit/b.js'], 'test/unit/alarm.parse-1208.js'],
+  [
+    'fixtures and benchmarks',
+    ['test/a.cjs', 'test/fixtures/x.test.js', 'bench/y.test.js', '.hidden/z.test.js', 'test/a.d.ts'],
+    'test/alarm.parse-1208.cjs',
+  ],
+];
+
+for (const [name, files, expected] of LAYOUTS) {
+  test(`the alarm goes where the target keeps its tests: ${name}`, async (t) => {
+    const workbench = workbenchWith(t, Object.fromEntries(files.map((file) => [file, '\n'])));
+    const path = await alarmFile(workbench, 'alarm.parse-1208');
+    assert.equal(path, expected);
+    write(workbench.path, path, '// new\n');
+    assert.equal(await alarmFile(workbench, 'alarm.parse-1208'), expected);
+    assert.deepEqual(enforce([{ kind: 'added', path, type: 'file' }], [path], { newFilesOnly: true }), []);
+  });
+}
+
+test('an alarm from an earlier night keeps its file', async (t) => {
+  const workbench = workbenchWith(t, { 'test/Alarm.a.js': '\n', 'test/alarm.a-2.js': '\n' });
+  assert.equal(await alarmFile(workbench, 'alarm.a'), 'test/alarm.a-3.js');
+});
+
+test('an alarm without a usable name or place is refused', async (t) => {
+  const workbench = workbenchWith(t, { 'test/a.js': '\n' });
+  for (const name of ['', '../up', 'a/b', '.hidden', 'a b', 'jest.config']) {
+    await assert.rejects(alarmFile(workbench, name), /cannot be the name/);
+  }
+  await assert.rejects(alarmFile(workbenchWith(t, { 'lib/a.js': '\n' }), 'alarm'), /no test files/);
+});
+
+test('the supported versions of Node come from the branch point', async (t) => {
+  const workbench = workbenchWith(t, { 'package.json': '{"engines":{"node":">=12"}}' });
+  write(workbench.path, 'package.json', '{"engines":{"node":">=99"}}');
+  assert.equal(await supportedNode(workbench), '>=12');
+  for (const manifest of ['{}', '{"engines":{"npm":">=6"}}', '{"engines":["node >= 0.6"]}']) {
+    assert.equal(await supportedNode(workbenchWith(t, { 'package.json': manifest })), undefined);
+  }
+  assert.equal(await supportedNode(workbenchWith(t, { 'lib/a.js': '\n' })), undefined);
 });
 
 test('committing twice makes one commit', async (t) => {

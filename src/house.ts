@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 /** A git worktree where one job is done. */
@@ -200,13 +200,48 @@ export async function changes(workbench: Workbench): Promise<Change[]> {
 /**
  * Returns the paths that were not allowed to change. A pattern is a file's exact path, or a directory
  * written as `test/` or `test/**`. No pattern can allow a symlink, git's own files, a lockfile or a config file.
+ * With `newFilesOnly`, a file that was there at the branch point may not be changed, deleted or renamed either.
  */
-export function enforce(found: readonly Change[], allowed: readonly string[]): string[] {
+export function enforce(
+  found: readonly Change[],
+  allowed: readonly string[],
+  options: Readonly<{ newFilesOnly?: boolean }> = {},
+): string[] {
   const refused = found.flatMap((change) => {
     const paths = change.from === undefined ? [change.path] : [change.from, change.path];
-    return change.type === 'file' ? paths.filter((path) => !mayChange(path, allowed)) : paths;
+    const rightKind = change.type === 'file' && (change.kind === 'added' || options.newFilesOnly !== true);
+    return rightKind ? paths.filter((path) => !mayChange(path, allowed)) : paths;
   });
   return [...new Set(refused)];
+}
+
+/**
+ * The path of a new test file, in the folder and with the ending that most of the target's own tests have:
+ * `alarm.parse-1208` can become `test/alarm.parse-1208.js` or `src/alarm.parse-1208.test.ts`. It looks at the
+ * branch point only, so asking again after the file was written gives the same path.
+ */
+export async function alarmFile(workbench: Workbench, name: string): Promise<string> {
+  const files = await filesAtBase(workbench);
+  const tests = testsAmong(files);
+  const folder = mostCommon(tests.map((file) => posix.dirname(file)));
+  if (folder === undefined) throw new Error('The target has no test files, so there is no place for a new one.');
+  const ending = mostCommon(tests.filter((file) => posix.dirname(file) === folder).map(testEnding)) ?? '';
+
+  const taken = new Set(files.map((file) => file.toLowerCase()));
+  let path = posix.join(folder, `${name}${ending}`);
+  for (let next = 2; taken.has(path.toLowerCase()); next += 1) path = posix.join(folder, `${name}-${next}${ending}`);
+  if (!/^[a-z\d][\w.-]*$/i.test(name) || !mayChange(path, [path])) {
+    throw new Error(`${JSON.stringify(name)} cannot be the name of a test file.`);
+  }
+  return path;
+}
+
+/** The versions of Node that the target supports, such as `>=12`. Undefined when its package.json does not say. */
+export async function supportedNode(workbench: Workbench): Promise<string | undefined> {
+  if (!(await filesAtBase(workbench)).includes('package.json')) return undefined;
+  const manifest = await gitIn(workbench, ['cat-file', 'blob', `${workbench.base}:package.json`]);
+  const node = (JSON.parse(manifest) as { engines?: { node?: unknown } }).engines?.node;
+  return typeof node === 'string' && node.trim() !== '' ? node.trim() : undefined;
 }
 
 /** Commits everything in the workbench. Returns the new commit, or undefined when there was nothing to commit. */
@@ -222,6 +257,52 @@ export async function commit(workbench: Workbench, message: string): Promise<str
   if (staged === '') return undefined;
   await gitIn(workbench, ['commit', '--quiet', `--message=${message}`]);
   return (await gitIn(workbench, ['rev-parse', 'HEAD'])).trim();
+}
+
+async function filesAtBase(workbench: Workbench): Promise<string[]> {
+  const listing = await gitIn(workbench, ['ls-tree', '-r', '--name-only', '-z', workbench.base]);
+  return listing.split('\0').filter((file) => file !== '');
+}
+
+const MARKED_TEST = /[._-](?:test|spec)\.[cm]?[jt]sx?$/i;
+const SCRIPT = /\.[cm]?[jt]sx?$/i;
+const TEST_FOLDERS: ReadonlySet<string> = new Set(['test', 'tests', 'spec', 'specs', '__tests__']);
+const NOT_TESTS: ReadonlySet<string> = new Set([
+  'node_modules',
+  'dist',
+  'build',
+  'bench',
+  'benchmark',
+  'examples',
+  'fixtures',
+  '__fixtures__',
+]);
+
+/** Files named like `parse.test.js`; without any, the scripts right inside a test folder; without those, all below one. */
+function testsAmong(files: readonly string[]): string[] {
+  const scripts = files.filter((file) => {
+    const folders = file.split('/').slice(0, -1);
+    const elsewhere = folders.some((folder) => folder.startsWith('.') || NOT_TESTS.has(folder));
+    return SCRIPT.test(file) && !/\.d\.[cm]?ts$/.test(file) && !elsewhere;
+  });
+  const marked = scripts.filter((file) => MARKED_TEST.test(file));
+  if (marked.length > 0) return marked;
+  const direct = scripts.filter((file) => TEST_FOLDERS.has(posix.basename(posix.dirname(file))));
+  if (direct.length > 0) return direct;
+  return scripts.filter((file) => file.split('/').slice(0, -1).some((folder) => TEST_FOLDERS.has(folder)));
+}
+
+/** `.test.js` of `parse.test.js`, and `.js` of `parse.js`. */
+function testEnding(file: string): string {
+  return (MARKED_TEST.exec(file) ?? SCRIPT.exec(file))?.[0] ?? '';
+}
+
+/** The first one wins a tie, so the answer is the same every time. */
+function mostCommon(values: readonly string[]): string | undefined {
+  const counts = new Map<string, number>();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  const highest = Math.max(...counts.values());
+  return [...counts.keys()].find((value) => counts.get(value) === highest);
 }
 
 function branchOf(jobId: string): string {
