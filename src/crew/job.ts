@@ -15,8 +15,8 @@ import {
 } from '@future-agi/omega-core';
 import type { AgentWorkflowCheckpoint, FileAgentMailboxStore } from '@future-agi/omega-core';
 import { SurveyError, closeScratchCopies, confirm, defaultCopyCount, openScratchCopies } from '../burglar/breakin.ts';
-import type { WayIn } from '../burglar/breakin.ts';
-import { findAgain, findWaysIn } from '../burglar/mutate.ts';
+import type { FunctionPlace, WayIn } from '../burglar/breakin.ts';
+import { findAgain, functionsIn } from '../burglar/mutate.ts';
 import { locksmithTask, renovatorTask } from '../coder.ts';
 import type { BugVerdict, Coder, Hole, SonarIssue, WorkerResult, WorkerRole } from '../coder.ts';
 import { alarmFile, changes, commit, enforce, supportedNode } from '../house.ts';
@@ -45,6 +45,8 @@ export type JobPayload = Readonly<{
   harmless: readonly string[];
   /** Only a `renovate` job has one. */
   issue?: SonarIssue;
+  /** Other issues in the same function. Each gets a job of its own after this one. */
+  later?: readonly SonarIssue[];
 }>;
 
 export type Outcome = 'merged' | 'needs-human' | 'harmless';
@@ -115,6 +117,8 @@ const ONLY_WITH_ISSUE: ReadonlySet<StepName> = new Set(['renovate', 'prove-again
 const TRIES = 3;
 const CHECK_LIMIT_MINUTES = 10;
 const BUGS_PER_COPY = 4;
+/** The clients stop up to one poll before their limit. */
+const SLICE_IS_OVER = 0.75;
 const OUTPUT_TAIL = 4000;
 const LONGEST_REASON = 500;
 /** A longer function is not quoted whole, because Tirion can open the file. */
@@ -127,7 +131,8 @@ const NETWORK_TROUBLE =
 /** Why an error is worth waiting out, or undefined when waiting cannot help. */
 export function whyWait(error: unknown): WaitReason | undefined {
   if (error instanceof OutOfReach) return error.why;
-  if (!(error instanceof Error)) return undefined;
+  // A SurveyError quotes the output of the target's tests, which can be about a connection of their own.
+  if (!(error instanceof Error) || error instanceof SurveyError) return undefined;
   const busy = error instanceof SonarError && (error.unreachable || error.status === 429 || (error.status ?? 0) >= 500);
   const outage = error instanceof GitHubError && error.outage;
   return busy || outage || NETWORK_TROUBLE.test(error.message) ? 'connection' : undefined;
@@ -527,9 +532,10 @@ class JobRun {
     if (issue === undefined) {
       return locksmithTask(bugs.map((bug) => holeOf(bug, text)), { file: alarm ?? '', node, ...earlier });
     }
-    const place = functionNow(this.#payload.file, text, bugs[0]);
-    const source = place === null ? text : linesOf(text, place.startLine, place.endLine);
-    return renovatorTask(issue, { function: this.#payload.function, source, node, ...earlier });
+    const { file, function: name } = this.#payload;
+    const place = functionNow(file, text, name, issue.line);
+    const source = place === undefined ? text : linesOf(text, place.startLine, place.endLine);
+    return renovatorTask(issue, { function: name, source, node, ...earlier });
   }
 
   async #refusedPaths(bench: Workbench): Promise<string[]> {
@@ -743,17 +749,31 @@ class JobRun {
   }
 
   async #verdicts(): Promise<{ gate: CommitGate; checks: CommitChecks }> {
-    const { sonar, github, project, gateWaitMinutes, pollMs } = this.#tools;
+    const { sonar, github, project, pollMs } = this.#tools;
     const { number, head } = this.#pullRequest();
-    const options = { limitMinutes: gateWaitMinutes, ...(pollMs === undefined ? {} : { pollMs }) };
-    const gate = await sonar.waitForGate(project, number, head, options);
+    const poll = pollMs === undefined ? {} : { pollMs };
+    const gate = await this.#untilDecided((limitMinutes) => sonar.waitForGate(project, number, head, { limitMinutes, ...poll }));
     const { status, conditions, issues } = gate;
     const found = count(issues.length, 'issue');
     this.#log('inspector', `SonarQube's gate for ${head.slice(0, 9)}: ${status}, ${found}`, 'gate', { number, head, status, conditions, issues });
-    const checks = await github.waitForChecks(number, head, options);
+    const checks = await this.#untilDecided((limitMinutes) => github.waitForChecks(number, head, { limitMinutes, ...poll }));
     const data = { number, head, status: checks.status, checks: checks.checks };
     this.#log('inspector', `GitHub's checks for ${head.slice(0, 9)}: ${checks.status}`, 'checks', data);
     return { gate, checks };
+  }
+
+  /** Waits in slices of a minute, so that the end of the shift does not have to wait for the whole limit. */
+  async #untilDecided<T extends CommitGate | CommitChecks>(ask: (limitMinutes: number) => Promise<T>): Promise<T> {
+    for (let left = this.#tools.gateWaitMinutes; ; left -= 1) {
+      const slice = Math.min(1, left);
+      const asked = performance.now();
+      const answer = await ask(slice);
+      // An answer before the limit is final: waiting longer cannot change it.
+      const early = performance.now() - asked < slice * SLICE_IS_OVER * 60_000;
+      if (answer.status !== 'none' || early) return answer;
+      if (this.#tools.stop.aborted) throw new ShiftOver();
+      if (left <= 1) return answer;
+    }
   }
 
   async #whatFailed(gate: CommitGate, checks: CommitChecks): Promise<Pick<Failure, 'what' | 'findings'> | undefined> {
@@ -988,18 +1008,20 @@ function holeOf(bug: WayIn, text: string): Hole {
   };
 }
 
-/** Where the function of `bug` is in `text`, which an earlier try may have changed. */
-function functionNow(file: string, text: string, bug: WayIn | undefined): WayIn['function'] {
-  const before = bug?.function ?? null;
-  if (before === null) return null;
-  const distance = (place: NonNullable<WayIn['function']>): number => Math.abs(place.startLine - before.startLine);
+/** Where the function is in `text`: of two with the same name, the one nearest to `line`. */
+export function functionNow(
+  file: string,
+  text: string,
+  name: string | null,
+  line: number | undefined,
+): FunctionPlace | undefined {
   try {
-    const places = findWaysIn(file, text, '').flatMap((wayIn) => wayIn.function ?? []);
-    const [nearest] = places.filter(({ name }) => name === before.name).sort((a, b) => distance(a) - distance(b));
-    return nearest ?? before;
+    const places = functionsIn(file, text).filter((place) => place.name === name);
+    const distance = ({ startLine }: FunctionPlace): number => Math.abs(startLine - (line ?? 1));
+    return places.toSorted((a, b) => distance(a) - distance(b))[0];
   } catch (error) {
-    // The earlier try can have left a file that does not parse.
-    if (error instanceof SurveyError) return before;
+    // An earlier try can have left a file that does not parse.
+    if (error instanceof SurveyError) return undefined;
     throw error;
   }
 }

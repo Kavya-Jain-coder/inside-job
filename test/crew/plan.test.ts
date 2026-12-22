@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { findWaysIn } from '../../src/burglar/mutate.ts';
+import type { SonarIssue } from '../../src/coder.ts';
+import { breaksTheRules, bugsToLookAt, jobsAfterLook, jobsInOrder, nextIssue, sortFindings } from '../../src/crew/plan.ts';
+import type { PlannedJob, SurveyedFile } from '../../src/crew/plan.ts';
+
+/** `isAbove` has one bug for each comparison and number, so `size` decides how many holes it can have. */
+const compare = (name: string, size: number): string =>
+  [`function ${name}(n) {`, ...Array.from({ length: size }, (_, index) => `  if (n === ${index}) go();`), '}'].join('\n');
+
+/** The tests miss every bug, or only those in the functions named. */
+function surveyed(file: string, text: string, missedIn?: readonly string[]): SurveyedFile {
+  const waysIn = findWaysIn(file, text, 'suite');
+  const missed = waysIn.filter((bug) => missedIn === undefined || missedIn.includes(bug.function?.name ?? ''));
+  return { file, text, suiteHash: 'suite', waysIn, missed: new Set(missed.map(({ key }) => key)) };
+}
+
+const issue = (file: string, line: number, message = 'Rename this.', key = `${file}:${line}`): SonarIssue => ({
+  key,
+  rule: 'javascript:S1',
+  severity: 'MINOR',
+  message,
+  file,
+  line,
+});
+
+const complexity = (value: number): string =>
+  `Refactor this function to reduce its Cognitive Complexity from ${value} to the 15 allowed.`;
+
+const inShort = (jobs: readonly PlannedJob[]): string[] =>
+  jobs.map(({ kind, payload }) => `${kind} ${payload.file} ${payload.function}${kind === 'wire' ? ` ${payload.bugs.length}` : ''}`);
+
+// `one` has 2 holes, `three` has 6 and `none` has none. In `b.js` there are 2 holes, and in `a.js` 8.
+const A = surveyed('a.js', [compare('three', 3), compare('one', 1), compare('none', 2), compare('other', 1)].join('\n'), ['three', 'one', 'other']);
+const B = surveyed('b.js', compare('small', 1));
+const C = surveyed('c.js', compare('large', 4));
+const lineOf = (name: string): number => A.text.split('\n').findIndex((line) => line.includes(`function ${name}(`)) + 1;
+const ISSUES = ['three', 'one', 'none'].map((name) => issue('a.js', lineOf(name)));
+
+test('functions with an issue come first, each with its alarms before its renovation, and then the other files', () => {
+  const batch = sortFindings([A, C, B], ISSUES, 'night');
+  assert.deepEqual(inShort(jobsInOrder(batch, [], 'night')), [
+    'renovate a.js none',
+    'wire a.js one 2',
+    'renovate a.js one',
+    'wire a.js three 4',
+    'wire a.js three 2',
+    'renovate a.js three',
+    'wire a.js other 2',
+    'wire b.js small 2',
+    'wire c.js large 4',
+    'wire c.js large 4',
+  ]);
+});
+
+test('the Scout can reorder the functions and the files, and nothing else', () => {
+  const batch = sortFindings([A, B, C], ISSUES, 'night');
+  const idOf = (name: string): string => {
+    const units = [...batch.renovations, ...batch.rests].map(({ unit }) => unit);
+    return units.find((unit) => (unit.function ?? unit.file) === name)?.id ?? '';
+  };
+  const picked = ['c.js', 'three', 'a.js', 'none'].map(idOf);
+  const order = inShort(jobsInOrder(batch, ['made-up', ...picked], 'night'));
+  assert.deepEqual(order.filter((job) => job.startsWith('renovate')), ['renovate a.js three', 'renovate a.js none', 'renovate a.js one']);
+  assert.deepEqual(order.slice(6), ['wire c.js large 4', 'wire c.js large 4', 'wire a.js other 2', 'wire b.js small 2']);
+  assert.equal(order[2], 'renovate a.js three', 'a renovation follows its own alarms');
+  assert.ok(breaksTheRules(batch, picked));
+  assert.ok(!breaksTheRules(batch, ['three', 'one', 'c.js', 'a.js'].map(idOf)));
+  assert.ok(!breaksTheRules(batch, []));
+});
+
+test('planning twice gives the same jobs, and another night gives others', () => {
+  const ids = (night: string): string[] => jobsInOrder(sortFindings([A, B, C], ISSUES, night), [], night).map(({ id }) => id);
+  assert.deepEqual(ids('one'), ids('one'));
+  assert.equal(new Set([...ids('one'), ...ids('two')]).size, 2 * ids('one').length);
+  for (const id of ids('one')) assert.match(id, /^(?:wire|renovate)-\w+-\d+-[\da-f]{10}$/);
+});
+
+test('nothing inside a function above 60 is renovated, and one job tells the human', () => {
+  const text = ['function big() {', '  const inner = (n) => n > 1;', '  return inner(2);', '}', compare('fine', 1)].join('\n');
+  const file = surveyed('big.js', text);
+  const found = [issue('big.js', 1, complexity(61), 'c'), issue('big.js', 2), issue('big.js', 3), issue('big.js', 5, complexity(60), 'f')];
+  const { renovations, refusals } = sortFindings([file], found, 'night');
+  assert.deepEqual(renovations.map(({ unit }) => unit.function), ['fine']);
+  assert.deepEqual(refusals.map(({ issue: { line } }) => line), [1, 2, 3]);
+  assert.deepEqual(refusals.map(({ job }) => job?.title), ['Fix javascript:S1 in big() near line 1', undefined, undefined]);
+  assert.match(refusals[0]?.why ?? '', /^The complexity of big\(\) is 61\./);
+});
+
+test('an issue where no bug can be planted is left alone', () => {
+  const file = surveyed('a.js', `const list = [];\nfunction empty() {}\n${compare('f', 1)}`);
+  const { renovations, refusals } = sortFindings([file], [issue('a.js', 1), issue('a.js', 2), { ...issue('a.js', 3), line: undefined }], 'night');
+  assert.deepEqual(renovations, []);
+  assert.equal(refusals.length, 3);
+  assert.ok(refusals.every(({ job, why }) => job === undefined && why.startsWith('No bug can be planted')));
+});
+
+test('the holes of a function inside another one with an issue are wired once', () => {
+  const file = surveyed('a.js', 'function outer(a) {\n  const inner = (n) => n > 1;\n  return inner(a) && a;\n}');
+  const batch = sortFindings([file], [issue('a.js', 1), issue('a.js', 2)], 'night');
+  assert.deepEqual(inShort(jobsInOrder(batch, [], 'night')), [
+    'wire a.js inner 2',
+    'renovate a.js inner',
+    'wire a.js outer 1',
+    'renovate a.js outer',
+  ]);
+});
+
+test('after a renovation its new holes go first, then the next issue, with the bugs of the new code', () => {
+  const text = `${compare('f', 1)}\n${compare('g', 1)}`;
+  const file = surveyed('a.js', text);
+  const jobs = jobsInOrder(sortFindings([file], [issue('a.js', 1), issue('a.js', 2)], 'night'), [], 'night');
+  const renovation = jobs[1]?.payload;
+  assert.equal(renovation?.later?.length, 1);
+
+  // The new `f` got a line, and a helper that the file did not have.
+  const newer = `${compare('helper', 1)}\n${text.replace('if (n === 0) go();', 'if (n === 0) go();\n  if (n === 7) stop();')}`;
+  const all = findWaysIn('a.js', newer, 'suite');
+  const waysIn = bugsToLookAt(renovation, all, newer, new Set(['f', 'g']));
+  assert.deepEqual([...new Set(waysIn.map((bug) => bug.function?.name))], ['helper', 'f']);
+
+  const looked = { file: 'a.js', text: newer, suiteHash: 'suite', waysIn, missed: new Set(waysIn.map(({ key }) => key)) };
+  const next = jobsAfterLook(renovation, looked, renovation.bugs, 'night');
+  // Both old bugs of `f` were called harmless, so only the new line needs alarms.
+  assert.deepEqual(inShort(next), ['wire a.js helper 2', 'wire a.js f 2', 'renovate a.js f']);
+  const last = next.at(-1)?.payload;
+  assert.deepEqual([last?.issue?.line, last?.bugs.length, last?.harmless.length, last?.later], [2, 4, 2, []]);
+  assert.ok(last?.bugs.every((bug) => newer.slice(bug.start, bug.end) === bug.original));
+
+  assert.deepEqual(inShort(nextIssue(renovation, 'night')), ['renovate a.js f']);
+  assert.deepEqual(last && nextIssue(last, 'night'), []);
+});
