@@ -245,6 +245,7 @@ test('the real watchman restarts a crew that was killed in a job, which goes on 
   const { cause, step, number, of } = dataOf(ofKind(events, 'restart')[0]);
   assert.deepEqual({ cause, step, number, of }, { cause: 'crash', step: 'prove', number: 3, of: 7 });
   assert.match(output(), /picked up again at step 3 of 7/);
+  assert.doesNotMatch(output(), /OMEGA_WORKFLOW_TOOL_JOURNAL_ABSENT/);
   assert.ok(jobs.every(({ outcome }) => outcome === 'merged' || outcome === 'harmless'));
   const finished = ofKind(events, 'step-finished').map((event) => `${event.job} ${String(dataOf(event)['step'])}`);
   assert.equal(new Set(finished).size, finished.length, 'no finished step ran twice');

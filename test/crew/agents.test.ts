@@ -39,6 +39,7 @@ test('the Scout orders the jobs and says why', async (t) => {
   assert.equal(plan.source, 'model');
   assert.deepEqual(plan.order, [order[0], { id: 'wire-parse', reason: 'fake: the 6 holes here are the worst.' }, order[2]]);
   for (const { id } of JOBS) assert.ok(fake.seen().stdin.includes(id));
+  assert.match(fake.seen().args.join('\n'), /put every `renovate` job before every `wire` job/);
 });
 
 test('an invented job id and a repeated one are dropped, and a missing job is added', async (t) => {

@@ -50,8 +50,14 @@ type Crew = {
   drilled: boolean;
 };
 
+/**
+ * Omega warns that a workflow without a tool journal runs its tool calls again on resume. Here that is the plan:
+ * every step of a job is safe to repeat, and a journal would refuse to repeat the step that a crash interrupted.
+ * Only this one warning is turned off.
+ */
 const CREW: readonly [string, ...string[]] = [
   process.execPath,
+  '--disable-warning=OMEGA_WORKFLOW_TOOL_JOURNAL_ABSENT',
   fileURLToPath(new URL('../cli.ts', import.meta.url)),
   'crew',
 ];
