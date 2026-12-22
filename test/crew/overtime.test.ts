@@ -12,8 +12,12 @@ const isTimeUp = ({ message }: LedgerEvent): boolean => message.startsWith('the 
 
 test('a job with an open pull request is finished after clock-out time, and no other one starts', async (t) => {
   const town = await buildTown(t, { holdsGate: true });
+  let isReleased = false;
   const releaseGate = (event: LedgerEvent): boolean => {
-    if (isTimeUp(event)) town.setScript({});
+    if (!isReleased && isTimeUp(event)) {
+      town.setScript({});
+      isReleased = true;
+    }
     return false;
   };
   const { code, events, jobs, boots } = await workShift(town, releaseGate, {}, UNTIL_THE_TIME_IS_UP);
