@@ -102,6 +102,7 @@ test('a hole becomes a merged test, and every step and handoff is on record', as
   assert.equal(pull?.state, 'MERGED');
   assert.equal(pull?.title, 'Catch 2 bugs the tests missed in isSmall() near line 4');
   assert.match(pull?.body ?? '', /^\| `lib\/rules\.js:4` `<` became `<=` \| passed \| ten is not \\\| small \|$/m);
+  assert.match(pull?.body ?? '', /^Someone could have made these mistakes in `isSmall\(\)`/);
   assert.match(pull?.body ?? '', /^Tirion wrote the tests\.$/m);
   assert.deepEqual(statuses.map(({ commit, context, description }) => [commit, context, description]), [
     [heads[0], 'inside-job/proof', '2 of 2 planted bugs caught'],
@@ -288,6 +289,20 @@ test('a hole is found again after its file changed, and one that is gone is drop
   assert.match((await run())?.reason ?? '', /^2 of 3 planted bugs caught, 1 called harmless/);
   assert.deepEqual(of('proof')[0]?.['caught'], SMALL_HOLES.map((bug) => bug.key));
   assert.deepEqual(of('note').map(({ key }) => key), [CLAMP_HOLES[1]?.key]);
+});
+
+test('one bug that is left is one mistake, and the last line of the job has the title of the pull request', async (t) => {
+  const { town, tools, job, of, run } = await openJob(t, wire(SMALL_HOLES), { verdicts: [{ gate: 'ERROR' }, {}] });
+  // It tells 10 from 11, but not `<` from `<=`.
+  addTest(town, 'test/half.js', "require('node:assert').equal(require('../lib/rules.js').isSmall(10.5), false);\n");
+  assert.match((await run())?.reason ?? '', /^1 of 1 planted bug caught, and/);
+  assert.equal(of('caught-by-now').length, 1);
+  const [pull] = town.github().pulls;
+  assert.equal(job.title, 'Catch 2 bugs the tests missed in isSmall() near line 4');
+  assert.equal(pull?.title, 'Catch 1 bug the tests missed in isSmall() near line 4');
+  assert.match(pull?.body ?? '', /^Someone could have made this mistake in `isSmall\(\)` without any test noticing\. Not any more\.$/m);
+  const last = tools.ledger.events().findLast(({ kind }) => kind === 'job-finished');
+  assert.equal(last?.message, `${pull?.title}: merged. 1 of 1 planted bug caught, and the gate and the checks passed.`);
 });
 
 test('a spent quota and a lost connection are waited out, and no try is lost', async (t) => {

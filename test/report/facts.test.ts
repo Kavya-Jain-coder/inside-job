@@ -32,9 +32,9 @@ test('the facts of a known night', (t) => {
   assert.deepEqual(facts.edition, { known: true, value: '3' });
   assert.deepEqual(facts.unattendedMs, { known: true, value: 8 * 3_600_000 });
   assert.deepEqual(facts.bugs, {
-    planted: 150,
-    caught: 140,
-    timedOut: 3,
+    planted: 104,
+    caught: 95,
+    timedOut: 2,
     plantedAgain: 46,
     missedBefore: { known: true, value: 9 },
     wired: 5,
@@ -254,7 +254,9 @@ test('only the last verdict on a pull request is its state', (t) => {
 
 function lookAtDoor(night: MadeUpNight, times: readonly [string, string], replaces: readonly string[], missed: readonly string[]): void {
   const place = { file: 'lib/door.js', function: 'openDoor', renovation: 'r' };
-  night.at(times[0], 'burglar', 'casing', { kind: 'look-started', ...place, waysIn: missed.length + 2, alreadyKnown: 0, tests: 7 });
+  const breakInsBefore = night.ledger.breakIns().length;
+  night.at(times[0], 'burglar', 'casing', { kind: 'look-started', ...place, waysIn: missed.length + 2, alreadyKnown: 0, tests: 7, breakInsBefore });
+  for (const nth of [1, 2]) night.plant(times[1], { key: `caught again ${nth}`, verdict: 'caught' });
   for (const key of missed) night.plant(times[1], { key });
   const counts = { planted: missed.length + 2, caught: 2, gotAway: missed.length, timedOut: 0, ms: 1 };
   night.at(times[1], 'burglar', 'done', { kind: 'look-finished', ...place, ...counts, replaces, missed });
@@ -275,7 +277,7 @@ test('a look at one function replaces what was known about that function, and no
   const { bugs, holes, laterLooks } = nightFacts(night.ledger);
   assert.deepEqual(holes.filter((hole) => hole.open).map(({ key }) => key), ['lock', 'roof', 'new-1', 'new-2']);
   assert.deepEqual([bugs.missedBefore, bugs.missedNow], [{ known: true, value: 3 }, { known: true, value: 4 }]);
-  assert.equal(bugs.plantedAgain, 4);
+  assert.deepEqual([bugs.planted, bugs.caught, bugs.plantedAgain], [7, 4, 4]);
   assert.deepEqual(laterLooks, [{ file: 'lib/door.js', function: 'openDoor', at: '2026-12-22T22:22:00.000Z' }]);
   assert.equal(holes.at(-1)?.tests, 7);
 
@@ -300,6 +302,66 @@ test('the last look decides what is missed now, with the verdicts it only took o
   assert.deepEqual(holes.filter((hole) => hole.open).map(({ key }) => key), ['b', 'c']);
   assert.deepEqual(bugs.missedNow, { known: true, value: 2 });
   assert.deepEqual(lastLook, { at: '2026-12-23T05:02:00.000Z' });
+});
+
+/** Bugs in the door that the tests catch, or miss, under the keys `<name>-0`, `<name>-1` and so on. */
+function plantInDoor(night: MadeUpNight, time: string, name: string, verdicts: Readonly<{ caught: number; missed: number }>): string[] {
+  for (let nth = 0; nth < verdicts.caught; nth += 1) night.plant(time, { key: `${name}-caught-${nth}`, verdict: 'caught' });
+  const missed = Array.from({ length: verdicts.missed }, (_, nth) => `${name}-${nth}`);
+  for (const key of missed) night.plant(time, { key });
+  return missed;
+}
+
+test('every place for a bug counts once, also when the last look plants all of them again and is killed on the way', (t) => {
+  const night = openNight(t);
+  const files = ['lib/door.js'];
+  const sum = (): number[] => {
+    const { planted, caught, missedBefore, plantedAgain } = nightFacts(night.ledger).bugs;
+    assert.ok(missedBefore.known);
+    assert.equal(planted, caught + missedBefore.value);
+    return [planted, caught, missedBefore.value, plantedAgain];
+  };
+  clockIn(night, '22:00');
+  night.at('22:01', 'burglar', 'casing', { kind: 'survey-started', files, waysIn: 55, alreadyKnown: 0 });
+  const missed = plantInDoor(night, '22:02', 'first', { caught: 23, missed: 32 });
+  assert.deepEqual(sum(), [55, 23, 32, 0], 'before the end of the first survey');
+  night.at('22:03', 'burglar', 'done', { kind: 'survey-finished', planted: 55, caught: 23, gotAway: 32, timedOut: 0, missed, ms: 1 });
+  startJob(night, '22:10', { id: 'w', holes: missed });
+  mergeJob(night, '22:20', 'w', 1, missed);
+
+  const last = { files, waysIn: 55, last: true };
+  night.at('23:00', 'burglar', 'casing', { kind: 'survey-started', ...last, alreadyKnown: 0, breakInsBefore: 55 });
+  const early = plantInDoor(night, '23:01', 'early', { caught: 20, missed: 4 });
+  assert.deepEqual(sum(), [55, 23, 32, 24], 'in the middle of the last look');
+  night.at('23:02', 'burglar', 'casing', { kind: 'survey-started', ...last, alreadyKnown: 24, breakInsBefore: 79 });
+  const late = plantInDoor(night, '23:03', 'late', { caught: 25, missed: 6 });
+  const counts = { planted: 55, caught: 45, gotAway: 10, timedOut: 0, missed: [...early, ...late], ms: 1 };
+  night.at('23:04', 'burglar', 'done', { kind: 'survey-finished', ...counts, last: true });
+  assert.deepEqual(sum(), [55, 23, 32, 55]);
+  const { bugs } = nightFacts(night.ledger);
+  assert.deepEqual([bugs.missedNow, bugs.wired, bugs.wiredLater], [{ known: true, value: 10 }, 32, 0]);
+});
+
+test('a look that the first real shift logged only as a note is a later look too', (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], [{ key: 'a' }], 3);
+  plantInDoor(night, '22:30', 'after the renovation', { caught: 5, missed: 0 });
+  const { planted, caught, missedBefore, plantedAgain } = nightFacts(night.ledger).bugs;
+  assert.deepEqual([planted, caught, missedBefore, plantedAgain], [4, 3, { known: true, value: 1 }, 5]);
+});
+
+test('a first survey that was given up and started from scratch counts its places once', (t) => {
+  const night = openNight(t);
+  const start = { kind: 'survey-started', files: ['lib/door.js'], waysIn: 5, alreadyKnown: 0 };
+  clockIn(night, '22:00');
+  night.at('22:01', 'burglar', 'casing', start);
+  plantInDoor(night, '22:02', 'given up', { caught: 2, missed: 1 });
+  night.at('22:03', 'burglar', 'casing', start);
+  const missed = plantInDoor(night, '22:04', 'finished', { caught: 3, missed: 2 });
+  night.at('22:05', 'burglar', 'done', { kind: 'survey-finished', planted: 5, caught: 3, gotAway: 2, timedOut: 0, missed, ms: 1 });
+  const { planted, caught, missedBefore, plantedAgain } = nightFacts(night.ledger).bugs;
+  assert.deepEqual([planted, caught, missedBefore, plantedAgain], [5, 3, { known: true, value: 2 }, 3]);
 });
 
 test('a rest ends with the next job, and says what the failures had in common', (t) => {

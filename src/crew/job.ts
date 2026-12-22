@@ -267,7 +267,7 @@ type Progress = {
   claims: Record<string, Pick<BugVerdict, 'test' | 'harmless'>>;
   caught: string[];
   harmless: string[];
-  published?: { attempt: number; number: number; url: string; head: string };
+  published?: { attempt: number; number: number; url: string; head: string; title: string };
   passed?: { gate: CommitGate; checks: CommitChecks };
   ending?: Ending;
 };
@@ -340,7 +340,9 @@ class JobRun {
   /** The event goes first: once the ledger calls the job finished, no crew looks at it again. */
   #finish({ outcome, reason }: Ending): void {
     if (!this.#hasLogged('job-finished')) {
-      this.#log('crew', `${this.#job.title}: ${outcome}. ${reason}`, 'job-finished', { outcome, reason });
+      // By now fewer bugs can be left than the job began with, and the pull request says how many.
+      const title = this.#progress.published?.title ?? this.#job.title;
+      this.#log('crew', `${title}: ${outcome}. ${reason}`, 'job-finished', { outcome, reason });
     }
     this.#tools.ledger.updateJob(this.#job.id, { state: 'finished', outcome, reason });
   }
@@ -809,18 +811,16 @@ class JobRun {
     const { github, ledger } = this.#tools;
     const bench = await this.#workbench();
     const head = await github.pushBranch(bench.path, bench.branch);
-    const { number, url } = await github.ensurePullRequest({
-      branch: bench.branch,
-      title: titleOf(this.#payload, this.#progress.caught.length),
-      body: this.#pullRequestBody(),
-    });
+    // A pull request that is there already keeps its title.
+    const title = published?.title ?? titleOf(this.#payload, this.#progress.caught.length);
+    const { number, url } = await github.ensurePullRequest({ branch: bench.branch, title, body: this.#pullRequestBody() });
     await github.postProof(head, this.#score());
     ledger.updateJob(this.#job.id, { pullRequest: url });
     if (!this.#hasLogged('pull-request', (data) => data['number'] === number && data['head'] === head)) {
       const data = { number, url, branch: bench.branch, head };
       this.#log('inspector', `pull request ${number} is at ${head.slice(0, 9)}: ${url}`, 'pull-request', data);
     }
-    this.#progress.published = { attempt, number, url, head };
+    this.#progress.published = { attempt, number, url, head, title };
     this.#save();
   }
 
@@ -972,12 +972,13 @@ class JobRun {
     const claimed = bugs
       .filter((bug) => harmless.includes(bug.key))
       .map((bug) => `- ${changeInCode(bug)}: ${inText(claims[bug.key]?.harmless ?? '')}`);
+    const isOne = rows.length === 1;
     return [
-      `Someone could have made these mistakes in ${inCode(this.#place())} without any test noticing. Not any more.`,
+      `Someone could have made ${isOne ? 'this mistake' : 'these mistakes'} in ${inCode(this.#place())} without any test noticing. Not any more.`,
       '',
       ...(this.#payload.doubted === undefined
         ? []
-        : ['Tirion had called the bugs in this table harmless. Asked for a second opinion, it found an input that shows the difference.', '']),
+        : [`Tirion had called the ${isOne ? 'bug' : 'bugs'} in this table harmless. Asked for a second opinion, it found an input that shows the difference.`, '']),
       '| Planted bug | The tests before | Caught now by |',
       '| --- | --- | --- |',
       ...rows,
