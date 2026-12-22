@@ -7,6 +7,7 @@ import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { WayIn } from '../../src/burglar/breakin.ts';
 import { findWaysIn } from '../../src/burglar/mutate.ts';
+import type { WorkOrder } from '../../src/coder.ts';
 import { hashText, nextStep, runJob, titleOf, whyWait } from '../../src/crew/job.ts';
 import type { JobPayload, JobTools } from '../../src/crew/job.ts';
 import { House } from '../../src/house.ts';
@@ -61,6 +62,30 @@ async function openJob(t: TestContext, payload: JobPayload, script: Script = {},
     tools.ledger.events().filter((event) => event.kind === kind).map((event) => event.data as Record<string, unknown>);
   return { town, tools, job, of, run: () => runJob(job, tools) };
 }
+
+test('what the coder notes is in the log, and the next try knows how long the full check took', async (t) => {
+  const { tools, run } = await openJob(t, wire(SMALL_HOLES), { locksmith: ['lazy', 'good'] });
+  const work = tools.coder.work.bind(tools.coder);
+  const checks: Array<number | undefined> = [];
+  t.mock.method(tools.coder, 'work', (order: WorkOrder) => {
+    checks.push(order.checkMs);
+    order.note('a line from the test');
+    return work(order);
+  });
+  assert.equal((await run())?.outcome, 'merged');
+  assert.equal(checks.length, 2);
+  assert.equal(checks[0], undefined);
+  assert.ok((checks[1] ?? 0) > 0, `${checks[1]} ms`);
+  // A job that has not run a check yet uses what an earlier job found out.
+  await runJob(addJob(tools.ledger, wire(CLAMP_HOLES, 'clamp'), 'job-2'), tools);
+  assert.equal(checks.length, 3);
+  assert.ok((checks[2] ?? 0) > 0, `${checks[2]} ms`);
+  const lines = tools.ledger.events().filter(({ job, message }) => job === 'job-1' && message === 'a line from the test');
+  assert.deepEqual(lines.map(({ role, job, kind, data }) => ({ role, job, kind, data })), [
+    { role: 'locksmith', job: 'job-1', kind: 'note', data: { attempt: 1 } },
+    { role: 'locksmith', job: 'job-1', kind: 'note', data: { attempt: 2 } },
+  ]);
+});
 
 const finishedSteps = (events: readonly LedgerEvent[]): unknown[] =>
   events.filter((event) => event.kind === 'step-finished').map((event) => (event.data as { step: string }).step);
