@@ -22,11 +22,21 @@ import {
   defaultCopyCount,
   openScratchCopies,
 } from '../burglar/breakin.ts';
-import type { FunctionPlace, WayIn } from '../burglar/breakin.ts';
+import type { Confirmation, FunctionPlace, WayIn } from '../burglar/breakin.ts';
 import { findAgain, functionsIn } from '../burglar/mutate.ts';
+import { sayChange } from '../burglar/words.ts';
 import { locksmithTask, renovatorTask } from '../coder.ts';
 import type { BugVerdict, Coder, Hole, SonarIssue, WorkerResult, WorkerRole } from '../coder.ts';
-import { alarmFile, changes, commit, enforce, onlyAddsLines, startAlarmFile, supportedNode } from '../house.ts';
+import {
+  alarmFile,
+  alarmThatFailed,
+  changes,
+  commit,
+  enforce,
+  onlyAddsLines,
+  startAlarmFile,
+  supportedNode,
+} from '../house.ts';
 import type { House, Workbench } from '../house.ts';
 import type { CommitChecks } from '../inspector/checks.ts';
 import { GitHubError } from '../inspector/github.ts';
@@ -82,8 +92,13 @@ export type JobTools = Readonly<{
   sonar: SonarClient;
   thinkers: Thinkers;
   mailbox: FileAgentMailboxStore;
-  /** Fires at clock-out. The step under way is finished, and no other one starts. */
-  stop: AbortSignal;
+  /**
+   * True when the job may not go on: the step under way is finished, and no other one starts. A job with an open
+   * pull request gets some time after clock-out. `hasPassed` means that only the merge is left to do.
+   */
+  isOver(hasPassed: boolean): boolean;
+  /** Ends Tirion's work, for when that time is up too. */
+  cutOff: AbortSignal;
   /** Returns when it is time to try again. Throws `ShiftOver` when the shift ends first. */
   wait(why: WaitReason, tries: number, detail: string): Promise<void>;
 }>;
@@ -132,6 +147,8 @@ const BUGS_PER_COPY = 4;
 const SLICE_IS_OVER = 0.75;
 const OUTPUT_TAIL = 4000;
 const LONGEST_REASON = 500;
+const LONGEST_TITLE = 100;
+const LONGEST_SUBJECT = 72;
 /** A longer function is not quoted whole, because Tirion can open the file. */
 const LONGEST_SOURCE_LINES = 120;
 
@@ -149,11 +166,17 @@ export function whyWait(error: unknown): WaitReason | undefined {
   return busy || outage || NETWORK_TROUBLE.test(error.message) ? 'connection' : undefined;
 }
 
-/** Such as `Catch 4 bugs the tests missed in parse() near line 1208`. `caught` is known once the tests are written. */
+/**
+ * Such as `Catch 4 bugs the tests missed in parse() near line 1208`, or `Fix parse(): ` and SonarQube's own sentence.
+ * `caught` is known once the tests are written.
+ */
 export function titleOf({ bugs, issue, doubted, ...place }: JobPayload, caught?: number): string {
-  const line = issue?.line ?? bugs[0]?.line;
+  if (issue !== undefined) {
+    const sentence = onOneLine(issue.message).replace(/\.$/, '');
+    return shortAtWord(`Fix ${placeName(place)}: ${sentence === '' ? issue.rule : sentence}`, LONGEST_TITLE);
+  }
+  const line = bugs[0]?.line;
   const where = `in ${placeName(place)}${line === undefined ? '' : ` near line ${line}`}`;
-  if (issue !== undefined) return `Fix ${issue.rule} ${where}`;
   if (doubted !== undefined && caught === undefined) return `Doubt ${count(bugs.length, 'bug')} called harmless ${where}`;
   return `Catch ${count(caught ?? bugs.length, 'bug')} the tests missed ${where}`;
 }
@@ -352,7 +375,7 @@ class JobRun {
         if (kind === 'workflow.checkpointed' && checkpoint !== undefined) this.#store({ workflow: checkpoint });
       },
     });
-    const input = { input: { job: this.#job.id }, drain: this.#tools.stop };
+    const input = { input: { job: this.#job.id } };
     const checkpoint = this.#lastCheckpoint;
     const { status } = await (checkpoint === undefined
       ? runner.run(workflow, input)
@@ -368,6 +391,8 @@ class JobRun {
     const decided = this.#progress.ending !== undefined && name !== 'close';
     // A step that decided the ending just before the crew died has done its work, but nothing says so yet.
     if (decided && !this.#hasLogged('step-started', (data) => data['step'] === name)) return;
+    // A job with an ending only has to be closed, which is always worth the moment it takes.
+    if (this.#progress.ending === undefined && this.#tools.isOver(this.#progress.passed !== undefined)) throw new ShiftOver();
     const position = `step ${place.number} of ${place.of}, ${name}`;
     this.#log(role, `starts ${position}`, 'step-started', place);
     const started = performance.now();
@@ -433,13 +458,16 @@ class JobRun {
       this.#progress.issue = current;
     }
     const found = this.#findBugs(bench, bugs);
-    const missed = await this.#plant(bench, found);
+    const outcomes = await this.#tryOut(bench, found);
+    const missed = missedIn(outcomes);
     const caught = found.filter((bug) => !missed.has(bug.key));
     const open = found.filter((bug) => missed.has(bug.key));
     if (issue === undefined) {
       this.#progress.bugs = open;
       for (const bug of caught) {
-        this.#log('burglar', `${describe(bug)} is caught by now, so it needs no alarm`, 'caught-by-now', { key: bug.key });
+        const by = await alarmThatFailed(bench, outcomes.find(({ key }) => key === bug.key)?.output ?? '');
+        const message = `${describe(bug)} is caught by now${by === undefined ? '' : ` by ${by}`}, so it needs no alarm`;
+        this.#log('burglar', message, 'caught-by-now', { key: bug.key, ...(by === undefined ? {} : { by }) });
       }
       if (open.length === 0) {
         const gone = count(bugs.length - found.length, 'bug');
@@ -535,10 +563,10 @@ class JobRun {
 
   async #askTirion(bench: Workbench): Promise<WorkerResult> {
     const { attempt } = this.#progress;
-    const { secondModel } = this.#tools;
+    const { secondModel, cutOff } = this.#tools;
     const model = this.#payload.doubted === undefined || secondModel === undefined ? {} : { model: secondModel };
     const task = await this.#task(bench);
-    const result = await this.#tools.coder.work({ workbench: bench, role: this.#worker, task, ...model });
+    const result = await this.#tools.coder.work({ workbench: bench, role: this.#worker, task, signal: cutOff, ...model });
     const { outcome, sessionId, durationMs, sessionCostUsd, reason } = result;
     this.#log(this.#worker, `Tirion worked ${Math.round(durationMs / 1000)} s on try ${attempt}: ${outcome}`, 'tirion', {
       session: sessionId,
@@ -547,6 +575,7 @@ class JobRun {
       costUsd: sessionCostUsd ?? null,
       attempt,
     });
+    if (cutOff.aborted) throw new ShiftOver();
     if (outcome === 'out-of-quota') throw new OutOfReach('quota', reason ?? 'Tirion is out of quota.');
     if (outcome === 'connection-lost') throw new OutOfReach('connection', reason ?? 'Tirion lost its connection.');
     return result;
@@ -670,8 +699,13 @@ class JobRun {
     return fullCheck(bench.path, this.#tools.checkCommand, this.#tools.nightDir);
   }
 
-  /** Plants the bugs one at a time in copies of the workbench, and returns the keys of those the tests missed. */
+  /** Plants the bugs, and returns the keys of those the tests missed. */
   async #plant(bench: Workbench, bugs: readonly WayIn[]): Promise<Set<string>> {
+    return missedIn(await this.#tryOut(bench, bugs));
+  }
+
+  /** Plants the bugs one at a time in copies of the workbench. */
+  async #tryOut(bench: Workbench, bugs: readonly WayIn[]): Promise<Confirmation[]> {
     const { nightDir, testCommand } = this.#tools;
     const wanted = Math.max(1, Math.ceil(bugs.length / BUGS_PER_COPY));
     const copies = openScratchCopies(bench.path, Math.min(defaultCopyCount(), wanted), proofDirectory(nightDir));
@@ -681,8 +715,7 @@ class JobRun {
       );
       // The copies are removed below, so every share has to end first, even when one fails.
       await Promise.allSettled(shares);
-      const confirmations = (await Promise.all(shares)).flat();
-      return new Set(confirmations.filter(({ verdict }) => verdict === 'got-away').map(({ key }) => key));
+      return (await Promise.all(shares)).flat();
     } finally {
       closeScratchCopies(proofDirectory(nightDir));
     }
@@ -743,7 +776,7 @@ class JobRun {
     progress.findings = note;
     await this.#handOff('inspector', this.#worker, note);
     this.#save();
-    if (this.#tools.stop.aborted) throw new ShiftOver();
+    if (this.#tools.isOver(false)) throw new ShiftOver();
   }
 
   async #publish(): Promise<void> {
@@ -811,7 +844,7 @@ class JobRun {
       // An answer before the limit is final: waiting longer cannot change it.
       const early = performance.now() - asked < slice * SLICE_IS_OVER * 60_000;
       if (answer.status !== 'none' || early) return answer;
-      if (this.#tools.stop.aborted) throw new ShiftOver();
+      if (this.#tools.isOver(false)) throw new ShiftOver();
       if (left <= 1) return answer;
     }
   }
@@ -937,7 +970,8 @@ class JobRun {
     const { published, caught } = this.#progress;
     if (published !== undefined) return `Address the findings on pull request ${published.number}`;
     const title = titleOf(this.#payload, caught.length);
-    return title.length <= 72 ? title : title.replace(/ in .*$/, '').slice(0, 72);
+    if (title.length <= LONGEST_SUBJECT || this.#payload.issue !== undefined) return shortAtWord(title, LONGEST_SUBJECT);
+    return title.replace(/ in .*$/, '');
   }
 
   /** Such as `3 of 4 planted bugs caught, 1 called harmless`. */
@@ -1076,9 +1110,12 @@ function linesOf(text: string, first: number, last: number): string {
   return text.split('\n').slice(first - 1, last).join('\n');
 }
 
+function missedIn(outcomes: readonly Confirmation[]): Set<string> {
+  return new Set(outcomes.filter(({ verdict }) => verdict === 'got-away').map(({ key }) => key));
+}
+
 function describe(bug: WayIn): string {
-  const change = bug.replacement === LEFT_OUT ? 'was left out' : `became ${shortCode(bug.replacement)}`;
-  return `${bug.file}:${bug.line} ${shortCode(bug.original)} ${change}`;
+  return `${bug.file}:${bug.line} ${sayChange(bug, shortCode)}`;
 }
 
 function shortCode(code: string): string {
@@ -1087,8 +1124,7 @@ function shortCode(code: string): string {
 }
 
 function changeInCode(bug: WayIn): string {
-  const change = bug.replacement === LEFT_OUT ? 'was left out' : `became ${inCode(shortCode(bug.replacement))}`;
-  return `${inCode(`${bug.file}:${bug.line}`)} ${inCode(shortCode(bug.original))} ${change}`;
+  return `${inCode(`${bug.file}:${bug.line}`)} ${sayChange(bug, (code) => inCode(shortCode(code)))}`;
 }
 
 /** A code span for a table: a bar would end the cell, and the fence must be longer than any run of backticks inside. */
@@ -1111,6 +1147,14 @@ function inText(text: string): string {
 
 function onOneLine(text: string): string {
   return text.replaceAll(/[\p{Cc}\s]+/gu, ' ').trim();
+}
+
+/** Cuts between two words, so that nobody reads half of one. */
+function shortAtWord(text: string, longest: number): string {
+  if (text.length <= longest) return text;
+  const cut = text.slice(0, longest);
+  const words = cut.slice(0, cut.lastIndexOf(' ')).replace(/[\s,;:.]+$/, '');
+  return `${words}\u2026`;
 }
 
 function messageOf(error: unknown): string {

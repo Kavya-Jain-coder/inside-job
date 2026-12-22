@@ -3,104 +3,22 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test as nodeTest } from 'node:test';
 import type { TestContext } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createWorkQueue } from '@future-agi/omega-core';
-import { loadConfig } from '../../src/config.ts';
 import type { JobPayload } from '../../src/crew/job.ts';
 import { JobLease, enqueue, lockOut } from '../../src/crew/lease.ts';
-import { runCrew } from '../../src/crew/shift.ts';
-import type { CrewOptions } from '../../src/crew/shift.ts';
 import { Ledger } from '../../src/ledger.ts';
-import type { Job, LedgerEvent } from '../../src/ledger.ts';
-import { nightFacts } from '../../src/report/facts.ts';
+import type { LedgerEvent } from '../../src/ledger.ts';
 import { temporaryDirectory } from '../helpers.ts';
-import type { Moment, ShiftOrder } from './shift-process.ts';
-import { MORE, PROJECT, RULES, TOWN_TESTS, buildTown, git } from './town.ts';
+import { dataOf, flagsOf, inShort, isIdle, ofKind, readNight, test, timeOf, workShift, workUntilKilled } from './shift-tools.ts';
+import { MORE, PROJECT, RULES, buildTown, git } from './town.ts';
 import type { OpenIssue, Script, Town } from './town.ts';
 
-/** Every test here starts processes, so a hang has to fail. */
-const TEST_LIMIT_MS = 240_000;
-
-function test(name: string, body: (t: TestContext) => Promise<void> | void): void {
-  void nodeTest(name, { timeout: TEST_LIMIT_MS }, body);
-}
-
 const CLI = fileURLToPath(new URL('../../src/cli.ts', import.meta.url));
-const SHIFT_PROCESS = fileURLToPath(new URL('shift-process.ts', import.meta.url));
 const NAMING: OpenIssue = { key: 'issue-1', rule: 'javascript:S117', message: 'Rename this.', line: 3, until: '(number)' };
 const BRACES: OpenIssue = { key: 'issue-2', rule: 'javascript:S121', message: 'Add braces.', line: 4, until: '{ return false; }' };
-
-function flagsOf(town: Town): string[] {
-  const { target, nightDir, repo } = town;
-  return ['--target', target, '--night-dir', nightDir, '--repo', repo, '--test-command', TOWN_TESTS.join(' '), '--gate-wait-minutes', '0.5'];
-}
-
-function readNight(town: Town) {
-  const ledger = new Ledger(join(town.runDir, 'ledger.db'));
-  const read = { events: ledger.events(), jobs: ledger.jobs(), boots: ledger.boots(), breakIns: ledger.breakIns(), facts: nightFacts(ledger) };
-  ledger.close();
-  return read;
-}
-
-const dataOf = (event: LedgerEvent | undefined): Record<string, unknown> => (event?.data ?? {}) as Record<string, unknown>;
-const ofKind = (events: readonly LedgerEvent[], kind: string): LedgerEvent[] => events.filter((event) => event.kind === kind);
-
-const environmentOf = ({ sonarUrl }: Town) => ({ SONAR_HOST_URL: sonarUrl, SONAR_PROJECT: PROJECT });
-
-const optionsFor = ({ bin }: Town): CrewOptions => ({ tirion: join(bin, 'tirion'), gh: join(bin, 'gh'), firstWaitMs: 50, pollMs: 10 });
-
-/** Works a shift in a process of its own until it is killed at that moment. */
-async function workUntilKilled(t: TestContext, town: Town, moment: Moment, options: CrewOptions = {}, flags: readonly string[] = []): Promise<void> {
-  const order: ShiftOrder = {
-    moment,
-    flags: ['--run-dir', town.runDir, ...flagsOf(town), ...flags],
-    environment: environmentOf(town),
-    options: { ...optionsFor(town), ...options },
-  };
-  const crew = spawn(process.execPath, [SHIFT_PROCESS, JSON.stringify(order)], { stdio: ['ignore', 'ignore', 'inherit'] });
-  t.after(() => crew.kill('SIGKILL'));
-  assert.deepEqual(await once(crew, 'exit'), [null, 'SIGKILL']);
-}
-
-/** Works a shift in this process, and ends it when a line for which `isEnough` holds is in the log. */
-async function workShift(
-  town: Town,
-  isEnough: (event: LedgerEvent) => boolean,
-  options: CrewOptions = {},
-  flags: readonly string[] = [],
-) {
-  const { runDir } = town;
-  const config = loadConfig(['--run-dir', runDir, ...flagsOf(town), ...flags], environmentOf(town));
-  const stop = new AbortController();
-  const crew = runCrew(config, stop.signal, { ...optionsFor(town), ...options });
-  const ended = new AbortController();
-  const watching = (async () => {
-    while (!ended.signal.aborted) {
-      if (existsSync(join(runDir, 'events.jsonl')) && readNight(town).events.some(isEnough)) stop.abort();
-      await sleep(100);
-    }
-  })();
-  try {
-    return { code: await crew, ...readNight(town) };
-  } finally {
-    ended.abort();
-    await watching;
-  }
-}
-
-const isIdle = (event: LedgerEvent): boolean => event.kind === 'watching' && String(dataOf(event)['why']).startsWith('every job');
-
-function inShort(jobs: readonly Job[], events: readonly LedgerEvent[]): string[] {
-  const rows = new Map(jobs.map((job) => [job.id, job]));
-  return ofKind(events, 'job-finished').map((event) => {
-    const job = rows.get(event.job ?? '');
-    const { file, function: name } = job?.payload as JobPayload;
-    return `${job?.kind} ${name} in ${file}: ${job?.outcome}`;
-  });
-}
 
 test('a night starts with the SonarQube issue, follows its renovation, and ends with the other holes', async (t) => {
   const script = { openIssues: [NAMING, BRACES], renovator: ['grows', 'braces'] } as const;
@@ -180,7 +98,6 @@ async function buildLargeTown(t: TestContext, script: Script): Promise<Town> {
 
 /** Three tries for each job that fails. */
 const lazyFor = (jobs: number) => Array.from({ length: 3 * jobs }, () => 'lazy' as const);
-const timeOf = (event: LedgerEvent | undefined): number => Date.parse(event?.time ?? '');
 
 test('three failed jobs in a row lead to a rest, a fourth to a longer one, and a good job closes the breaker', async (t) => {
   const town = await buildLargeTown(t, { locksmith: [...lazyFor(4), 'good'] });
@@ -447,16 +364,15 @@ test('a lease that runs out is taken again, and one of a dead crew is waited for
   // The clock is a mock, so a busy machine cannot make a lease run out, and no timer outlives the test.
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.UTC(2026, 11, 22) });
   const queue = createWorkQueue({ filePath: join(temporaryDirectory(t), 'queue.jsonl'), leaseVisibilityMs: 20_000 });
-  const stop = new AbortController();
   enqueue(queue, { id: 'job-1', kind: 'wire' });
   const holder = (): string | undefined => queue.listEvents().findLast(({ type }) => type === 'leased')?.workerId;
   const leases = (): number => queue.listEvents().filter(({ type }) => type === 'leased').length;
   const dead = new JobLease(queue, 'job-1', 'dead', () => undefined);
-  await dead.take(1_000_000, stop.signal);
+  await dead.take(1_000_000, () => false);
 
   let lost = 0;
   const next = new JobLease(queue, 'job-1', 'next', () => (lost += 1));
-  const taking = next.take(5000, stop.signal);
+  const taking = next.take(5000, () => false);
   await sleep(300);
   assert.equal(holder(), 'dead');
   t.mock.timers.setTime(Date.now() + 20_001);

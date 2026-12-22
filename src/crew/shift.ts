@@ -58,6 +58,8 @@ export type CrewOptions = Readonly<{
   restMs?: number;
   /** What the last look may take on top of the time the first one took. */
   lookMarginMs?: number;
+  /** How long a job with an open pull request may go on after the end of the shift. */
+  overtimeMs?: number;
 }>;
 
 /** The exit codes that the watchman reads. Any other one is a crash. */
@@ -71,8 +73,9 @@ const FIRST_WAIT_MS = 30_000;
 const LONGEST_WAIT_MS: Readonly<Record<WaitReason, number>> = { quota: 30 * 60_000, connection: 5 * 60_000 };
 const FIRST_REST_MS = 30 * 60_000;
 const LOOK_MARGIN_MS = 10 * 60_000;
-/** About as many bugs as a small library has. More files are surveyed once these are dealt with. */
-const BUGS_PER_BATCH = 1500;
+const OVERTIME_MS = 10 * 60_000;
+/** More than a small library has: picomatch has 1,933. More files are surveyed once these are dealt with. */
+const BUGS_PER_BATCH = 3000;
 
 /** What the events of a survey are called when it looks at one function only. */
 const LOOK_KINDS: Readonly<Record<string, string>> = { 'survey-started': 'look-started', 'survey-finished': 'look-finished' };
@@ -152,10 +155,13 @@ class Shift {
   readonly #sonar: SonarClient;
   readonly #thinkers: Thinkers;
   readonly #stop = new AbortController();
+  /** Fires when the overtime is up as well. */
+  readonly #cutOff = new AbortController();
   readonly #boot: number;
   readonly #night: Night;
   readonly #pulse: Heartbeat;
   readonly #endsAt: number;
+  readonly #overtimeEndsAt: number;
   readonly #queue: WorkQueue;
   readonly #tools: JobTools;
   #endReason: EndReason = 'time';
@@ -181,7 +187,8 @@ class Shift {
     const startedAt = ledger.boots()[0]?.startedAt ?? new Date().toISOString();
     this.#night = { id: createHash('sha256').update(`${runDir}\0${startedAt}`).digest('hex').slice(0, 10), holesPerJob };
     this.#endsAt = endOfShift(new Date(startedAt), config);
-    this.#pulse = new Heartbeat(openLog(ledger, runDir), this.#endsAt, () => this.#end('time'));
+    this.#overtimeEndsAt = this.#endsAt + (options.overtimeMs ?? OVERTIME_MS);
+    this.#pulse = new Heartbeat(openLog(ledger, runDir), this.#endsAt, () => this.#timeIsUp());
     this.#log = this.#pulse.log;
     const papers = join(nightDir, 'nights', this.#night.id);
     this.#queue = createWorkQueue({
@@ -204,7 +211,8 @@ class Shift {
       sonar: this.#sonar,
       thinkers: this.#thinkers,
       mailbox: new FileAgentMailboxStore(join(papers, 'mailbox.json')),
-      stop: this.#stop.signal,
+      isOver: (hasPassed) => this.#isOver(hasPassed),
+      cutOff: this.#cutOff.signal,
       wait: (why, tries, detail) => this.#wait(why, tries, detail),
     };
   }
@@ -237,18 +245,45 @@ class Shift {
     const endsInARest = reason === 'time' && this.#breaker().restsUntil >= this.#endsAt;
     this.#endReason = endsInARest ? 'breaker' : reason;
     this.#stop.abort(new ShiftOver());
+    if (reason !== 'time' || !this.#hasOpenPullRequest()) return;
+    const minutes = Math.ceil((this.#overtimeEndsAt - Date.now()) / 60_000);
+    this.#log('crew', `the time is up; the job with the open pull request may finish, for up to ${minutes} min`, {});
   }
 
-  /** Throws when the shift is over. A timer can be early or late, so the clock decides. */
-  #checkClock(): void {
+  #timeIsUp(): void {
+    this.#end('time');
+    if (Date.now() >= this.#overtimeEndsAt) this.#cutOff.abort();
+  }
+
+  /**
+   * True when nothing more may be done. A timer can be early or late, so the clock decides. A job whose pull request
+   * is open goes on into the overtime, because otherwise somebody has to press the last button in the morning. When
+   * only the merge is left, not even the end of the overtime stops it. A stop by signal allows neither.
+   */
+  #isOver(hasPassed = false): boolean {
     if (Date.now() >= this.#endsAt) this.#end('time');
-    this.#stop.signal.throwIfAborted();
+    if (!this.#stop.signal.aborted) return false;
+    if (this.#signal.aborted || !this.#hasOpenPullRequest()) return true;
+    return !hasPassed && Date.now() >= this.#overtimeEndsAt;
+  }
+
+  #checkClock(): void {
+    if (this.#isOver()) throw new ShiftOver();
+  }
+
+  #jobUnderWay(): Job | undefined {
+    return this.#plannedJobs().find(({ state, outcome }) => state === 'running' && outcome === null);
+  }
+
+  #hasOpenPullRequest(): boolean {
+    const job = this.#jobUnderWay();
+    return job !== undefined && job.pullRequest !== null;
   }
 
   #logRestart(): void {
     if (this.#ledger.boots().length === 1) return;
     const cause = process.env[RESTART_CAUSE_VARIABLE] === 'drill' ? 'drill' : 'crash';
-    const running = this.#plannedJobs().find(({ state, outcome }) => state === 'running' && outcome === null);
+    const running = this.#jobUnderWay();
     const place = running === undefined ? undefined : nextStep(running, this.#ledger.events());
     const message =
       place === undefined ? 'back at work; no job was under way' : `picked up again at step ${place.number} of ${place.of}`;
@@ -288,7 +323,7 @@ class Shift {
   async #work(): Promise<void> {
     for (;;) {
       this.#checkClock();
-      const begun = this.#plannedJobs().find(({ state, outcome }) => state === 'running' && outcome === null);
+      const begun = this.#jobUnderWay();
       if (begun !== undefined) await this.#runJob(begun);
       else if (this.#isLookDue()) await this.#takeLastLook();
       else if (!(await this.#rest())) await this.#goOn();
@@ -347,9 +382,11 @@ class Shift {
 
   /** Sleeps until then, and takes the last look when its time comes: the Burglar needs neither a model nor a rest. */
   async #pause(until: number): Promise<void> {
+    // The end of the shift does not wake a job that may go on after it.
+    const signal = this.#hasOpenPullRequest() ? this.#signal : this.#stop.signal;
     for (;;) {
-      const lookBy = this.#isLooking ? Infinity : this.#lookBy();
-      await sleepUntil(Math.min(until, lookBy), this.#stop.signal);
+      const lookBy = this.#isLooking || this.#stop.signal.aborted ? Infinity : this.#lookBy();
+      await sleepUntil(Math.min(until, lookBy), signal);
       this.#checkClock();
       if (Date.now() >= until) return;
       const { doing } = this.#pulse;
@@ -366,7 +403,7 @@ class Shift {
     const lease = new JobLease(this.#queue, job.id, `crew-${process.pid}`, () => {
       this.#log('crew', 'the hold on the job ran out, as it does when the computer sleeps; took the same job again', { job: job.id });
     });
-    await lease.take(LEASE_MS / RENEWALS_PER_LEASE, this.#stop.signal);
+    await lease.take(LEASE_MS / RENEWALS_PER_LEASE, () => this.#isOver());
     let settle = (): void => lease.release();
     try {
       const ending = await runJob(job, this.#tools);
@@ -785,9 +822,10 @@ class Shift {
   }
 
   async #wait(why: WaitReason, tries: number, detail: string): Promise<void> {
-    this.#stop.signal.throwIfAborted();
+    this.#checkClock();
     const growing = (this.#options.firstWaitMs ?? FIRST_WAIT_MS) * 2 ** tries;
-    const ms = Math.max(0, Math.min(growing, LONGEST_WAIT_MS[why], this.#endsAt - Date.now()));
+    const end = this.#hasOpenPullRequest() ? this.#overtimeEndsAt : this.#endsAt;
+    const ms = Math.max(0, Math.min(growing, LONGEST_WAIT_MS[why], end - Date.now()));
     const what = why === 'quota' ? 'Tirion is out of quota' : 'no connection';
     this.#log('crew', `${what}, next try in ${Math.ceil(ms / 1000)} s: ${detail}`, { kind: 'wait', why, ms });
     const until = Date.now() + ms;
@@ -797,7 +835,7 @@ class Shift {
   }
 
   async #surveyMeanwhile(ms: number): Promise<void> {
-    if (this.#nothingLeft || this.#lastLook() === 'taken' || !this.#hasTimeToSurvey()) return;
+    if (this.#stop.signal.aborted || this.#nothingLeft || this.#lastLook() === 'taken' || !this.#hasTimeToSurvey()) return;
     const waited = AbortSignal.timeout(Math.round(ms));
     try {
       const batch = this.#openBatch() ?? (await this.#chooseBatch());

@@ -51,9 +51,9 @@ export class JobLease {
   }
 
   /** Waits until a lease that a killed crew left behind has run out. */
-  async take(renewEveryMs: number, stop: AbortSignal): Promise<void> {
+  async take(renewEveryMs: number, isOver: () => boolean): Promise<void> {
     while (!this.#lease()) {
-      if (stop.aborted) throw new ShiftOver();
+      if (isOver()) throw new ShiftOver();
       await sleep(TRY_AGAIN_MS);
     }
     this.#timer = setInterval(() => this.#renew(), renewEveryMs);

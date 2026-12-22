@@ -124,7 +124,7 @@ test('nothing inside a function above 60 is renovated, and one job tells the hum
   const { renovations, refusals } = sortFindings([file], found, NIGHT);
   assert.deepEqual(renovations.map(({ unit }) => unit.function), ['fine']);
   assert.deepEqual(refusals.map(({ issue: { line } }) => line), [1, 2, 3]);
-  assert.deepEqual(refusals.map(({ job }) => job?.title), ['Fix javascript:S1 in big() near line 1', undefined, undefined]);
+  assert.deepEqual(refusals.map(({ job }) => job?.title), [`Fix big(): ${complexity(61).slice(0, -1)}`, undefined, undefined]);
   assert.match(refusals[0]?.why ?? '', /^The complexity of big\(\) is 61\./);
 });
 

@@ -2,8 +2,11 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import type { CrewOptions } from '../../src/crew/shift.ts';
 
-/** When the crew is to be killed: at the start of a rest, inside a look at one function, or between two files of the report. */
-export type Moment = 'rest' | 'look' | 'report';
+/**
+ * When the crew is to be killed: at the start of a rest, inside a look at one function, between two files of the
+ * report, or when the time is up and a pull request is open.
+ */
+export type Moment = 'rest' | 'look' | 'report' | 'overtime';
 
 export type ShiftOrder = Readonly<{ moment: Moment; flags: readonly string[]; environment: Record<string, string>; options: CrewOptions }>;
 
@@ -20,6 +23,7 @@ async function main({ moment, flags, environment, options }: ShiftOrder): Promis
     const line = String(data);
     isLooking ||= line.includes('"kind":"look-started"');
     if (moment === 'rest' && line.includes('"kind":"breaker"')) die();
+    if (moment === 'overtime' && line.includes('the time is up')) die();
     if (moment === 'look' && isLooking && line.includes('"kind":"break-in"')) die();
   };
   fs.renameSync = (from, to) => {

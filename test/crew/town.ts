@@ -106,6 +106,8 @@ export type Script = Readonly<{
   scout?: 'backwards';
   /** The merge of this pull request also loses this file, as a careless resolution of a conflict would. */
   loses?: Readonly<{ pull: number; file: string }>;
+  /** SonarQube has not analysed any pull request yet. */
+  holdsGate?: true;
 }>;
 
 const STAND_IN_TIRION = `#!${process.execPath}
@@ -306,7 +308,7 @@ const routes = {
     return { paging: { total: listed.length }, issues: listed };
   },
   '/api/project_pull_requests/list': () => ({
-    pullRequests: read('github.json').pulls.map((pull) => ({ key: String(pull.number), commit: { sha: headOf(pull) } })),
+    pullRequests: read('script.json').holdsGate ? [] : read('github.json').pulls.map((pull) => ({ key: String(pull.number), commit: { sha: headOf(pull) } })),
   }),
   '/api/qualitygates/project_status': (pull) => {
     const status = verdictOn(pull).gate ?? 'OK';
