@@ -252,6 +252,101 @@ test('only the last verdict on a pull request is its state', (t) => {
   assert.deepEqual(all, { passed: 1, failed: 1, none: 1 });
 });
 
+function lookAtDoor(night: MadeUpNight, times: readonly [string, string], replaces: readonly string[], missed: readonly string[]): void {
+  const place = { file: 'lib/door.js', function: 'openDoor', renovation: 'r' };
+  night.at(times[0], 'burglar', 'casing', { kind: 'look-started', ...place, waysIn: missed.length + 2, alreadyKnown: 0, tests: 7 });
+  for (const key of missed) night.plant(times[1], { key });
+  const counts = { planted: missed.length + 2, caught: 2, gotAway: missed.length, timedOut: 0, ms: 1 };
+  night.at(times[1], 'burglar', 'done', { kind: 'look-finished', ...place, ...counts, replaces, missed });
+}
+
+test('a look at one function replaces what was known about that function, and nothing else', (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js', 'lib/roof.js'], [
+    { key: 'door' },
+    { key: 'lock', function: 'lockDoor' },
+    { key: 'roof', file: 'lib/roof.js' },
+  ], 4);
+  startJob(night, '22:10', { id: 'r', jobKind: 'renovate' });
+  mergeJob(night, '22:20', 'r', 1, []);
+  lookAtDoor(night, ['22:21', '22:22'], ['door'], ['new-1', 'new-2']);
+
+  const { bugs, holes, laterLooks } = nightFacts(night.ledger);
+  assert.deepEqual(holes.filter((hole) => hole.open).map(({ key }) => key), ['lock', 'roof', 'new-1', 'new-2']);
+  assert.deepEqual([bugs.missedBefore, bugs.missedNow], [{ known: true, value: 3 }, { known: true, value: 4 }]);
+  assert.equal(bugs.plantedAgain, 4);
+  assert.deepEqual(laterLooks, [{ file: 'lib/door.js', function: 'openDoor', at: '2026-12-22T22:22:00.000Z' }]);
+  assert.equal(holes.at(-1)?.tests, 7);
+
+  startJob(night, '22:30', { id: 'w', holes: ['new-1'] });
+  mergeJob(night, '22:40', 'w', 2, ['new-1']);
+  assert.deepEqual(nightFacts(night.ledger).bugs.missedNow, { known: true, value: 3 });
+});
+
+test('the last look decides what is missed now, with the verdicts it only took over', (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js', 'lib/roof.js'], [{ key: 'a' }, { key: 'r', file: 'lib/roof.js' }], 4);
+  lookAtDoor(night, ['22:21', '22:22'], ['a'], ['b']);
+  const files = ['lib/door.js', 'lib/roof.js'];
+  night.at('05:00', 'burglar', 'casing', { kind: 'survey-started', files, waysIn: 6, alreadyKnown: 3, tests: 9, last: true });
+  night.plant('05:01', { key: 'c', file: 'lib/roof.js' });
+  const counts = { planted: 6, caught: 4, gotAway: 2, timedOut: 0, ms: 1 };
+  night.at('05:02', 'burglar', 'done', { kind: 'survey-finished', ...counts, missed: ['b', 'c'], last: true });
+  night.at('05:03', 'scout', 'looked', { kind: 'last-look', jobs: [] });
+
+  const { bugs, holes, lastLook } = nightFacts(night.ledger);
+  assert.deepEqual(holes.filter((hole) => hole.open).map(({ key }) => key), ['b', 'c']);
+  assert.deepEqual(bugs.missedNow, { known: true, value: 2 });
+  assert.deepEqual(lastLook, { at: '2026-12-23T05:02:00.000Z' });
+});
+
+test('a rest ends with the next job, and says what the failures had in common', (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  const fail = (time: string, id: string, reason: string, name = 'gate'): void => {
+    startJob(night, time, { id });
+    step(night, time, id, name, 'started');
+    step(night, time, id, 'close', 'started');
+    finishJob(night, time, id, 'needs-human', reason);
+  };
+  fail('22:01', 'before', 'Something else.', 'fit');
+  for (const [index, head] of ['1a2b3c4d5', '99887766a', '0123456ff'].entries()) {
+    fail(`22:1${index}`, `job-${index}`, `SonarQube gave no verdict for ${head} within ${index + 15} minutes.`);
+  }
+  night.at('22:20', 'crew', 'rests', { kind: 'breaker', failures: 3, ms: 30 * 60_000 });
+  fail('22:50', 'job-3', 'The tests were red.');
+  night.at('22:55', 'crew', 'rests', { kind: 'breaker', failures: 4, ms: 60 * 60_000 });
+  night.at('23:05', 'crew', 'clocked out', { kind: 'clock-out', reason: 'breaker' });
+
+  const { rests, mishaps } = nightFacts(night.ledger);
+  assert.equal(mishaps.breaker, null);
+  assert.deepEqual(rests.map(({ ms, failures, common }) => ({ ms, failures, common })), [
+    {
+      ms: 30 * 60_000,
+      failures: 3,
+      common: { reason: 'SonarQube gave no verdict for 0123456ff within 17 minutes.', step: 'gate', file: 'lib/door.js' },
+    },
+    { ms: 10 * 60_000, failures: 4, common: { reason: null, step: 'gate', file: 'lib/door.js' } },
+  ]);
+});
+
+test('a bug that the tests catch by now is no longer called harmless', (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], [{ key: 'a' }, { key: 'b' }]);
+  for (const key of ['a', 'b']) {
+    night.at('22:10', 'locksmith', 'harmless', { kind: 'harmless', job: 'j', key, reason: 'Never read.' });
+  }
+  night.at('22:20', 'locksmith', 'harmless', { kind: 'harmless', job: 'k', key: 'a', reason: 'Still never read.', opinion: 2 });
+  night.at('22:21', 'burglar', 'caught', { kind: 'caught-by-now', job: 'k', key: 'b' });
+  assert.deepEqual(nightFacts(night.ledger).holes.map(({ harmless, opinions }) => [harmless, opinions]), [
+    ['Still never read.', 2],
+    [null, 0],
+  ]);
+});
+
 test('an empty ledger gives reasons, not zeros, for what cannot be known', (t) => {
   const facts = nightFacts(openNight(t).ledger);
   assert.equal(facts.unattendedMs.known, false);

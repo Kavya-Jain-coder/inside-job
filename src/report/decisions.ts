@@ -1,5 +1,5 @@
 import type { Hole, JobFacts, NightFacts } from './facts.ts';
-import { capital, clip, count, pullRequestName, webAddress } from './phrases.ts';
+import { capital, clip, count, figure, pullRequestName, webAddress } from './phrases.ts';
 
 /** Something only a human can settle. */
 export type Decision = Readonly<{
@@ -71,12 +71,16 @@ function jobDecision(job: JobFacts, holdsUp: boolean): Decision {
 }
 
 function harmlessDecision(facts: NightFacts): Decision[] {
-  const claimed = harmlessHoles(facts).length;
+  const holes = harmlessHoles(facts);
+  const claimed = holes.length;
   if (claimed === 0) return [];
+  const twice = holes.filter(({ opinions }) => opinions > 1).length;
+  const again = twice === claimed ? 'all' : figure(twice);
+  const asked = twice === 0 ? '' : ` Asked for a second opinion, it called ${again} of them harmless again.`;
   return [
     {
       title: `Check ${count(claimed, 'bug')} that Tirion calls harmless`,
-      why: 'It says they change nothing, and only a human can confirm that.',
+      why: `It says they change nothing, and only a human can confirm that.${asked}`,
       holdsUp: null,
       url: null,
       link: 'The list is in the paper',

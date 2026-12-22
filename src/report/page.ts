@@ -15,6 +15,7 @@ import {
   placeOf,
   renovations,
   shiftNotes,
+  wasDoubted,
   weather,
 } from './words.ts';
 
@@ -151,8 +152,8 @@ function harmlessGroup({ file, name, holes }: HarmlessGroup): Html {
   return html`<h3>${name} in ${file}</h3>
 <ul>
 ${holes.map(
-  ({ line, original, replacement, harmless }) =>
-    html`<li>Line ${line}: ${code(original)} became ${code(replacement)}. ${clip(harmless ?? '', LONGEST_TEXT)}</li>
+  ({ line, original, replacement, harmless, opinions }) =>
+    html`<li>Line ${line}: ${code(original)} became ${code(replacement)}. ${opinions > 1 ? 'Said twice. ' : ''}${clip(harmless ?? '', LONGEST_TEXT)}</li>
 `,
 )}</ul>
 `;
@@ -184,7 +185,7 @@ ${legend(facts)}
 
 function legend(facts: NightFacts): Html {
   const entries = outcomeCounts(facts).map(({ outcome, jobs }) => entry(outcome, `${count(jobs, 'job')} ${OUTCOME_NAMES[outcome]}`));
-  if (facts.waits.length > 0) entries.push(entry('wait', 'Waiting'));
+  if (facts.waits.length + facts.rests.length > 0) entries.push(entry('wait', facts.rests.length === 0 ? 'Waiting' : 'Waiting or resting'));
   return html`<figcaption>${entries.length === 0 ? 'No job ran.' : entries}</figcaption>`;
 }
 
@@ -210,9 +211,10 @@ function blotterEntry(hole: Hole, index: number, clock: Clock): Html {
 `;
 }
 
-function aftermath({ alarm, harmless }: Hole, clock: Clock): Html {
+function aftermath(hole: Hole, clock: Clock): Html {
+  const { alarm, harmless } = hole;
   if (alarm !== null) {
-    const when = alarm.at === null ? '' : ` at ${clock.time(alarm.at)}`;
+    const when = `${alarm.at === null ? '' : ` at ${clock.time(alarm.at)}`}${wasDoubted(hole) ? ', after a second opinion on a first “harmless”' : ''}`;
     if (alarm.test === null) return html`Alarm fitted${when}: the test that catches it is in ${linkTo(alarm.pullRequest)}.`;
     return html`Alarm fitted${when}: caught by <q>${clip(alarm.test, LONGEST_TEXT)}</q> in ${linkTo(alarm.pullRequest)}.`;
   }

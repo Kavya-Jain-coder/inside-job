@@ -34,8 +34,10 @@ export type Hole = Readonly<{
   open: boolean;
   /** Set when a merged pull request holds a test that was proven to catch this bug. */
   alarm: Alarm | null;
-  /** Tirion's reason for calling the bug harmless. A human has not confirmed it. */
+  /** Tirion's latest reason for calling the bug harmless. A human has not confirmed it. */
   harmless: string | null;
+  /** How many times Tirion was asked and called it harmless: 0, 1 or 2. With an alarm, the last answer was a test. */
+  opinions: number;
 }>;
 
 export type JobOutcome = 'merged' | 'needs-human' | 'harmless' | 'unfinished';
@@ -72,8 +74,21 @@ export type RepeatedStep = Readonly<{ job: string; step: string }>;
 
 export type Wait = Readonly<{ at: string; endedAt: string; why: string; ms: number }>;
 
-/** The newest survey of a file that was surveyed more than once. */
-export type LaterLook = Readonly<{ file: string; at: string }>;
+/** A rest that the crew took because too many jobs in a row had failed. */
+export type Rest = Readonly<{
+  at: string;
+  endedAt: string;
+  ms: number;
+  failures: number;
+  /** What all of those failures had in common. Null where they differ, or the ledger does not say. */
+  common: Readonly<{ reason: string | null; step: string | null; file: string | null }>;
+}>;
+
+/** The newest survey of a file that was surveyed more than once, or a later look at one function of it. */
+export type LaterLook = Readonly<{ file: string; function?: string | null; at: string }>;
+
+/** The look at every file at the end of the night: when it ended, or why there was none. */
+export type LastLook = Readonly<{ at: string } | { skipped: string }>;
 
 export type GateVerdict = 'passed' | 'failed' | 'none';
 
@@ -106,6 +121,8 @@ export type NightFacts = Readonly<{
   }>;
   /** In the order in which they finished. */
   laterLooks: readonly LaterLook[];
+  /** Null when the ledger says nothing about one. */
+  lastLook: LastLook | null;
   surveyUnfinished: boolean;
   /** The tests that passed when the first survey began. Null when the ledger does not say. */
   tests: number | null;
@@ -126,6 +143,7 @@ export type NightFacts = Readonly<{
     finished: readonly RepeatedStep[];
   }>;
   waits: readonly Wait[];
+  rests: readonly Rest[];
   gates: Readonly<{
     /** The last verdict on each pull request. */
     latest: Readonly<Record<GateVerdict, number>>;
@@ -138,7 +156,7 @@ export type NightFacts = Readonly<{
     failedProofs: number;
     failedChecks: number;
     plansWithoutModel: number;
-    /** How many jobs in a row had failed when the crew stopped taking new work. */
+    /** How many jobs in a row had failed when the crew stopped for good. A crew that rested has `rests` instead. */
     breaker: number | null;
   }>;
 }>;
@@ -166,6 +184,7 @@ export function nightFacts(ledger: NightRecord): NightFacts {
     unattendedMs: unattended(shift),
     bugs: bugCounts(breakIns, holes, looks),
     laterLooks: looks.later(),
+    lastLook: lastLookOf(events),
     surveyUnfinished: looks.unfinished,
     tests: numberIn(dataOf(ofKind(events, 'survey-started')[0]), 'tests'),
     openIssues: {
@@ -174,12 +193,14 @@ export function nightFacts(ledger: NightRecord): NightFacts {
     },
     holes,
     jobs,
-    jobsNeverStarted: rows.filter((row) => !started.has(row.id) && row.outcome === null).length,
+    // After the last look, new jobs took the place of the ones that had not begun.
+    jobsNeverStarted: rows.filter((row) => !started.has(row.id) && row.outcome === null && row.state !== 'replaced').length,
     restarts,
     restartsNotLogged: Math.max(0, bootedAgain - restarts.length),
     drills: ofKind(events, 'drill').map((event) => event.time),
     repeated: repeatedSteps(events),
     waits: waitsOf(events, shift.endedAt),
+    rests: restsOf(events, jobs, shift.endedAt),
     gates: gatesOf(events),
     sessions: sessionsOf(events),
     mishaps: mishapsOf(events),
@@ -292,7 +313,51 @@ type Survey = Readonly<{
   /** How many of its bugs the ledger already knew when it started. */
   alreadyKnown: number;
   planted: number;
+  /** The keys of all bugs that it missed. Null in a ledger from before the crew wrote them down. */
+  missed: readonly string[] | null;
 }>;
+
+/** A look at one function after its renovation. It replaces what was known about that function, and nothing else. */
+type FunctionLook = Readonly<{
+  file: string;
+  function: string | null;
+  end: number;
+  endedAt: string;
+  replaces: readonly string[];
+  missed: readonly string[];
+}>;
+
+function functionLooks(events: Events): FunctionLook[] {
+  return ofKind(events, 'look-finished').map((event) => {
+    const data = dataOf(event);
+    return {
+      file: textIn(data, 'file') ?? '',
+      function: textIn(data, 'function'),
+      end: event.id,
+      endedAt: event.time,
+      replaces: textsIn(data, 'replaces'),
+      missed: textsIn(data, 'missed'),
+    };
+  });
+}
+
+/** How many bugs the looks at single functions planted. One that was killed and started again counts once. */
+function plantedInFunctions(events: Events): number {
+  const starts = Map.groupBy(ofKind(events, 'look-started').map(dataOf), (data) => textIn(data, 'renovation'));
+  return [...starts.values()].reduce((sum, [first = {}]) => {
+    return sum + (numberIn(first, 'waysIn') ?? 0) - (numberIn(first, 'alreadyKnown') ?? 0);
+  }, 0);
+}
+
+function lastLookOf(events: Events): LastLook | null {
+  const end = ofKind(events, 'last-look')[0];
+  if (end === undefined) return null;
+  const skipped = textIn(dataOf(end), 'skipped');
+  if (skipped !== null) return { skipped };
+  // When nothing had changed since the first look, no survey was needed.
+  const survey = ofKind(events, 'survey-finished').findLast((event) => dataOf(event)['last'] === true);
+  return { at: (survey ?? end).time };
+}
 
 function finishedSurveys(events: Events): Survey[] {
   const starts = ofKind(events, 'survey-started');
@@ -312,7 +377,8 @@ function finishedSurveys(events: Events): Survey[] {
     );
     const start = tries.findLast((event) => knownAt(event) === 0) ?? tries[0] ?? last;
     const planted = numberIn(dataOf(finish), 'planted') ?? 0;
-    return [{ files, start: start.id, end: finish.id, endedAt: finish.time, alreadyKnown: knownAt(start), planted }];
+    const missed = Array.isArray(dataOf(finish)['missed']) ? textsIn(dataOf(finish), 'missed') : null;
+    return [{ files, start: start.id, end: finish.id, endedAt: finish.time, alreadyKnown: knownAt(start), planted, missed }];
   });
 }
 
@@ -324,23 +390,38 @@ function finishedSurveys(events: Events): Survey[] {
 class Looks {
   readonly unfinished: boolean;
   readonly #byFile = new Map<string, Survey[]>();
-  #plantedAgain = 0;
+  /** The looks at single functions since the newest survey of the file. */
+  readonly #functions = new Map<string, FunctionLook[]>();
+  /** The keys of the bugs that the newest looks missed, for each file that a survey has finished. */
+  readonly #missed = new Map<string, Set<string>>();
+  #plantedAgain: number;
 
   constructor(events: Events, breakIns: readonly BreakIn[]) {
     const fileOf = new Map<string | null, string>(breakIns.map((breakIn) => [breakIn.key, breakIn.file]));
-    const found = ofKind(events, 'break-in').map((event) => ({
-      id: event.id,
-      file: fileOf.get(textIn(dataOf(event), 'key')),
-    }));
-    for (const survey of finishedSurveys(events)) {
-      const foundIn = found.filter(({ id }) => id > survey.start && id < survey.end).map(({ file }) => file);
-      // A survey can also list a file whose verdicts it only took over from an earlier one. That is no new look.
-      const files = [...new Set(survey.files)].filter(
-        (file) => !this.#byFile.has(file) || survey.alreadyKnown === 0 || foundIn.includes(file),
+    const found = ofKind(events, 'break-in').map((event) => {
+      const key = textIn(dataOf(event), 'key') ?? '';
+      return { id: event.id, key, file: fileOf.get(key) };
+    });
+    this.#plantedAgain = plantedInFunctions(events);
+    const looks = [...finishedSurveys(events), ...functionLooks(events)].toSorted((a, b) => a.end - b.end);
+    for (const look of looks) {
+      if ('replaces' in look) {
+        this.#lookAtFunction(look);
+        continue;
+      }
+      const foundIn = found.filter(({ id }) => id > look.start && id < look.end);
+      const missed = look.missed ?? foundIn.map(({ key }) => key);
+      // An older ledger can list a file whose verdicts were only taken over from an earlier survey. That is no new look.
+      const files = [...new Set(look.files)].filter(
+        (file) => look.missed !== null || !this.#byFile.has(file) || look.alreadyKnown === 0 || foundIn.some((hole) => hole.file === file),
       );
       const allSeenBefore = files.length > 0 && files.every((file) => this.#byFile.has(file));
-      if (allSeenBefore) this.#plantedAgain += survey.planted - survey.alreadyKnown;
-      for (const file of files) this.#byFile.set(file, [...this.#of(file), survey]);
+      if (allSeenBefore) this.#plantedAgain += look.planted - look.alreadyKnown;
+      for (const file of files) {
+        this.#byFile.set(file, [...this.#of(file), look]);
+        this.#missed.set(file, new Set(missed.filter((key) => fileOf.get(key) === file)));
+        this.#functions.delete(file);
+      }
     }
     const lastOf = (kind: string): number => ofKind(events, kind).at(-1)?.id ?? 0;
     this.unfinished = lastOf('survey-started') > lastOf('survey-finished');
@@ -362,25 +443,36 @@ class Looks {
     return eventId < (looks[index]?.start ?? 0) ? null : index;
   }
 
-  /** The newest look at the file that a survey finished. */
-  newest(file: string): number {
-    return Math.max(0, this.#of(file).length - 1);
+  /** True when the newest look missed the bug. Until a survey of the file has finished, every hole in it counts. */
+  isMissed(file: string, key: string): boolean {
+    return this.#missed.get(file)?.has(key) ?? true;
   }
 
-  /** The newest look at each file that had more than one. */
+  #lookAtFunction(look: FunctionLook): void {
+    const missed = this.#missed.get(look.file);
+    if (missed === undefined) return;
+    for (const key of look.replaces) missed.delete(key);
+    for (const key of look.missed) missed.add(key);
+    this.#functions.set(look.file, [...(this.#functions.get(look.file) ?? []), look]);
+  }
+
+  /** The newest look at each file that had more than one, and the looks at single functions since. */
   later(): LaterLook[] {
-    return [...this.#byFile]
+    const files = [...this.#byFile]
       .filter(([, looks]) => looks.length > 1)
-      .map(([file, looks]) => ({ file, at: looks.at(-1)?.endedAt ?? '' }))
-      .toSorted((a, b) => a.at.localeCompare(b.at));
+      .map(([file, looks]): LaterLook => ({ file, at: looks.at(-1)?.endedAt ?? '' }));
+    const functions = [...this.#functions.values()].flat().map((look): LaterLook => ({ file: look.file, function: look.function, at: look.endedAt }));
+    return [...files, ...functions].toSorted((a, b) => a.at.localeCompare(b.at));
   }
 }
 
 function holesOf(breakIns: readonly BreakIn[], events: Events, jobs: readonly JobFacts[], looks: Looks): Hole[] {
   const found = new Map(ofKind(events, 'break-in').map((event) => [textIn(dataOf(event), 'key'), event]));
   const claims = new Map(ofKind(events, 'harmless').map((event) => [textIn(dataOf(event), 'key'), dataOf(event)]));
+  // A test that was written for another bug can catch this one too, and then it was not harmless.
+  for (const event of ofKind(events, 'caught-by-now')) claims.delete(textIn(dataOf(event), 'key'));
   const alarms = alarmsOf(events, jobs);
-  const surveys = ofKind(events, 'survey-started');
+  const surveys = events.filter(({ kind }) => kind === 'survey-started' || kind === 'look-started');
   return breakIns
     .filter((breakIn) => breakIn.verdict === 'got-away')
     .map(({ key, file, line, function: name, original, replacement }) => {
@@ -398,15 +490,20 @@ function holesOf(breakIns: readonly BreakIn[], events: Events, jobs: readonly Jo
         foundAt: event?.time ?? null,
         tests: numberIn(dataOf(survey), 'tests'),
         look,
-        open: alarm === null && look === looks.newest(file),
+        open: alarm === null && looks.isMissed(file, key),
         alarm,
         harmless: harmlessReason(claims.get(key)),
+        opinions: opinionsOf(claims.get(key)),
       };
     });
 }
 
 function harmlessReason(claim: Data | undefined): string | null {
   return claim === undefined ? null : (textIn(claim, 'reason') ?? 'No reason was recorded.');
+}
+
+function opinionsOf(claim: Data | undefined): number {
+  return claim === undefined ? 0 : (numberIn(claim, 'opinion') ?? 1);
 }
 
 /** Only a green proof in a merged job counts, and only for the bugs that proof names as caught. */
@@ -505,6 +602,41 @@ function waitsOf(events: Events, shiftEnd: string | null): Wait[] {
   });
 }
 
+/** The crew logs a rest when it begins. It ends with the next job, or with the shift. */
+function restsOf(events: Events, jobs: readonly JobFacts[], shiftEnd: string | null): Rest[] {
+  return ofKind(events, 'breaker').flatMap((event) => {
+    const planned = numberIn(dataOf(event), 'ms');
+    if (planned === null) return [];
+    const start = Date.parse(event.time);
+    const next = ofKind(events, 'job-started').find(({ id }) => id > event.id)?.time;
+    const limits = [next, shiftEnd ?? event.time].flatMap((time) => (time === undefined ? [] : [Date.parse(time)]));
+    const end = Math.max(start, Math.min(start + planned, ...limits));
+    const failures = numberIn(dataOf(event), 'failures') ?? 3;
+    const common = commonIn(events.filter(({ id }) => id < event.id), jobs, failures);
+    return [{ at: event.time, endedAt: new Date(end).toISOString(), ms: end - start, failures, common }];
+  });
+}
+
+function commonIn(before: Events, jobs: readonly JobFacts[], failures: number): Rest['common'] {
+  const ended = ofKind(before, 'job-finished').filter((event) => dataOf(event)['outcome'] === 'needs-human');
+  const failed = ended.slice(-failures).flatMap((event) => {
+    const job = jobs.find(({ id }) => id === event.job);
+    const own = ofKind(before, 'step-started').filter((step) => step.job === event.job);
+    const steps = own.flatMap((step) => textIn(dataOf(step), 'step') ?? []).filter((step) => step !== 'close');
+    return job === undefined ? [] : [{ reason: job.reason, step: steps.at(-1) ?? null, file: job.file }];
+  });
+  const last = failed.at(-1);
+  // Two reasons are the same when they differ only in their commits and numbers.
+  const outline = (reason: string | null): string | null =>
+    reason?.replaceAll(/\b(?=[a-f]*\d)[\da-f]{7,40}\b/g, 'commit').replaceAll(/\d+/g, 'number') ?? null;
+  const same = (part: (job: (typeof failed)[number]) => string | null): boolean => new Set(failed.map(part)).size === 1;
+  return {
+    reason: same(({ reason }) => outline(reason)) ? (last?.reason ?? null) : null,
+    step: same(({ step }) => step) ? (last?.step ?? null) : null,
+    file: same(({ file }) => file) ? (last?.file ?? null) : null,
+  };
+}
+
 function gatesOf(events: Events): NightFacts['gates'] {
   const gates = ofKind(events, 'gate').map((event) => ({
     pullRequest: numberIn(dataOf(event), 'number') ?? event.job,
@@ -550,7 +682,7 @@ function mishapsOf(events: Events): NightFacts['mishaps'] {
   const harmless = new Set(ofKind(events, 'harmless').map((event) => textIn(dataOf(event), 'key')));
   const failedProof = (event: LedgerEvent): boolean =>
     dataOf(event)['green'] !== true || textsIn(dataOf(event), 'stillOpen').some((key) => !harmless.has(key));
-  const breaker = ofKind(events, 'breaker').at(-1);
+  const breaker = ofKind(events, 'breaker').findLast((event) => numberIn(dataOf(event), 'ms') === null);
   return {
     rejectedChanges: ofKind(events, 'rejected').length,
     failedProofs: ofKind(events, 'proof').filter(failedProof).length,
