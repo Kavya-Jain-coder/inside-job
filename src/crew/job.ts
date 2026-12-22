@@ -510,7 +510,12 @@ class JobRun {
 
   async #askTirion(bench: Workbench): Promise<WorkerResult> {
     const { attempt } = this.#progress;
-    const result = await this.#tools.coder.work({ workbench: bench, role: this.#worker, task: await this.#task(bench) });
+    const result = await this.#tools.coder.work({
+      workbench: bench,
+      role: this.#worker,
+      task: await this.#task(bench),
+      note: (line) => this.#log(this.#worker, line, 'note', { attempt }),
+    });
     const { outcome, sessionId, durationMs, sessionCostUsd, reason } = result;
     this.#log(this.#worker, `Tirion worked ${Math.round(durationMs / 1000)} s on try ${attempt}: ${outcome}`, 'tirion', {
       session: sessionId,
