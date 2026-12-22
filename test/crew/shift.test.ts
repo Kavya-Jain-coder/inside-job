@@ -104,13 +104,18 @@ test('a night starts with the SonarQube issue, follows its renovation, and ends 
     // The renovations moved these, and they are found again.
     'wire clamp in lib/rules.js: harmless',
   ]);
+  // Both jobs for `isSmall` put their alarms in one file.
+  const alarms = git(town.remote, 'ls-tree', '--name-only', 'main', 'test/').split('\n').filter((file) => file.includes('alarm.'));
+  assert.deepEqual(alarms, ['test/alarm.more.isBig.js', 'test/alarm.rules.isSmall.js']);
+  assert.equal(town.merged('test/alarm.rules.isSmall.js').match(/^\/\/ Written on launch \d+ by a stand-in for wire-isSmall/gm)?.length, 2);
   assert.match(town.merged(RULES), /if \(number > 1000\) \{ return false; \}\n {2}return number < 10;/);
-  assert.equal(ofKind(events, 'harmless').length, 4);
+  assert.equal(ofKind(events, 'harmless').length, 5);
+  assert.ok(town.github().pulls.some(({ body }) => /^- `lib\/rules\.js:4` `return false;` was left out: both sides/m.test(body)));
   assert.ok(!events.some(({ message }) => message.includes('cannot be found')));
 
   // The second renovation is judged by the bugs of the new code.
   const renovations = jobs.filter(({ kind }) => kind === 'renovate').map(({ payload }) => payload as JobPayload);
-  assert.deepEqual(renovations.map(({ bugs, harmless }) => [bugs.length, harmless.length]), [[2, 0], [6, 0]]);
+  assert.deepEqual(renovations.map(({ bugs, harmless }) => [bugs.length, harmless.length]), [[3, 0], [8, 0]]);
 
   assert.equal(ofKind(events, 'survey-started').length, 1, 'a look at one function is not a survey of the file');
   assert.equal(dataOf(ofKind(events, 'clock-in')[0])['openIssues'], 2);
@@ -245,6 +250,7 @@ test('the real watchman restarts a crew that was killed in a job, which goes on 
   const { cause, step, number, of } = dataOf(ofKind(events, 'restart')[0]);
   assert.deepEqual({ cause, step, number, of }, { cause: 'crash', step: 'prove', number: 3, of: 7 });
   assert.match(output(), /picked up again at step 3 of 7/);
+  assert.doesNotMatch(output(), /OMEGA_WORKFLOW_TOOL_JOURNAL_ABSENT/);
   assert.ok(jobs.every(({ outcome }) => outcome === 'merged' || outcome === 'harmless'));
   const finished = ofKind(events, 'step-finished').map((event) => `${event.job} ${String(dataOf(event)['step'])}`);
   assert.equal(new Set(finished).size, finished.length, 'no finished step ran twice');

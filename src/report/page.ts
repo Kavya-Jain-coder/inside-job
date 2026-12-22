@@ -1,3 +1,4 @@
+import { LEFT_OUT } from '../burglar/breakin.ts';
 import type { Copy } from './desk.ts';
 import { HARMLESS_SECTION, decisions, harmlessByFunction } from './decisions.ts';
 import type { Decision, HarmlessGroup } from './decisions.ts';
@@ -152,7 +153,7 @@ function harmlessGroup({ file, name, holes }: HarmlessGroup): Html {
 <ul>
 ${holes.map(
   ({ line, original, replacement, harmless }) =>
-    html`<li>Line ${line}: ${code(original)} became ${code(replacement)}. ${clip(harmless ?? '', LONGEST_TEXT)}</li>
+    html`<li>Line ${line}: ${code(original)} ${replacement === LEFT_OUT ? 'was left out' : html`became ${code(replacement)}`}. ${clip(harmless ?? '', LONGEST_TEXT)}</li>
 `,
 )}</ul>
 `;
@@ -205,7 +206,10 @@ ${items}</ul>`}
 
 function blotterEntry(hole: Hole, index: number, clock: Clock): Html {
   const time = hole.foundAt === null ? 'Time not recorded' : clock.time(hole.foundAt);
-  const suspect = html`Suspect swapped ${code(hole.original)} for ${code(hole.replacement)}`;
+  const suspect =
+    hole.replacement === LEFT_OUT
+      ? html`Suspect left out ${code(hole.original)}`
+      : html`Suspect swapped ${code(hole.original)} for ${code(hole.replacement)}`;
   return html`<li><strong>${time}.</strong> ${placeOf(hole)}${hole.function === null ? '' : `, in ${hole.function}`}. ${suspect} ${escapeLine(index, hole.tests)}. ${aftermath(hole, clock)}</li>
 `;
 }

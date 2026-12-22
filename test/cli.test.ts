@@ -22,16 +22,17 @@ test('survey prints the number planted, caught and missed, and a second run plan
   args.push('--test-command', 'node test/utils.js');
   const first = run(...args);
   assert.equal(first.status, 0, first.stderr);
-  assert.match(first.stdout, /^9 bugs to plant, 0 of them already in the ledger\.$/m);
+  assert.match(first.stdout, /^13 bugs to plant, 0 of them already in the ledger\.$/m);
   assert.match(first.stdout, /^missed lib\/utils\.js:8 in clamp: < became <=$/m);
-  assert.match(first.stdout, /^planted 9, caught 7, missed 2$/m);
+  assert.match(first.stdout, /^missed lib\/utils\.js:8 in clamp: return low; was left out$/m);
+  assert.match(first.stdout, /^planted 13, caught 9, missed 4$/m);
   assert.equal(readFileSync(join(target.directory, UTILS), 'utf8'), UTILS_SOURCE);
   assert.ok(!existsSync(join(night, 'scratch')));
 
   const runs = target.runs().length;
   const second = run(...args);
-  assert.match(second.stdout, /^9 bugs to plant, 9 of them already in the ledger\.$/m);
-  assert.match(second.stdout, /^planted 9, caught 7, missed 2$/m);
+  assert.match(second.stdout, /^13 bugs to plant, 13 of them already in the ledger\.$/m);
+  assert.match(second.stdout, /^planted 13, caught 9, missed 4$/m);
   assert.equal(target.runs().length, runs);
 });
 

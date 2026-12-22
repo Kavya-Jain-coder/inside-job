@@ -55,8 +55,9 @@ const SCOUT: Role = {
   name: 'Scout',
   instructions: [
     'You are the Scout of a night crew that works on a codebase. You decide the order of the jobs.',
-    'A `wire` job adds tests for planted bugs that the tests missed; `holes` counts those bugs. A `renovate` job fixes one SonarQube issue.',
-    'Put the jobs first that make the codebase safer soonest. In one file, `wire` jobs come before `renovate` jobs.',
+    'A `wire` job adds tests for planted bugs that the tests missed; `holes` counts those bugs. A `renovate` job is about a function with a SonarQube issue: the crew first adds the tests that are missing there, and then fixes the issue.',
+    'Functions with a SonarQube issue come first, so put every `renovate` job before every `wire` job, whatever the file. The crew overrules any other order.',
+    'Within each of the two groups, put the jobs first that make the codebase safer soonest.',
     'List every job once, with exactly the id you were given. Never make up an id.',
     'Give each job a reason of one short sentence, without any number.',
   ],

@@ -251,6 +251,19 @@ test('the bugs called harmless are one entry, listed by function in a folded sec
   );
 });
 
+test('a skipped line was left out, in the blotter, the notice and the list of harmless bugs', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], [{ key: 'a', line: 12, original: 'lock(door);', replacement: ';' }]);
+  startJob(night, '22:10', { id: 'j', holes: ['a'] });
+  night.at('22:11', 'locksmith', 'harmless', { kind: 'harmless', job: 'j', key: 'a', reason: 'Locked already.' });
+  const { html, markdown } = await print(night);
+  assert.match(section(html, 'blotter'), /Suspect left out lock\(door\); /);
+  assert.match(section(html, 'harmless'), /Line 12: lock\(door\); was left out\. Locked already\./);
+  assert.match(markdown, /line 12, lock\(door\); was left out \(no alarm yet\)/);
+  assert.doesNotMatch(section(html, 'blotter') + section(html, 'harmless') + markdown, /(?:became|for) ;/);
+});
+
 test('an alarm names its test, the suspect passes the whole suite by number, and the weather counts the issues', async (t) => {
   async function printed(openIssues: readonly [unknown, unknown], tests?: number): Promise<string> {
     const night = openNight(t);

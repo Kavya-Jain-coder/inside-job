@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, posix, resolve } from 'node:path';
 import {
   AgentWorkflowRunner,
   CommandSubagentRunner,
@@ -14,12 +14,19 @@ import {
   toolStep,
 } from '@future-agi/omega-core';
 import type { AgentWorkflowCheckpoint, FileAgentMailboxStore } from '@future-agi/omega-core';
-import { SurveyError, closeScratchCopies, confirm, defaultCopyCount, openScratchCopies } from '../burglar/breakin.ts';
+import {
+  LEFT_OUT,
+  SurveyError,
+  closeScratchCopies,
+  confirm,
+  defaultCopyCount,
+  openScratchCopies,
+} from '../burglar/breakin.ts';
 import type { FunctionPlace, WayIn } from '../burglar/breakin.ts';
 import { findAgain, functionsIn } from '../burglar/mutate.ts';
 import { locksmithTask, renovatorTask } from '../coder.ts';
 import type { BugVerdict, Coder, Hole, SonarIssue, WorkerResult, WorkerRole } from '../coder.ts';
-import { alarmFile, changes, commit, enforce, supportedNode } from '../house.ts';
+import { alarmFile, changes, commit, enforce, onlyAddsLines, startAlarmFile, supportedNode } from '../house.ts';
 import type { House, Workbench } from '../house.ts';
 import type { CommitChecks } from '../inspector/checks.ts';
 import { GitHubError } from '../inspector/github.ts';
@@ -213,7 +220,7 @@ type Progress = {
   /** Bugs in the function of a `renovate` job that the tests miss and nobody called harmless. */
   open: WayIn[];
   issue?: SonarIssue;
-  /** The Locksmith's one file. */
+  /** The Locksmith's one file, which later jobs for the same function add to. */
   alarm?: string;
   /** The latest try whose changes are in the workbench. */
   worked?: number;
@@ -490,7 +497,7 @@ class JobRun {
     while (progress.ending === undefined && progress.worked !== progress.attempt) {
       await this.#receive(this.#worker);
       const bench = await this.#workbench();
-      progress.alarm ??= this.#worker === 'locksmith' ? await alarmFile(bench, this.#alarmName()) : undefined;
+      await this.#startAlarm(bench);
       const { verdicts, reason } = await this.#askTirion(bench);
       for (const { bug, test, harmless } of verdicts) {
         const key = progress.bugs[bug - 1]?.key;
@@ -499,6 +506,8 @@ class JobRun {
       progress.stoppedBecause = reason;
       const refused = await this.#refusedPaths(bench);
       if (refused.length === 0) {
+        // Tirion can have dropped the comment of a new file, and without it no later job would add to the file.
+        await this.#startAlarm(bench);
         progress.worked = progress.attempt;
         await this.#handOff(this.#worker, 'burglar', `Try ${progress.attempt} is in the workbench, ready to be tested.`);
         this.#save();
@@ -506,6 +515,13 @@ class JobRun {
         await this.#throwAway(refused);
       }
     }
+  }
+
+  /** Names the Locksmith's file, and makes sure that it begins with the crew's comment. */
+  async #startAlarm(bench: Workbench): Promise<void> {
+    if (this.#worker !== 'locksmith') return;
+    this.#progress.alarm ??= await alarmFile(bench, this.#alarmName());
+    startAlarmFile(bench, this.#progress.alarm);
   }
 
   async #askTirion(bench: Workbench): Promise<WorkerResult> {
@@ -541,15 +557,20 @@ class JobRun {
   async #refusedPaths(bench: Workbench): Promise<string[]> {
     const found = await changes(bench);
     const { alarm } = this.#progress;
-    return alarm === undefined ? enforce(found, [this.#payload.file]) : enforce(found, [alarm], { newFilesOnly: true });
+    if (alarm === undefined) return enforce(found, [this.#payload.file]);
+    const isOlder = found.some(({ kind, path }) => kind === 'modified' && path === alarm);
+    const grown = isOlder && (await onlyAddsLines(bench, alarm)) ? [alarm] : [];
+    return enforce(found, [alarm], { newFilesOnly: true, grown });
   }
 
   async #throwAway(refused: readonly string[]): Promise<void> {
-    const why = `The ${this.#worker} may only change ${this.#progress.alarm ?? this.#payload.file}.`;
+    const { alarm } = this.#progress;
+    const rule = alarm === undefined ? `change ${this.#payload.file}` : `add lines to ${alarm}`;
+    const why = `The ${this.#worker} may only ${rule}.`;
     this.#log('crew', `threw away a change to ${refused.join(', ')}. ${why}`, 'rejected', { why, paths: refused });
     // Reopened at its last commit, a workbench has none of the uncommitted changes.
     await this.#tools.house.closeWorkbench(this.#job.id);
-    await this.#review('paths', `These files were changed and must stay as they are: ${refused.join(', ')}. ${why}`);
+    await this.#review('paths', `Everything from that try was thrown away, because of what it changed in ${refused.join(', ')}. ${why}`);
   }
 
   async #workUntilProven(): Promise<void> {
@@ -905,10 +926,12 @@ class JobRun {
     return `${caught.length} of ${count(caught.length + claimed, 'planted bug')} caught${ending}`;
   }
 
+  /** Such as `alarm.parse.splitTopLevel`, or `alarm.constants` for code outside any function. */
   #alarmName(): string {
-    const { function: name, bugs } = this.#payload;
-    const place = (name ?? '').replaceAll(/\W+/g, '-').replaceAll(/^-+|-+$/g, '').slice(0, 40);
-    return `alarm.${place === '' ? 'code' : place}-${bugs[0]?.line ?? 0}`;
+    const { file, function: name } = this.#payload;
+    const parts = [posix.basename(file, posix.extname(file)), name ?? ''];
+    const words = parts.map((part) => part.replaceAll(/\W+/g, '-').replaceAll(/^-+|-+$/g, '').slice(0, 40));
+    return ['alarm', ...words.filter((word) => word !== '')].join('.');
   }
 
   #workbench(): Promise<Workbench> {
@@ -1004,6 +1027,7 @@ function holeOf(bug: WayIn, text: string): Hole {
     function: bug.function?.name ?? null,
     before: text.slice(start, end),
     after: text.slice(start, bug.start) + bug.replacement + text.slice(bug.end, end),
+    ...(bug.replacement === LEFT_OUT ? { leftOut: bug.original } : {}),
     source: whole ? linesOf(text, startLine, endLine) : linesOf(text, Math.max(startLine, bug.line - around), Math.min(endLine, bug.line + around)),
   };
 }
@@ -1031,7 +1055,8 @@ function linesOf(text: string, first: number, last: number): string {
 }
 
 function describe(bug: WayIn): string {
-  return `${bug.file}:${bug.line} ${shortCode(bug.original)} became ${shortCode(bug.replacement)}`;
+  const change = bug.replacement === LEFT_OUT ? 'was left out' : `became ${shortCode(bug.replacement)}`;
+  return `${bug.file}:${bug.line} ${shortCode(bug.original)} ${change}`;
 }
 
 function shortCode(code: string): string {
@@ -1040,7 +1065,8 @@ function shortCode(code: string): string {
 }
 
 function changeInCode(bug: WayIn): string {
-  return `${inCode(`${bug.file}:${bug.line}`)} ${inCode(shortCode(bug.original))} became ${inCode(shortCode(bug.replacement))}`;
+  const change = bug.replacement === LEFT_OUT ? 'was left out' : `became ${inCode(shortCode(bug.replacement))}`;
+  return `${inCode(`${bug.file}:${bug.line}`)} ${inCode(shortCode(bug.original))} ${change}`;
 }
 
 /** A code span for a table: a bar would end the cell, and the fence must be longer than any run of backticks inside. */

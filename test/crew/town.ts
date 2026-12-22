@@ -69,6 +69,8 @@ export type Play =
   | 'red'
   /** As `good`, but it changes the source too. */
   | 'stray'
+  /** As `good`, but it rewrites the first alarm that was in the file. */
+  | 'weakens'
   /** The Renovator changes the behaviour. */
   | 'breaks'
   /** As `good`, but the Renovator adds a line that nobody tests, which moves the code below it. */
@@ -150,7 +152,8 @@ if (role === 'renovator') {
 const alarm = /The only file you may write:\\n<[^>]+>\\n(.+)\\n/.exec(task)[1];
 const bugs = [...task.matchAll(/^Bug (\\d+) of \\d+:\\n[\\s\\S]*?^Function: (\\w+)\\n[\\s\\S]*?with the bug:\\n(.*)/gm)]
   .map(([, bug, name, after]) => ({ bug: Number(bug), name, after }));
-const isTested = ({ name, after }) => (name === 'isSmall' && !/>= 1000|1001/.test(after)) || name === 'isBig';
+// Beyond 1000 a grown function answers the same with its new line and without it.
+const isTested = ({ name, after }) => (name === 'isSmall' && !/>= 1000|1001|1000[)] ;/.test(after)) || name === 'isBig';
 const known = [...new Set(bugs.filter(isTested).map(({ name }) => name))];
 const checks = { isSmall: ['rules', '[9, 10, 5000]', '[true, false, false]'], isBig: ['more', '[100, 101]', '[false, true]'] };
 // The new line of a grown function was not there when its first alarm was written.
@@ -161,13 +164,16 @@ const lines = known.map((name) => {
   return 'assert.deepStrictEqual(' + numbers + ".map(require('../lib/" + module + ".js')." + name + '), ' + answers + ');';
 });
 if (play !== 'nothing') {
-  fs.writeFileSync(alarm, [
-    "'use strict';",
-    "const assert = require('node:assert');",
-    '// Written on launch ' + (launches.length + 1) + ' by a stand-in.',
+  // It replaces its own lines from an earlier try, and adds the new ones at the end.
+  const blocks = fs.readFileSync(alarm, 'utf8').split(/^(?=[/][/] Written on launch)/m).filter((block) => !block.includes('for ' + session + '.'));
+  if (!blocks[0].includes('const assert')) blocks[0] += "'use strict';\\nconst assert = require('node:assert');\\n";
+  if (play === 'weakens') blocks[0] = blocks[0].replace(/^assert.*$/m, 'assert.ok(true);');
+  const own = [
+    '// Written on launch ' + (launches.length + 1) + ' by a stand-in for ' + session + '.',
     ...(play === 'lazy' ? ['assert.ok(true);'] : lines),
     '',
-  ].join('\\n'));
+  ];
+  fs.writeFileSync(alarm, blocks.join('') + own.join('\\n'));
 }
 if (play === 'stray') edit('return value;', 'return value; // stray');
 const verdicts = bugs.map((bug) => ({
@@ -277,7 +283,7 @@ const verdictOn = (number) => {
   return verdicts[Math.min(heads.indexOf(head), verdicts.length - 1)];
 };
 const newIssues = (count) => Array.from({ length: count }, (_, index) => ({
-  key: 'new-' + index, rule: 'javascript:S1116', message: 'Remove this from the stand-in.', line: 1, file: 'test/alarm.isSmall-4.js',
+  key: 'new-' + index, rule: 'javascript:S1116', message: 'Remove this from the stand-in.', line: 1, file: 'test/alarm.rules.isSmall.js',
 }));
 const openIssues = () => (read('script.json').openIssues ?? []).filter(({ file = '${RULES}', until }) =>
   until === undefined || !git('show', 'main:' + file).includes(until));
