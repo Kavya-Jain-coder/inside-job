@@ -6,7 +6,14 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { breakIn, closeScratchCopies, hashTestSuite, openScratchCopies, survey } from '../src/burglar/breakin.ts';
+import {
+  breakIn,
+  closeScratchCopies,
+  confirm,
+  hashTestSuite,
+  openScratchCopies,
+  survey,
+} from '../src/burglar/breakin.ts';
 import { Ledger } from '../src/ledger.ts';
 import { openLog } from '../src/log.ts';
 import { temporaryDirectory } from './helpers.ts';
@@ -90,10 +97,81 @@ test('an endless loop times out, leaves no process behind and counts as caught',
   assert.equal(result.breakIns[0]?.verdict, 'timed-out');
   assert.ok(result.breakIns[0].durationMs >= 5_000);
   const started = readFileSync(pids, 'utf8').trimEnd().split('\n').map(Number);
-  assert.equal(started.length, 2);
+  // Two for each try: on a busy machine the slower tests can earn the bug another one.
+  assert.ok(started.length >= 2 && started.length % 2 === 0);
   await until(() => !started.some(isRunning), 'the loops to end');
   assert.equal(readFileSync(join(target.directory, UTILS), 'utf8'), UTILS_SOURCE);
   assert.equal(readFileSync(join(night.copies[0]?.directory ?? '', UTILS), 'utf8'), UTILS_SOURCE);
+});
+
+/** Makes each run of the tests wait first: the first run for the first delay, and so on. */
+function delayTests(target: string, delays: readonly number[]) {
+  const starts = join(target, '..', 'starts');
+  const script = `
+    const fs = require('node:fs');
+    fs.appendFileSync(${JSON.stringify(starts)}, '.');
+    const run = fs.statSync(${JSON.stringify(starts)}).size - 1;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${JSON.stringify(delays)}[run] ?? 0);
+    require('./utils.js');
+  `;
+  writeFileSync(join(target, 'test/delayed.js'), script);
+  return { command: [process.execPath, 'test/delayed.js'], runs: () => readFileSync(starts, 'utf8').length };
+}
+
+test('a slow machine does not count as an alarm, in a survey or in a confirmation', async (t) => {
+  const [hole] = HOLES;
+  assert.ok(hole);
+  const PAST_ANY_LIMIT = 60_000;
+  // Baseline, the bug past its limit, the slower untouched tests, and the bug again,
+  // which now takes longer than the first limit of 5 seconds but not than the new one.
+  const slower = [0, PAST_ANY_LIMIT, 2_000, 5_500];
+
+  async function surveyed(): Promise<void> {
+    const { target, options } = openNight(t);
+    const tests = delayTests(target.directory, slower);
+    const { breakIns } = await survey([hole!], options(1, tests.command));
+    assert.equal(breakIns[0]?.verdict, 'got-away');
+    assert.ok(breakIns[0].durationMs >= 5_500);
+    assert.equal(tests.runs(), 4);
+  }
+
+  async function confirmed(delays: readonly number[], verdict: string): Promise<void> {
+    const { target, night } = openNight(t);
+    const tests = delayTests(target.directory, delays);
+    const [copy] = openScratchCopies(target.directory, 1, night);
+    const [confirmation] = await confirm(copy!, [hole!], { testCommand: tests.command });
+    assert.equal(confirmation?.verdict, verdict);
+    assert.equal(tests.runs(), delays.length);
+  }
+
+  await Promise.all([
+    surveyed(),
+    confirmed(slower, 'got-away'),
+    // The untouched tests are as fast as before, so the bug is to blame.
+    confirmed([1_000, PAST_ANY_LIMIT, 1_000], 'timed-out'),
+  ]);
+});
+
+test('confirm returns each verdict in order and records nothing', async (t) => {
+  const { target, night, ledger } = openNight(t);
+  const [copy] = openScratchCopies(target.directory, 1, night);
+  assert.ok(copy);
+  const options = { testCommand: TEST_COMMAND };
+  const verdicts = async (): Promise<string[][]> =>
+    (await confirm(copy, WAYS_IN, options)).map(({ key, verdict }) => [key, verdict]);
+  const expected = WAYS_IN.map((wayIn) => [wayIn.key, HOLES.includes(wayIn) ? 'got-away' : 'caught']);
+  assert.deepEqual(await verdicts(), expected);
+  assert.deepEqual(ledger.breakIns(), []);
+  assert.equal(readFileSync(join(copy.directory, UTILS), 'utf8'), UTILS_SOURCE);
+
+  // The crew's proof: with a test on both borders, the same holes are caught.
+  const newTest = "assert.ok(Object.is(clamp(-0, 0, 9), -0) && Object.is(clamp(-0, -9, 0), -0));\n";
+  writeFileSync(join(copy.directory, 'test/utils.js'), newTest, { flag: 'a' });
+  assert.deepEqual(await verdicts(), WAYS_IN.map((wayIn) => [wayIn.key, 'caught']));
+
+  writeFileSync(join(copy.directory, 'test/utils.js'), 'throw new Error("the roof leaks");\n');
+  await assert.rejects(verdicts(), { name: 'SurveyError', message: /fail without any bug.*the roof leaks/s });
+  assert.deepEqual(await confirm(copy, [], options), []);
 });
 
 test('the file is put back byte for byte even when the break-in throws', async (t) => {
@@ -153,7 +231,7 @@ test('a survey killed half way carries on without repeating a finished break-in'
 test('a target whose tests are red is refused with the reason', async (t) => {
   const { target, ledger, options } = openNight(t);
   writeFileSync(join(target.directory, 'test/utils.js'), 'throw new Error("the roof leaks");\n');
-  await assert.rejects(survey(WAYS_IN, options(2)), { name: 'SurveyError', message: /fail before any bug.*the roof leaks/s });
+  await assert.rejects(survey(WAYS_IN, options(2)), { name: 'SurveyError', message: /fail without any bug.*the roof leaks/s });
   await assert.rejects(survey(WAYS_IN, options(1, ['no-such-program'])), /no-such-program: not found/);
   assert.deepEqual(ledger.breakIns(), []);
 });

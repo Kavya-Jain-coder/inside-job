@@ -67,13 +67,22 @@ export type SurveyResult = Readonly<{
   breakIns: readonly BreakIn[];
 }>;
 
-/** The survey cannot start, for a reason the user can act on. */
+export type ConfirmOptions = Readonly<{
+  testCommand: readonly string[];
+  signal?: AbortSignal | undefined;
+}>;
+
+export type Confirmation = Readonly<{ key: string; verdict: Verdict; durationMs: number }>;
+
+/** The Burglar cannot start or go on, for a reason the user can act on. */
 export class SurveyError extends Error {
   override readonly name = 'SurveyError';
 }
 
 const SHORTEST_LIMIT_MS = 5_000;
 const BASELINE_LIMIT_MS = 10 * 60_000;
+/** How many times slower the untouched tests must be before the machine is to blame. */
+const SLOWER = 2;
 const OUTPUT_TAIL = 4_000;
 
 /** Tools write their caches here, so these are left out of the link to the target. */
@@ -208,6 +217,46 @@ export async function breakIn(
 }
 
 /**
+ * Breaks in, and makes sure that a slow machine does not pass for an alarm.
+ * Past the limit, the untouched tests are timed again in the same copy. When
+ * they have become much slower too, the bug gets another try with a new limit.
+ * That ends, because the baseline more than doubles each time and has a limit.
+ */
+async function breakInFairly(
+  copy: ScratchCopy,
+  wayIn: WayIn,
+  options: BreakInOptions,
+): Promise<{ verdict: Verdict; durationMs: number; baselineMs: number }> {
+  const { testCommand, baselineMs, signal } = options;
+  const result = await breakIn(copy, wayIn, options);
+  if (result.verdict !== 'timed-out') return { ...result, baselineMs };
+  const nowMs = await measureBaseline([copy], testCommand, signal);
+  if (nowMs <= SLOWER * baselineMs) return { ...result, baselineMs };
+  return breakInFairly(copy, wayIn, { ...options, baselineMs: nowMs });
+}
+
+/**
+ * Tries the given bugs in one copy and returns a verdict for each, in their
+ * order, without recording any. Throws a `SurveyError` when the tests are not
+ * green on the copy as it is, because then no verdict would mean anything.
+ */
+export async function confirm(
+  copy: ScratchCopy,
+  waysIn: readonly WayIn[],
+  options: ConfirmOptions,
+): Promise<Confirmation[]> {
+  if (waysIn.length === 0) return [];
+  let baselineMs = await measureBaseline([copy], options.testCommand, options.signal);
+  const confirmations: Confirmation[] = [];
+  for (const wayIn of waysIn) {
+    const result = await breakInFairly(copy, wayIn, { ...options, baselineMs });
+    baselineMs = result.baselineMs;
+    confirmations.push({ key: wayIn.key, verdict: result.verdict, durationMs: result.durationMs });
+  }
+  return confirmations;
+}
+
+/**
  * Tries every way in that the ledger does not know yet, one per copy at a time,
  * and records each verdict at once. Run again after a crash, it carries on.
  */
@@ -218,14 +267,19 @@ export async function survey(waysIn: readonly WayIn[], options: SurveyOptions): 
 
   const failure = new AbortController();
   const signal = AbortSignal.any(options.signal === undefined ? [failure.signal] : [failure.signal, options.signal]);
-  const baselineMs = await measureBaseline(copies, testCommand, signal);
+  const firstBaselineMs = await measureBaseline(copies, testCommand, signal);
 
   async function work(copy: ScratchCopy): Promise<void> {
+    // Each copy keeps its own, so that a new baseline is always compared with the one that set the limit.
+    let baselineMs = firstBaselineMs;
     for (let wayIn = waiting.shift(); wayIn !== undefined; wayIn = waiting.shift()) {
-      const result = await breakIn(copy, wayIn, { testCommand, baselineMs, signal });
+      const result = await breakInFairly(copy, wayIn, { testCommand, baselineMs, signal });
+      baselineMs = result.baselineMs;
+      const { verdict, durationMs } = result;
       const { key, file, line, original, replacement } = wayIn;
-      ledger.recordBreakIn({ key, file, line, function: wayIn.function?.name ?? null, original, replacement, boot, ...result });
-      if (result.verdict === 'got-away') {
+      const name = wayIn.function?.name ?? null;
+      ledger.recordBreakIn({ key, file, line, function: name, original, replacement, verdict, durationMs, boot });
+      if (verdict === 'got-away') {
         log('burglar', `got in at ${file}:${line}`, { kind: 'break-in', key, original, replacement });
       }
     }
@@ -244,11 +298,11 @@ function tally(waysIn: readonly WayIn[], ledger: Ledger): SurveyResult {
   return { planted: breakIns.length, caught: breakIns.length - missed, missed, breakIns };
 }
 
-/** Runs the untouched tests in all copies at once, under the same load the survey will have. */
+/** Times the untouched tests in the given copies at once, under the same load the break-ins will have. */
 async function measureBaseline(
   copies: readonly ScratchCopy[],
   testCommand: readonly string[],
-  signal: AbortSignal,
+  signal: AbortSignal | undefined,
 ): Promise<number> {
   if (copies.length === 0) throw new SurveyError('A survey needs at least one scratch copy.');
   const runs = await Promise.all(copies.map((copy) => runTests(copy, testCommand, BASELINE_LIMIT_MS, signal)));
@@ -256,7 +310,7 @@ async function measureBaseline(
   if (red !== undefined) {
     const problem = red.ending === 'failed' ? 'fail' : `do not finish within ${BASELINE_LIMIT_MS / 60_000} minutes`;
     throw new SurveyError(
-      `The target's tests (${testCommand.join(' ')}) ${problem} before any bug is planted, ` +
+      `The target's tests (${testCommand.join(' ')}) ${problem} without any bug planted, ` +
         `so they cannot tell a bug from the real code. The end of their output:\n${red.output.trim()}`,
     );
   }
