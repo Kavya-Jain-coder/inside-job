@@ -1,6 +1,6 @@
 # Brief 5: the crew on Omega
 
-Read `AGENTS.md` and `docs/PLAN.md` first. Join the parts into a crew that runs all night. Read the `.d.ts` files of `@future-agi/omega-core` for every API you use.
+Read `AGENTS.md`, `docs/PLAN.md`, `docs/EVENTS.md` and `docs/omega-notes.md` first. Join the parts into a crew that runs all night. The notes hold the Omega calls we have already run; read the `.d.ts` files of `@future-agi/omega-core` for any other API. Log exactly the events in `docs/EVENTS.md`, because the report and the audit are built against them.
 
 ## `src/crew/model.ts`
 An Omega `ModelProvider` with the id `tirion/ask`, so the crew needs one login. `generate` runs Tirion without a chat window in Ask mode, with `--ephemeral`, and returns its final answer. `INSIDE_JOB_MODEL` may name any `vendor:model` string instead, built with `createProviderFromModel`.
@@ -21,15 +21,22 @@ One Omega workflow per job, one step per role:
 
 ## `src/crew/shift.ts`
 - Clock in: record the boot, survey the target, read SonarQube's open issues, let the Scout plan, and put the jobs in Omega's `createWorkQueue` with the job's id as the idempotency key.
+- Make the jobs in code, not with a model. A `wire` job holds up to four holes from one function, nearest lines together. A `renovate` job holds one SonarQube issue in one function. The id comes from the file, the function and the holes or the issue, so planning twice gives the same jobs.
+- Inside one file, every `wire` job comes before any `renovate` job, because a renovation moves the code that the other holes point to. Files with the fewest holes come first, so the first renovation happens early in the night. The Scout orders jobs only within these rules, and code checks that it did.
+- After a merged renovation, survey that file again before planning more work in it.
 - Work one job at a time: lease, renew the lease while working, then complete or fail.
 - After a crash: find the job that was running, log `picked up again at step 4 of 9`, and continue it from its last checkpoint.
 - Clock out at `--until` or after `--hours`: finish the current step, save, write the report. When the queue is empty before that, survey the next files and carry on.
-- Out of quota or no connection: wait with a growing delay, log why, and continue. Waiting is not a failed try.
+- Out of quota or no connection: wait with a growing delay, log why, and continue. Waiting is not a failed try. While Tirion is out of quota the Burglar goes on surveying, because it needs no model.
+- Never go more than ten minutes without a log line.
 - Three failed jobs in a row stop new work, and the report says why.
 - A second process on the same ledger refuses to start.
 
+## `src/crew/watchman.ts`
+`node src/cli.ts night` starts the watchman, a small parent process that starts the crew and starts it again when it dies. Five deaths within ten minutes stop it, with the reason in the log. `--drill-at HH:MM` makes it kill the crew once with SIGKILL while a job is running, after logging a `drill` event. A drill that already happened is never repeated. SIGINT and SIGTERM stop the crew after its current step and write the report. The watchman does no other work, so there is little in it that can fail.
+
 ## Tests
-Use the tiny target and the stand-ins from earlier briefs, with labels that say they are stand-ins. Cover: a whole job from hole to merge; SIGKILL during each step followed by a restart, with no finished step run twice; a gate that fails once and passes after the fix; a gate that never passes ends with the human; a quota pause; the circuit breaker; the Scout inventing a job id.
+Use the tiny target and the stand-ins from earlier briefs, with labels that say they are stand-ins. Cover: a whole job from hole to merge; SIGKILL during each step followed by a restart, with no finished step run twice; a gate that fails once and passes after the fix; the watchman restarting a killed crew; one drill and no second one; a gate that never passes ends with the human; a quota pause; the circuit breaker; the Scout inventing a job id.
 
 ## Done when
 `npm run check` passes, and `node src/cli.ts night --hours 0.05` on the tiny target ends with a report.
