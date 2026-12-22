@@ -1,0 +1,221 @@
+import { execFile } from 'node:child_process';
+import type { CommitGate } from './sonar.ts';
+
+export type PullRequest = {
+  number: number;
+  url: string;
+  headCommit: string;
+};
+
+export type NewPullRequest = Readonly<{ branch: string; title: string; body: string }>;
+
+export type MergeRequest = Readonly<{ pullRequest: number; headCommit: string; gate: CommitGate }>;
+
+export type GitHubOptions = Readonly<{
+  /** The `gh` program to run. */
+  gh?: string;
+  env?: NodeJS.ProcessEnv;
+}>;
+
+export class GitHubError extends Error {
+  override readonly name = 'GitHubError';
+}
+
+type PullRequestView = {
+  number: number;
+  url: string;
+  state: 'OPEN' | 'CLOSED' | 'MERGED';
+  headRefOid: string;
+  baseRefName: string;
+  mergeCommit: { oid: string } | null;
+  comments: Array<{ body: string }>;
+};
+
+const MAIN = 'main';
+const COMMAND_TIMEOUT_MS = 120_000;
+const LARGEST_OUTPUT = 32 * 1024 * 1024;
+const VIEW_FIELDS = 'number,url,state,headRefOid,baseRefName,mergeCommit,comments';
+
+/** Lets git use the login `gh` already has, for GitHub only. */
+const GIT_LOGIN = [
+  '-c',
+  'credential.https://github.com.helper=',
+  '-c',
+  'credential.https://github.com.helper=!gh auth git-credential',
+];
+
+/** The one repository the crew may touch, through `gh`. Every method is safe to run twice. */
+export class GitHub {
+  readonly #repo: string;
+  readonly #gh: string;
+  readonly #env: NodeJS.ProcessEnv;
+
+  /** Pass `repo` from the config. */
+  constructor(repo: string | undefined, options: GitHubOptions = {}) {
+    if (repo === undefined) throw new GitHubError('INSIDE_JOB_REPO is not set, so there is no repository to work on.');
+    this.#repo = repo;
+    this.#gh = options.gh ?? 'gh';
+    // Neither program needs SonarQube's token, and neither may stop to ask a question.
+    this.#env = {
+      ...(options.env ?? process.env),
+      SONAR_TOKEN: undefined,
+      GH_PROMPT_DISABLED: '1',
+      GH_NO_UPDATE_NOTIFIER: '1',
+      GIT_TERMINAL_PROMPT: '0',
+    };
+  }
+
+  /** Pushes the branch from the checkout at `copy`, without force, and returns the commit it pushed. */
+  async pushBranch(copy: string, branch: string): Promise<string> {
+    if (branch === MAIN || !/^(?!refs\/)[A-Za-z\d][\w./-]*$/.test(branch)) {
+      throw new GitHubError(`Refused to push the branch "${branch}".`);
+    }
+    await this.#checkRepository();
+    const commit = (await this.#git(copy, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])).trim();
+    // The address comes from the config, because the copy's own remotes may point upstream.
+    const address = `https://github.com/${this.#repo}.git`;
+    await this.#git(copy, [...GIT_LOGIN, 'push', address, `${commit}:refs/heads/${branch}`]);
+    return commit;
+  }
+
+  /** Returns the open pull request from `branch` into `main`, and creates it only when there is none. */
+  async ensurePullRequest({ branch, title, body }: NewPullRequest): Promise<PullRequest> {
+    await this.#checkRepository();
+    const existing = await this.#openPullRequest(branch);
+    if (existing !== undefined) return this.#pullRequest(existing);
+
+    const created = await this.#run([
+      'pr',
+      'create',
+      `--base=${MAIN}`,
+      `--head=${branch}`,
+      `--title=${title}`,
+      `--body=${body}`,
+    ]);
+    const number = /\/pull\/(\d+)$/.exec(created.trim())?.[1];
+    if (number === undefined) throw new GitHubError('gh pr create did not name the new pull request.');
+    return this.#pullRequest(Number(number));
+  }
+
+  /**
+   * Merges `headCommit` when its own gate passed, and returns the merge commit.
+   * GitHub checks the head again, so a commit pushed in between is not merged.
+   */
+  async mergeWhenPassed({ pullRequest, headCommit, gate }: MergeRequest): Promise<string> {
+    const sameCommit = gate.pullRequest === pullRequest && gate.commit === headCommit;
+    if (gate.status !== 'passed' || !sameCommit) {
+      const found = `${gate.status} for ${gate.commit} in pull request ${gate.pullRequest}`;
+      throw new GitHubError(`Refused to merge ${headCommit} in pull request ${pullRequest}: the gate is ${found}.`);
+    }
+    await this.#checkRepository();
+    const before = await this.#view(pullRequest);
+    if (before.state === 'MERGED') return mergeCommitOf(before);
+    const problem = whyNotMergeable(before, headCommit);
+    if (problem !== undefined) throw new GitHubError(`Refused to merge pull request ${pullRequest}: ${problem}.`);
+
+    await this.#run(['pr', 'merge', String(pullRequest), '--merge', `--match-head-commit=${headCommit}`]);
+    return mergeCommitOf(await this.#view(pullRequest));
+  }
+
+  /** Closes the pull request with the reason as a comment. One that is already closed is left as it is. */
+  async closeWithReason(pullRequest: number, reason: string): Promise<void> {
+    await this.#checkRepository();
+    const { state, comments } = await this.#view(pullRequest);
+    if (state === 'MERGED') throw new GitHubError(`Refused to close pull request ${pullRequest}: it is merged.`);
+    if (state === 'CLOSED') return;
+    // gh comments first and closes second, so an interrupted close may have left the comment behind.
+    const said = comments.some((comment) => normalised(comment.body) === normalised(reason));
+    await this.#run(['pr', 'close', String(pullRequest), ...(said ? [] : [`--comment=${reason}`])]);
+  }
+
+  /** Runs before every change, so a repository that was renamed or replaced is noticed. */
+  async #checkRepository(): Promise<void> {
+    const output = await this.#execute(this.#gh, [
+      'repo',
+      'view',
+      `github.com/${this.#repo}`,
+      '--json=nameWithOwner,forkCount',
+    ]);
+    const { nameWithOwner, forkCount } = JSON.parse(output) as { nameWithOwner: string; forkCount: number };
+    if (nameWithOwner.toLowerCase() !== this.#repo.toLowerCase()) {
+      throw new GitHubError(`Refused ${nameWithOwner}: the crew may only touch ${this.#repo}.`);
+    }
+    if (forkCount !== 0) {
+      throw new GitHubError(`Refused ${this.#repo}: it is the parent of a fork, so it may be the upstream project.`);
+    }
+  }
+
+  async #openPullRequest(branch: string): Promise<number | undefined> {
+    const output = await this.#run([
+      'pr',
+      'list',
+      '--state=open',
+      `--base=${MAIN}`,
+      `--head=${branch}`,
+      '--json=number,isCrossRepository',
+    ]);
+    const found = JSON.parse(output) as Array<{ number: number; isCrossRepository: boolean }>;
+    // A stranger's fork can have a branch with the same name.
+    return found.find((candidate) => !candidate.isCrossRepository)?.number;
+  }
+
+  async #pullRequest(number: number): Promise<PullRequest> {
+    const { url, headRefOid } = await this.#view(number);
+    return { number, url, headCommit: headRefOid };
+  }
+
+  async #view(number: number): Promise<PullRequestView> {
+    return JSON.parse(await this.#run(['pr', 'view', String(number), `--json=${VIEW_FIELDS}`])) as PullRequestView;
+  }
+
+  /** Runs `gh` on the configured repository, whatever directory or default `gh` would pick. */
+  #run(args: readonly string[]): Promise<string> {
+    return this.#execute(this.#gh, [...args, `--repo=github.com/${this.#repo}`]);
+  }
+
+  #git(copy: string, args: readonly string[]): Promise<string> {
+    return this.#execute('git', ['-C', copy, ...args]);
+  }
+
+  #execute(program: string, args: readonly string[]): Promise<string> {
+    const options = { env: this.#env, timeout: COMMAND_TIMEOUT_MS, maxBuffer: LARGEST_OUTPUT };
+    return new Promise((resolve, reject) => {
+      execFile(program, args, options, (error, stdout, stderr) => {
+        if (error === null) {
+          resolve(stdout);
+          return;
+        }
+        // Node's own error repeats the whole command line, so only the program's words are kept.
+        const details = this.#withoutSecrets(stderr.trim()) || `no message, ${error.code ?? error.signal}`;
+        const step = program === 'git' ? 'git' : `gh ${args.slice(0, 2).join(' ')}`;
+        reject(new GitHubError(`${step} failed: ${details}`));
+      });
+    });
+  }
+
+  #withoutSecrets(text: string): string {
+    let cleaned = text.replace(/\/\/[^/@\s]+@/g, '//***@');
+    for (const secret of [this.#env['GH_TOKEN'], this.#env['GITHUB_TOKEN']]) {
+      if (secret) cleaned = cleaned.replaceAll(secret, '***');
+    }
+    return cleaned;
+  }
+}
+
+function whyNotMergeable(view: PullRequestView, headCommit: string): string | undefined {
+  if (view.state !== 'OPEN') return 'it is closed';
+  if (view.baseRefName !== MAIN) return `it goes into ${view.baseRefName}, not ${MAIN}`;
+  if (view.headRefOid !== headCommit) return `its head is now ${view.headRefOid}, not ${headCommit}`;
+  return undefined;
+}
+
+function mergeCommitOf(view: PullRequestView): string {
+  if (view.state !== 'MERGED' || view.mergeCommit === null) {
+    throw new GitHubError(`GitHub has not reported a merge commit for pull request ${view.number} yet.`);
+  }
+  return view.mergeCommit.oid;
+}
+
+function normalised(text: string): string {
+  return text.replaceAll('\r\n', '\n').trim();
+}
