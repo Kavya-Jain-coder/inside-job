@@ -1,5 +1,6 @@
-import { statSync } from 'node:fs';
-import { isAbsolute, resolve } from 'node:path';
+import { realpathSync, statSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, isAbsolute, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 
 export type SonarConfig = Readonly<{
@@ -70,7 +71,7 @@ const SETTINGS = {
   target: {
     variable: 'INSIDE_JOB_TARGET',
     flag: 'target',
-    accepts: 'the path of an existing directory',
+    accepts: 'the path of an existing directory inside your home directory, the current directory or the temporary directory',
   },
   files: {
     variable: 'INSIDE_JOB_FILES',
@@ -199,7 +200,7 @@ export function loadConfig(args: readonly string[], env: Environment): Config {
   const testCommand = Object.freeze(read(SETTINGS.testCommand, commandWords) ?? ['npm', 'test']);
 
   return Object.freeze({
-    target: read(SETTINGS.target, existingDirectory),
+    target: read(SETTINGS.target, targetDirectory),
     files: Object.freeze(read(SETTINGS.files, relativePaths) ?? []),
     testCommand,
     checkCommand: Object.freeze(read(SETTINGS.checkCommand, commandWords) ?? testCommand),
@@ -265,9 +266,34 @@ function numberUpTo(limit: number): (text: string) => number | undefined {
   };
 }
 
-function existingDirectory(text: string): string | undefined {
-  const path = resolve(text);
-  return statSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : undefined;
+/**
+ * The crew writes, commits and deletes files in its target, so system folders are refused. The path comes back with
+ * its links resolved, so that the folder that was checked is the one that is used.
+ */
+function targetDirectory(text: string): string | undefined {
+  const path = withoutLinks(resolve(text));
+  if (path === undefined) return undefined;
+  for (const folder of allowedFolders()) {
+    if (path === folder && statSync(folder).isDirectory()) return folder;
+    if (path.startsWith(`${folder}${sep}`) && statSync(path).isDirectory()) return path;
+  }
+  return undefined;
+}
+
+/** The root of the file system is left out, because everything is inside it. launchd starts programs there. */
+function allowedFolders(): string[] {
+  const folders = [homedir(), process.cwd(), tmpdir()].flatMap((folder) => withoutLinks(folder) ?? []);
+  return folders.filter((folder) => folder !== dirname(folder));
+}
+
+/** Undefined when nothing can be reached there. */
+function withoutLinks(path: string): string | undefined {
+  try {
+    // The native one also gives the true upper and lower case, which a Mac does not insist on.
+    return realpathSync.native(path);
+  } catch {
+    return undefined;
+  }
 }
 
 function relativePaths(text: string): string[] | undefined {

@@ -1,3 +1,4 @@
+import { withoutEnding } from '../text.ts';
 import { plain } from './html.ts';
 
 export type EditorFacts = Readonly<Record<string, string | number>>;
@@ -89,7 +90,7 @@ function wholePhrase(phrase: string): RegExp {
 function numbersInDigits(text: string): number[] {
   const found = text.match(/[$€£]?\p{N}[\p{N}\p{L}.,:/\u2044]*(?:\s?(?:%|per\s?cent))?/gu) ?? [];
   return found.map((token) => {
-    const number = token.replace(/[.,:/]+$/, '').replace(/(?<=\d),(?=\d{3}(?!\d))/g, '');
+    const number = withoutEnding(token, /[.,:/]/).replace(/(?<=\d),(?=\d{3}(?!\d))/g, '');
     return /^\d+(?:\.\d+)?$/.test(number) ? Number(number) : Number.NaN;
   });
 }

@@ -35,6 +35,7 @@ npm run plug-test                                                        # pulls
 npm run survey -- --target examples/tiny-house --files lib/house.js      # plants 31 bugs; the tests miss 12
 npm run survey -- --target ../your-project --files lib/some-file.js      # how many do yours miss? It only looks.
 ```
+The target must be inside your home directory, the current directory or the temporary directory. The crew refuses any other folder, also behind a link.
 
 ## The first real night
 *It runs from 22 to 23 December 2026. Its log, its numbers and its newspaper will be here in the morning. Until then there is [a newspaper made from sample data](docs/sample/morning.html).*

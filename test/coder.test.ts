@@ -8,11 +8,11 @@ import type { TestContext } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { FileSubagentSessionStore, SubagentSupervisor } from '@future-agi/omega-core';
 import type { SubagentRunInput } from '@future-agi/omega-core';
-import { Coder, locksmithTask, renovatorTask } from '../src/coder.ts';
+import { Coder, locksmithTask, readProcess, renovatorTask } from '../src/coder.ts';
 import type { AlarmPlace, CoderOptions, Hole, SonarIssue, WorkOrder, WorkerOutcome, WorkerResult } from '../src/coder.ts';
 import type { CoderConfig } from '../src/config.ts';
 import type { Workbench } from '../src/house.ts';
-import { temporaryDirectory } from './helpers.ts';
+import { HOSTILE_LENGTH, temporaryDirectory, withinASecond } from './helpers.ts';
 
 type Reply = Readonly<{
   exitCode?: number;
@@ -528,6 +528,25 @@ test('a process that is not the Tirion of this very session is never touched', L
   assert.equal(isRunning(holder), true);
   assert.equal(notes.length, 2);
   assert.match(notes[1] ?? '', /is not the Tirion of this session, so it is left alone/);
+});
+
+test('a line of ps is read, and a line that is none is left out', () => {
+  const known = { pid: 12, parent: 1, group: 12, startedAt: 'Wed Dec 2 21:04:05 2026' };
+  assert.deepEqual(readProcess('   12     1    12 Wed Dec  2 21:04:05 2026     tirion --session-id job-1'), {
+    ...known,
+    command: 'tirion --session-id job-1',
+  });
+  assert.deepEqual(readProcess('12 1 12 Wed Dec  2 21:04:05 2026 '), { ...known, command: '' });
+  for (const line of ['', '12 1 12 Wed Dec  2 21:04:05 2026', '12 1 x Wed Dec  2 21:04:05 2026 tirion']) {
+    assert.equal(readProcess(line), undefined, line);
+  }
+});
+
+test('a hostile line of ps is read within a second', () => {
+  const spaces = ' '.repeat(HOSTILE_LENGTH);
+  const line = `12 1 12 Wed Dec 2 21:04:05 2026${spaces}x\r`;
+  assert.equal(withinASecond(() => readProcess(line))?.pid, 12);
+  assert.equal(withinASecond(() => readProcess(`${spaces}x`)), undefined);
 });
 
 test('a program that is not installed is a failure, not a crash', async (t) => {

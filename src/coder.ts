@@ -13,6 +13,7 @@ import {
 import type { SubagentRunResult } from '@future-agi/omega-core';
 import type { CoderConfig } from './config.ts';
 import type { Workbench } from './house.ts';
+import { findPs } from './programs.ts';
 
 export type WorkerRole = 'locksmith' | 'renovator';
 
@@ -87,6 +88,8 @@ const LEFTOVER_MS = 2 * 60_000;
 /** How long a leftover Tirion gets to save its session once it is told to end. */
 const ENDING_MS = 5000;
 const PS_LIMIT_MS = 30_000;
+/** `ps` writes a start time such as `Tue Dec 22 21:04:05 2026`. */
+const START_TIME_WORDS = 5;
 
 /** Omega stores what it keeps of the output with the session, and standard output holds every event of the run. */
 const KEPT_OUTPUT_BYTES = 64 * 1024;
@@ -342,15 +345,29 @@ const execute = promisify(execFile);
 
 /** Every process that `ps` shows. Empty when `ps` fails: then nothing is known, and nothing is ended by its id. */
 async function processes(): Promise<Process[]> {
+  const { stdout } = await runPs().catch(() => ({ stdout: '' }));
+  return stdout.split('\n').flatMap((line) => readProcess(line) ?? []);
+}
+
+/** Being async, this turns a `ps` that is not found into a rejection too. */
+async function runPs(): Promise<{ stdout: string }> {
   // The start time is written in the language of the environment.
   const options = { env: { ...process.env, LC_ALL: 'C' }, timeout: PS_LIMIT_MS, maxBuffer: 64 * 1024 * 1024 };
-  const columns = 'pid=,ppid=,pgid=,lstart=,command=';
-  const { stdout } = await execute('ps', ['-axww', '-o', columns], options).catch(() => ({ stdout: '' }));
-  return stdout.split('\n').flatMap((line) => {
-    const [, pid, parent, group, startedAt = '', command = ''] =
-      /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*)$/.exec(line) ?? [];
-    return pid === undefined ? [] : [{ pid: Number(pid), parent: Number(parent), group: Number(group), startedAt, command }];
-  });
+  return execute(findPs(), ['-axww', '-o', 'pid=,ppid=,pgid=,lstart=,command='], options);
+}
+
+/** Reads three ids, the five words of the start time and the command. Undefined when the line does not hold them. */
+export function readProcess(line: string): Process | undefined {
+  const [pid = '', parent = '', group = '', ...rest] = line.trimStart().split(/\s+/);
+  const hasIds = [pid, parent, group].every((id) => /^\d+$/.test(id));
+  if (!hasIds || rest.length <= START_TIME_WORDS) return undefined;
+  return {
+    pid: Number(pid),
+    parent: Number(parent),
+    group: Number(group),
+    startedAt: rest.slice(0, START_TIME_WORDS).join(' '),
+    command: rest.slice(START_TIME_WORDS).join(' '),
+  };
 }
 
 /** Whether the process was started for this very session. An id alone proves nothing, because ids are used again. */
@@ -373,12 +390,16 @@ function familyOf(root: Process, all: readonly Process[]): Process[] {
   return [...family];
 }
 
-/** Ends those of the family that still run. The start time tells them from a later process with the same id. */
+/**
+ * Ends those of the family that still run, and waits until they are gone, for a limited time. The start time tells
+ * them from a later process with the same id.
+ */
 async function endWhatIsLeft(family: readonly Process[]): Promise<void> {
   if (family.length === 0) return;
   const known = new Set(family.map(({ pid, startedAt }) => `${pid} ${startedAt}`));
   const left = (await processes()).filter(({ pid, startedAt }) => known.has(`${pid} ${startedAt}`));
   for (const { pid } of left) send(pid, 'SIGKILL');
+  await Promise.all(left.map(({ pid }) => untilGone(pid)));
 }
 
 /** Returns whether there was a process to send it to. Signal 0 only asks. */
