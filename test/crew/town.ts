@@ -138,6 +138,7 @@ if (play === 'quota') {
 }
 if (play === 'offline') process.exit(75);
 
+const answerWith = (text) => fs.writeFileSync(flag('--result-file'), JSON.stringify({ exit_classification: 'success', final_text: text }));
 const source = 'lib/rules.js';
 const edit = (from, to) => fs.writeFileSync(source, fs.readFileSync(source, 'utf8').replace(from, to));
 if (role === 'renovator') {
@@ -145,7 +146,7 @@ if (role === 'renovator') {
   if (play === 'grows') edit(/isSmall\\(n\\) {\\n  return n </, 'isSmall(number) {\\n  if (number > 1000) return false;\\n  return number <');
   if (play === 'braces') edit('return false;', '{ return false; }');
   if (play === 'breaks') edit('< 10', '<= 10');
-  process.stdout.write('stand-in tirion: renovated');
+  answerWith('stand-in tirion: renovated');
   process.exit(0);
 }
 
@@ -182,7 +183,7 @@ const verdicts = bugs.map((bug) => ({
   harmless: isTested(bug) ? null : 'both sides give the same <value>',
 }));
 const answer = play === 'lazy' || play === 'nothing' ? 'stand-in tirion: no idea' : JSON.stringify(verdicts);
-process.stdout.write('stand-in tirion: done\\n\\n\`\`\`json\\n' + answer + '\\n\`\`\`\\n');
+answerWith('stand-in tirion: done\\n\\n\`\`\`json\\n' + answer + '\\n\`\`\`\\n');
 `;
 
 const STAND_IN_GH = `#!${process.execPath}
