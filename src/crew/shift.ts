@@ -297,7 +297,7 @@ class Shift {
   async #runJob(job: Job): Promise<void> {
     this.#doing = `at work on: ${job.title}`;
     enqueue(this.#queue, job);
-    const lease = new JobLease(this.#queue, job.id, `crew-${process.pid}`, () => {
+    const lease = new JobLease(this.#queue, job.id, this.#boot, () => {
       this.#log('crew', 'the hold on the job ran out, as it does when the computer sleeps; took the same job again', { job: job.id });
     });
     await lease.take(LEASE_MS / RENEWALS_PER_LEASE, this.#stop.signal);
