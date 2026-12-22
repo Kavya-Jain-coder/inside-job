@@ -40,8 +40,6 @@ import { RESTART_CAUSE_VARIABLE } from './watchman.ts';
 export type CrewOptions = Readonly<{
   tirion?: string;
   gh?: string;
-  /** How long a job stays reserved for a crew that no longer answers. */
-  leaseMs?: number;
   /** The first of the growing delays. */
   firstWaitMs?: number;
   pollMs?: number;
@@ -52,6 +50,7 @@ export type CrewOptions = Readonly<{
 const DONE = 0;
 const STAY_DOWN = 3;
 
+/** How long a job stays reserved for a crew that no longer answers. */
 const LEASE_MS = 20_000;
 const RENEWALS_PER_LEASE = 4;
 const FIRST_WAIT_MS = 30_000;
@@ -175,7 +174,7 @@ class Shift {
     const papers = join(nightDir, 'nights', this.#night);
     this.#queue = createWorkQueue({
       filePath: join(papers, 'queue.jsonl'),
-      leaseVisibilityMs: options.leaseMs ?? LEASE_MS,
+      leaseVisibilityMs: LEASE_MS,
     });
     this.#tools = {
       project,
@@ -301,8 +300,7 @@ class Shift {
     const lease = new JobLease(this.#queue, job.id, `crew-${process.pid}`, () => {
       this.#log('crew', 'the hold on the job ran out, as it does when the computer sleeps; took the same job again', { job: job.id });
     });
-    const leaseMs = this.#options.leaseMs ?? LEASE_MS;
-    await lease.take(leaseMs / RENEWALS_PER_LEASE, this.#stop.signal);
+    await lease.take(LEASE_MS / RENEWALS_PER_LEASE, this.#stop.signal);
     let settle = (): void => lease.release();
     try {
       const ending = await runJob(job, this.#tools);

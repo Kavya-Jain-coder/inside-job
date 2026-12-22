@@ -59,7 +59,6 @@ async function workShift(
     tirion: join(bin, 'tirion'),
     gh: join(bin, 'gh'),
     firstWaitMs: 50,
-    leaseMs: 2000,
     pollMs: 10,
     ...options,
   });
@@ -266,24 +265,34 @@ test('the shift ends at the earlier of its two limits', () => {
 });
 
 test('a lease that runs out is taken again, and one of a dead crew is waited for', async (t) => {
-  const queue = createWorkQueue({ filePath: join(temporaryDirectory(t), 'queue.jsonl'), leaseVisibilityMs: 400 });
+  // The clock is a mock, so a busy machine cannot make a lease run out, and no timer outlives the test.
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.UTC(2026, 11, 22) });
+  const queue = createWorkQueue({ filePath: join(temporaryDirectory(t), 'queue.jsonl'), leaseVisibilityMs: 20_000 });
   const stop = new AbortController();
   enqueue(queue, { id: 'job-1', kind: 'wire' });
-  let lost = 0;
+  const holder = (): string | undefined => queue.listEvents().findLast(({ type }) => type === 'leased')?.workerId;
+  const leases = (): number => queue.listEvents().filter(({ type }) => type === 'leased').length;
   const dead = new JobLease(queue, 'job-1', 'dead', () => undefined);
-  await dead.take(60_000, stop.signal);
+  await dead.take(1_000_000, stop.signal);
 
-  const started = Date.now();
-  // Renewed too late every time, as after a sleep of the computer.
-  const late = new JobLease(queue, 'job-1', 'late', () => (lost += 1));
-  await late.take(600, stop.signal);
-  assert.ok(Date.now() - started >= 300, 'it waited for the first lease to run out');
-  await sleep(1500);
-  assert.ok(lost >= 1);
-  late.complete();
+  let lost = 0;
+  const next = new JobLease(queue, 'job-1', 'next', () => (lost += 1));
+  const taking = next.take(5000, stop.signal);
+  await sleep(300);
+  assert.equal(holder(), 'dead');
+  t.mock.timers.setTime(Date.now() + 20_001);
+  await taking;
+  assert.equal(holder(), 'next');
+
+  // One long tick would show every timer the time at its end.
+  for (let step = 0; step < 12; step += 1) t.mock.timers.tick(5000);
+  assert.deepEqual([lost, leases()], [0, 2], 'it is renewed in time');
+  // While the computer sleeps the clock goes on and no timer fires.
+  t.mock.timers.setTime(Date.now() + 3_600_000);
+  t.mock.timers.tick(5000);
+  assert.deepEqual([lost, leases(), holder()], [1, 3, 'next']);
+  next.complete();
   assert.equal(queue.getLiveByIdempotencyKey('job-1', 'night')?.state, 'done');
-  // Its timer would keep the process of the test alive.
-  dead.release();
 });
 
 test('only one crew at a time gets into a directory', (t) => {
