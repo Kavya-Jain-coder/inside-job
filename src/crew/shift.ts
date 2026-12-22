@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join, posix } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { FileAgentMailboxStore, createWorkQueue } from '@future-agi/omega-core';
 import type { WorkQueue } from '@future-agi/omega-core';
 import {
@@ -12,7 +11,7 @@ import {
   openScratchCopies,
   survey,
 } from '../burglar/breakin.ts';
-import type { WayIn } from '../burglar/breakin.ts';
+import type { SurveyOptions, WayIn } from '../burglar/breakin.ts';
 import { findWaysIn } from '../burglar/mutate.ts';
 import { Coder } from '../coder.ts';
 import type { SonarIssue } from '../coder.ts';
@@ -32,8 +31,19 @@ import type { Thinkers } from './agents.ts';
 import { ShiftOver, nextStep, runJob, whyWait } from './job.ts';
 import type { JobPayload, JobTools, WaitReason } from './job.ts';
 import { JobLease, enqueue, lockOut } from './lease.ts';
-import { breaksTheRules, bugsToLookAt, jobsAfterLook, jobsInOrder, nextIssue, sortFindings } from './plan.ts';
-import type { PlannedJob, Refusal, SurveyedFile } from './plan.ts';
+import { Heartbeat, breakerOf, dataOf, endOfShift, lookMs, sleepUntil, slowestJobMs } from './pace.ts';
+import type { Breaker } from './pace.ts';
+import {
+  breaksTheRules,
+  bugsToLookAt,
+  jobsAfterLastLook,
+  jobsAfterLook,
+  jobsInOrder,
+  nextIssue,
+  secondOpinions,
+  sortFindings,
+} from './plan.ts';
+import type { Claim, Night, PlannedJob, Refusal, SurveyedFile } from './plan.ts';
 import { RESTART_CAUSE_VARIABLE } from './watchman.ts';
 
 /** Tests put stand-ins and short times here. */
@@ -44,6 +54,10 @@ export type CrewOptions = Readonly<{
   firstWaitMs?: number;
   pollMs?: number;
   bugsPerBatch?: number;
+  /** The first rest after too many failures. */
+  restMs?: number;
+  /** What the last look may take on top of the time the first one took. */
+  lookMarginMs?: number;
 }>;
 
 /** The exit codes that the watchman reads. Any other one is a crash. */
@@ -55,12 +69,13 @@ const LEASE_MS = 20_000;
 const RENEWALS_PER_LEASE = 4;
 const FIRST_WAIT_MS = 30_000;
 const LONGEST_WAIT_MS: Readonly<Record<WaitReason, number>> = { quota: 30 * 60_000, connection: 5 * 60_000 };
-const TICK_MS = 1000;
-/** Below the ten minutes that the log may be silent. */
-const LONGEST_SILENCE_MS = 9 * 60_000;
-const FAILURES_IN_A_ROW = 3;
+const FIRST_REST_MS = 30 * 60_000;
+const LOOK_MARGIN_MS = 10 * 60_000;
 /** About as many bugs as a small library has. More files are surveyed once these are dealt with. */
 const BUGS_PER_BATCH = 1500;
+
+/** What the events of a survey are called when it looks at one function only. */
+const LOOK_KINDS: Readonly<Record<string, string>> = { 'survey-started': 'look-started', 'survey-finished': 'look-finished' };
 
 const SCRIPT = /\.[cm]?[jt]sx?$/;
 const NOT_SOURCE = /\.d\.[cm]?ts$|[._-](?:test|spec)\.[cm]?[jt]sx?$|\.config\.[cm]?[jt]s$/;
@@ -86,7 +101,8 @@ const NOT_SOURCE_FOLDERS: ReadonlySet<string> = new Set([
 
 type Settings = Readonly<{ target: string; runDir: string; repo: string; project: string }>;
 type EndReason = 'time' | 'breaker' | 'stopped';
-type EventData = Readonly<Record<string, unknown>>;
+/** `ahead` until the last look at all files was taken, or there was no time for it. */
+type LastLook = 'ahead' | 'taken' | 'skipped';
 /** The files of one survey, chosen once, so that a restarted crew carries on with the same ones. */
 type Batch = Readonly<{ batch: number; files: readonly string[]; issues: readonly SonarIssue[] }>;
 
@@ -137,29 +153,23 @@ class Shift {
   readonly #thinkers: Thinkers;
   readonly #stop = new AbortController();
   readonly #boot: number;
-  /** Tells this night's jobs from those of every other night. */
-  readonly #night: string;
+  readonly #night: Night;
+  readonly #pulse: Heartbeat;
   readonly #endsAt: number;
   readonly #queue: WorkQueue;
   readonly #tools: JobTools;
   #endReason: EndReason = 'time';
-  #lastLineAt = Date.now();
-  #doing = 'getting ready';
   #nothingLeft = false;
+  #isLooking = false;
 
   constructor(config: Config, settings: Settings, ledger: Ledger, signal: AbortSignal, options: CrewOptions) {
-    const { nightDir, testCommand, checkCommand, gateWaitMinutes } = config;
+    const { nightDir, testCommand, checkCommand, secondModel, holesPerJob, gateWaitMinutes } = config;
     const { runDir, repo, project } = settings;
     this.#config = config;
     this.#settings = settings;
     this.#ledger = ledger;
     this.#signal = signal;
     this.#options = options;
-    const log = openLog(ledger, runDir);
-    this.#log = (role, message, data) => {
-      this.#lastLineAt = Date.now();
-      log(role, message, data);
-    };
     this.#house = new House(nightDir);
     const tirion = options.tirion === undefined ? {} : { command: options.tirion };
     this.#coder = new Coder({ nightDir, worker: config.coder, ...tirion });
@@ -169,9 +179,11 @@ class Shift {
 
     this.#boot = ledger.recordBoot(ledger.boots().length === 0 ? 'clock-in' : 'restart');
     const startedAt = ledger.boots()[0]?.startedAt ?? new Date().toISOString();
-    this.#night = createHash('sha256').update(`${runDir}\0${startedAt}`).digest('hex').slice(0, 10);
+    this.#night = { id: createHash('sha256').update(`${runDir}\0${startedAt}`).digest('hex').slice(0, 10), holesPerJob };
     this.#endsAt = endOfShift(new Date(startedAt), config);
-    const papers = join(nightDir, 'nights', this.#night);
+    this.#pulse = new Heartbeat(openLog(ledger, runDir), this.#endsAt, () => this.#end('time'));
+    this.#log = this.#pulse.log;
+    const papers = join(nightDir, 'nights', this.#night.id);
     this.#queue = createWorkQueue({
       filePath: join(papers, 'queue.jsonl'),
       leaseVisibilityMs: LEASE_MS,
@@ -180,6 +192,7 @@ class Shift {
       project,
       testCommand,
       checkCommand,
+      secondModel,
       nightDir,
       gateWaitMinutes,
       ...(options.pollMs === undefined ? {} : { pollMs: options.pollMs }),
@@ -197,16 +210,14 @@ class Shift {
   }
 
   async run(): Promise<number> {
-    const clockOut = this.#eventsOf('clock-out').at(-1);
-    // Killed between the last line of the log and the report.
-    if (clockOut !== undefined) return this.#report(dataOf(clockOut)['reason'] === 'breaker' ? 'breaker' : 'time');
+    // Killed between the last line of the log and the end of the report.
+    if (this.#eventsOf('clock-out').length > 0) return this.#report();
 
     const stopped = (): void => this.#end('stopped');
     this.#signal.addEventListener('abort', stopped, { once: true });
     if (this.#signal.aborted) stopped();
-    const timer = setInterval(() => this.#tick(), TICK_MS);
+    this.#pulse.start();
     try {
-      this.#tick();
       this.#logRestart();
       await this.#clockIn();
       await this.#work();
@@ -214,7 +225,7 @@ class Shift {
       if (error instanceof ConfigError) this.#log('crew', `cannot go on. ${error.message}`, {});
       if (!(error instanceof ShiftOver)) throw error;
     } finally {
-      clearInterval(timer);
+      this.#pulse.stop();
       this.#signal.removeEventListener('abort', stopped);
       this.#coder.dispose();
     }
@@ -223,16 +234,15 @@ class Shift {
 
   #end(reason: EndReason): void {
     if (this.#stop.signal.aborted) return;
-    this.#endReason = reason;
+    const endsInARest = reason === 'time' && this.#breaker().restsUntil >= this.#endsAt;
+    this.#endReason = endsInARest ? 'breaker' : reason;
     this.#stop.abort(new ShiftOver());
   }
 
-  /** Looks at the clock on the wall, because a timer stands still while the computer sleeps. */
-  #tick(): void {
+  /** Throws when the shift is over. A timer can be early or late, so the clock decides. */
+  #checkClock(): void {
     if (Date.now() >= this.#endsAt) this.#end('time');
-    if (Date.now() - this.#lastLineAt >= LONGEST_SILENCE_MS) {
-      this.#log('crew', `still ${this.#doing}`, { kind: 'watching', why: this.#doing });
-    }
+    this.#stop.signal.throwIfAborted();
   }
 
   #logRestart(): void {
@@ -248,6 +258,8 @@ class Shift {
 
   async #clockIn(): Promise<void> {
     await this.#coder.sweep();
+    const locks = await this.#house.removeStaleLocks();
+    if (locks.length > 0) this.#log('crew', `removed git locks that an earlier boot left behind: ${locks.join(', ')}`, { paths: locks });
     const { commit } = await this.#patiently(async () => {
       try {
         await this.#github.checkAccess();
@@ -275,27 +287,81 @@ class Shift {
   /** Works until the shift is over, which arrives as `ShiftOver`. */
   async #work(): Promise<void> {
     for (;;) {
-      this.#stop.signal.throwIfAborted();
-      if (this.#hasTripped()) return;
-      await this.#followUp();
-      const job = this.#plannedJobs().find(({ outcome }) => outcome === null);
-      if (job !== undefined) await this.#runJob(job);
-      else if (this.#nothingLeft || !(await this.#surveyNext())) await this.#idle();
+      this.#checkClock();
+      const begun = this.#plannedJobs().find(({ state, outcome }) => state === 'running' && outcome === null);
+      if (begun !== undefined) await this.#runJob(begun);
+      else if (this.#isLookDue()) await this.#takeLastLook();
+      else if (!(await this.#rest())) await this.#goOn();
     }
   }
 
-  async #idle(): Promise<void> {
-    this.#doing = 'watching: every job has ended and no file is left to survey';
-    this.#log('crew', this.#doing, { kind: 'watching', why: 'every job has ended and no file is left to survey' });
-    await sleep(Math.max(0, this.#endsAt - Date.now()), undefined, { signal: this.#stop.signal }).catch(() => undefined);
-    // The timer can be early by a moment, and then the clock decides.
-    this.#end('time');
+  /** The next job, or else the next thing that can bring new jobs: more files, second opinions, and the last look. */
+  async #goOn(): Promise<void> {
+    const lastLook = this.#lastLook();
+    if (lastLook !== 'taken') await this.#followUp();
+    const job = this.#nextJob();
+    if (job !== undefined && this.#hasTimeForAJob()) return this.#runJob(job);
+    if (lastLook === 'taken') return this.#idle(job);
+    if (job === undefined) {
+      if (this.#hasTimeToSurvey() && (await this.#surveyNext())) return;
+      if (this.#askForSecondOpinions()) return;
+    }
+    return lastLook === 'ahead' ? this.#takeLastLook() : this.#idle(job);
+  }
+
+  async #idle(job: Job | undefined): Promise<void> {
+    const why = job === undefined ? 'every job has ended and no file is left to survey' : 'no job that is left would end in time';
+    this.#pulse.doing = `watching: ${why}`;
+    this.#log('crew', this.#pulse.doing, { kind: 'watching', why });
+    await sleepUntil(this.#endsAt, this.#stop.signal);
+  }
+
+  // Rests
+
+  /** Rests when too many jobs in a row have failed. Returns false when there is no need to. */
+  async #rest(): Promise<boolean> {
+    const breaker = this.#breaker();
+    if (breaker.isDue) this.#startRest(breaker);
+    const { restsUntil } = this.#breaker();
+    if (Date.now() >= restsUntil) return false;
+    this.#pulse.doing = 'resting, because too many jobs in a row failed';
+    await this.#pause(restsUntil);
+    return true;
+  }
+
+  #startRest({ failures, rests }: Breaker): void {
+    const growing = (this.#options.restMs ?? FIRST_REST_MS) * 2 ** rests;
+    const ms = Math.max(0, Math.min(growing, this.#endsAt - Date.now()));
+    const message = `${failures} jobs in a row failed; rests for ${Math.ceil(ms / 60_000)} min before the next one`;
+    this.#log('crew', message, { kind: 'breaker', failures, ms });
+  }
+
+  #breaker(): Breaker {
+    const jobs = new Map(this.#plannedJobs().map((job) => [job.id, job]));
+    return breakerOf(this.#ledger.events(), (id) => {
+      const job = jobs.get(id);
+      // A renovation that had to be refused because its alarms failed is the same failure, not another one.
+      return job !== undefined && !(job.kind === 'renovate' && this.#hasFailedAlarm(job));
+    });
+  }
+
+  /** Sleeps until then, and takes the last look when its time comes: the Burglar needs neither a model nor a rest. */
+  async #pause(until: number): Promise<void> {
+    for (;;) {
+      const lookBy = this.#isLooking ? Infinity : this.#lookBy();
+      await sleepUntil(Math.min(until, lookBy), this.#stop.signal);
+      this.#checkClock();
+      if (Date.now() >= until) return;
+      const { doing } = this.#pulse;
+      await this.#takeLastLook();
+      this.#pulse.doing = doing;
+    }
   }
 
   // Jobs
 
   async #runJob(job: Job): Promise<void> {
-    this.#doing = `at work on: ${job.title}`;
+    this.#pulse.doing = `at work on: ${job.title}`;
     enqueue(this.#queue, job);
     const lease = new JobLease(this.#queue, job.id, `crew-${process.pid}`, () => {
       this.#log('crew', 'the hold on the job ran out, as it does when the computer sleeps; took the same job again', { job: job.id });
@@ -323,26 +389,20 @@ class Shift {
     return order.flatMap((id) => rows.get(id) ?? []);
   }
 
-  #hasTripped(): boolean {
-    const failures = this.#failuresInARow();
-    if (failures < FAILURES_IN_A_ROW) return false;
-    if (this.#eventsOf('breaker').length === 0) {
-      this.#log('crew', `${failures} jobs in a row failed, so no new work is started`, { kind: 'breaker', failures });
-    }
-    this.#end('breaker');
-    return true;
+  /** After the last look only its own jobs are left: they hold the same holes in the code as it is now. */
+  #nextJob(): Job | undefined {
+    const [look] = this.#eventsOf('last-look');
+    const wanted = this.#lastLook() === 'taken' && look !== undefined ? (dataOf(look)['jobs'] as string[]) : undefined;
+    return this.#plannedJobs().find(({ id, outcome }) => outcome === null && (wanted === undefined || wanted.includes(id)));
   }
 
-  #failuresInARow(): number {
-    const jobs = new Map(this.#plannedJobs().map((job) => [job.id, job]));
-    let failures = 0;
-    for (const event of this.#eventsOf('job-finished')) {
-      const job = jobs.get(event.job ?? '');
-      // A renovation that had to be refused because its alarms failed is the same failure, not another one.
-      if (job === undefined || (job.kind === 'renovate' && this.#hasFailedAlarm(job))) continue;
-      failures = job.outcome === 'needs-human' ? failures + 1 : 0;
-    }
-    return failures;
+  /** A job must end before the last look has to begin, or before the shift ends when that look was taken. */
+  #hasTimeForAJob(): boolean {
+    const lastLook = this.#lastLook();
+    // Without a last look nothing needs the time that is left.
+    if (lastLook === 'skipped') return true;
+    const limit = lastLook === 'taken' ? this.#endsAt : this.#lookBy();
+    return Date.now() + slowestJobMs(this.#ledger.events()) <= limit;
   }
 
   #hasFailedAlarm({ payload }: Job): boolean {
@@ -381,8 +441,8 @@ class Shift {
 
   /** A renovation is new code, and new code can have new holes. */
   async #lookAgain(id: string, payload: JobPayload): Promise<PlannedJob[]> {
-    const { file } = payload;
-    this.#doing = `looking again at ${payload.function ?? file}`;
+    const { file, function: name } = payload;
+    this.#pulse.doing = `looking again at ${name ?? file}`;
     try {
       return await this.#patiently(async () => {
         const bench = await this.#house.openWorkbench(lookName(id));
@@ -392,12 +452,16 @@ class Shift {
         const known = new Set(before.flatMap((entry) => entry.function ?? []));
         const waysIn = bugsToLookAt(payload, whole.waysIn, whole.text, known);
         // To the report, a survey is a look at a whole file, after which its other holes no longer count.
-        const log: Log = (role, message, data = {}) => {
-          const isSurvey = data.kind?.startsWith('survey-') === true;
-          this.#log(role, message, isSurvey ? { ...data, kind: 'note', function: payload.function } : data);
+        const log: Log = (role, message, { files: _, ...data } = {}) => {
+          const kind = LOOK_KINDS[data.kind ?? ''];
+          const place = { file, function: name, renovation: id };
+          const replaces = data.kind === 'survey-finished' ? { replaces: this.#missedAmong(payload.bugs) } : {};
+          this.#log(role, message, kind === undefined ? data : { ...data, kind, ...place, ...replaces });
         };
-        const missed = await this.#plant(bench, waysIn, this.#stop.signal, log);
-        return jobsAfterLook(payload, { ...whole, waysIn, missed }, this.#calledHarmless(file), this.#night);
+        const logEnd = !this.#eventsOf('look-finished').some((event) => dataOf(event)['renovation'] === id);
+        const missed = await this.#plant(bench, waysIn, { signal: this.#stop.signal, log, logEnd });
+        const called = this.#calledHarmless().filter((bug) => bug.file === file);
+        return jobsAfterLook(payload, { ...whole, waysIn, missed }, called, this.#night);
       });
     } catch (error) {
       if (!(error instanceof SurveyError)) throw error;
@@ -406,11 +470,35 @@ class Shift {
     }
   }
 
-  #calledHarmless(file: string): WayIn[] {
-    const payloads = this.#ledger.jobs().map((job) => job.payload as JobPayload);
+  #missedAmong(bugs: readonly WayIn[]): string[] {
+    const keys = new Set(bugs.map(({ key }) => key));
+    return this.#ledger.breakIns().filter(({ key, verdict }) => verdict === 'got-away' && keys.has(key)).map(({ key }) => key);
+  }
+
+  /** Each in the code it was found in. A bug that a second opinion found a test for is not among them. */
+  #calledHarmless(): WayIn[] {
+    const jobs = this.#ledger.jobs();
+    const merged = new Set(jobs.filter(({ outcome }) => outcome === 'merged').map(({ id }) => id));
+    const proofs = this.#eventsOf('proof').filter((event) => merged.has(event.job ?? '') && dataOf(event)['green'] === true);
+    const caught = new Set(proofs.flatMap((event) => dataOf(event)['caught'] as string[]));
+    const payloads = jobs.map((job) => job.payload as JobPayload);
     const told = this.#eventsOf('harmless').map((event) => String(dataOf(event)['key']));
-    const keys = new Set([...told, ...payloads.flatMap(({ harmless }) => harmless)]);
-    return payloads.filter((payload) => payload.file === file).flatMap(({ bugs }) => bugs.filter(({ key }) => keys.has(key)));
+    const keys = new Set([...told, ...payloads.flatMap(({ harmless }) => harmless)].filter((key) => !caught.has(key)));
+    return payloads.flatMap(({ bugs }) => bugs.filter(({ key }) => keys.has(key)));
+  }
+
+  /** Plans one more job for every harmless bug, once a night. Returns false when there is nothing to ask. */
+  #askForSecondOpinions(): boolean {
+    if (this.#ledger.events().some((event) => event.role === 'scout' && dataOf(event)['opinion'] === 2)) return false;
+    const claims = this.#eventsOf('harmless').flatMap((event): Claim[] => {
+      const { key, reason } = dataOf(event);
+      const payload = this.#ledger.job(event.job ?? '')?.payload as JobPayload | undefined;
+      const bug = payload?.bugs.find((candidate) => candidate.key === key);
+      return payload === undefined || bug === undefined ? [] : [{ payload, bug, reason: String(reason) }];
+    });
+    const jobs = this.#queueJobs(secondOpinions(claims, this.#night));
+    this.#log('scout', `${count(claims.length, 'bug')} called harmless, ${count(jobs.length, 'job')} for a second opinion`, { jobs, opinion: 2 });
+    return jobs.length > 0;
   }
 
   async #plan({ batch, issues }: Batch, files: readonly SurveyedFile[]): Promise<void> {
@@ -447,35 +535,145 @@ class Shift {
 
   /** Surveys the next files and plans their jobs. Returns false when there are none left. */
   async #surveyNext(): Promise<boolean> {
-    this.#doing = 'surveying';
+    if (this.#nothingLeft) return false;
+    this.#pulse.doing = 'surveying';
     const batch = this.#openBatch() ?? (await this.#patiently(() => this.#chooseBatch()));
     if (batch === undefined) return false;
-    const files = await this.#surveyTwice(batch);
-    if (files === undefined) {
-      this.#log('burglar', `gave up on ${batch.files.join(', ')}`, { batch: batch.batch, givenUp: true });
-    } else {
-      await this.#plan(batch, files);
-    }
+    const files = await this.#tryTwice(() => this.#surveyBatch(batch, this.#stop.signal));
+    if (files instanceof SurveyError) this.#giveUpOn(batch, files);
+    else await this.#plan(batch, files);
     await this.#house.closeWorkbench(this.#surveyName(batch.batch));
     return true;
   }
 
   /** Tests that fail once by chance must not end the night. When they fail again, nothing can be learned from them. */
-  async #surveyTwice(batch: Batch): Promise<SurveyedFile[] | undefined> {
+  async #tryTwice<T>(look: () => Promise<T>): Promise<T | SurveyError> {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await this.#patiently(() => this.#surveyBatch(batch, this.#stop.signal));
+        return await this.#patiently(look);
       } catch (error) {
         if (!(error instanceof SurveyError)) throw error;
         this.#log('burglar', `the survey stopped: ${error.message}`, { attempt });
-        if (attempt === 1) continue;
-        if (batch.batch > 1) return undefined;
-        // The files stay to be surveyed, for when the human has repaired the target and starts the night again.
-        this.#log('burglar', 'gave up on the first survey', { batch: batch.batch, givenUp: true, tryAgain: true });
-        throw new ConfigError(`Nothing can be surveyed. ${error.message}`, { cause: error });
+        if (attempt > 1) return error;
       }
     }
   }
+
+  #giveUpOn({ batch, files }: Batch, error: SurveyError): void {
+    const isFirst = batch === 1;
+    // The first files stay to be surveyed, for when the human has repaired the target and starts the night again.
+    this.#log('burglar', `gave up on ${files.join(', ')}`, { batch, givenUp: true, ...(isFirst ? { tryAgain: true } : {}) });
+    if (isFirst) throw new ConfigError(`Nothing can be surveyed. ${error.message}`, { cause: error });
+  }
+
+  // The last look
+
+  #lastLook(): LastLook {
+    const [event] = this.#eventsOf('last-look');
+    if (event === undefined) return 'ahead';
+    return dataOf(event)['skipped'] === undefined ? 'taken' : 'skipped';
+  }
+
+  /** How long the last look takes, or undefined when no file has been surveyed yet. */
+  #lookMs(): number | undefined {
+    return lookMs(this.#ledger.events(), this.#ledger.breakIns(), defaultCopyCount());
+  }
+
+  get #lookMarginMs(): number {
+    return this.#options.lookMarginMs ?? LOOK_MARGIN_MS;
+  }
+
+  /** When the last look has to begin at the latest. `Infinity` when there is none ahead. */
+  #lookBy(): number {
+    const ms = this.#lastLook() === 'ahead' ? this.#lookMs() : undefined;
+    return ms === undefined ? Infinity : this.#endsAt - ms - this.#lookMarginMs;
+  }
+
+  /** Also when a killed crew was in the middle of it. */
+  #isLookDue(): boolean {
+    return Date.now() >= this.#lookBy() || (this.#lastLook() === 'ahead' && this.#lastSurveyEvents().length > 0);
+  }
+
+  #lastSurveyEvents(): LedgerEvent[] {
+    return this.#ledger.events().filter(({ kind, data }) => kind.startsWith('survey-') && (data as { last?: unknown }).last === true);
+  }
+
+  /** More files take about as long as those so far, and make the last look longer by the same time. */
+  #hasTimeToSurvey(): boolean {
+    return Date.now() + 2 * (this.#lookMs() ?? 0) <= this.#lookBy();
+  }
+
+  /** Measures the night with the yardstick it started with: every file of the first surveys, in the code as it is now. */
+  async #takeLastLook(): Promise<void> {
+    const skipped = this.#whyNoLastLook();
+    if (skipped !== undefined) {
+      this.#log('scout', `no last look at the files: ${skipped}`, { kind: 'last-look', jobs: [], skipped });
+      return;
+    }
+    this.#pulse.doing = 'taking the last look';
+    this.#isLooking = true;
+    try {
+      const files = await this.#tryTwice(() => this.#lookAtAll());
+      if (files instanceof SurveyError) {
+        const why = 'the tests were not green on the code as it is now';
+        this.#log('scout', `gave up on the last look: ${why}`, { kind: 'last-look', jobs: [], skipped: why });
+      } else {
+        this.#planAfterLastLook(files);
+      }
+      await this.#house.closeWorkbench(this.#lastLookName());
+    } finally {
+      this.#isLooking = false;
+    }
+  }
+
+  #whyNoLastLook(): string | undefined {
+    const ms = this.#lookMs();
+    if (ms === undefined) return 'no file was surveyed';
+    if (this.#lastSurveyEvents().length > 0) return undefined;
+    const [plan] = this.#eventsOf('plan');
+    // Its time had come before the first job could begin.
+    if (plan !== undefined && Date.parse(plan.time) >= this.#lookBy()) return 'the shift is too short for one';
+    return this.#endsAt - Date.now() < ms ? 'the work before it took too long' : undefined;
+  }
+
+  async #lookAtAll(): Promise<SurveyedFile[]> {
+    const bench = await this.#house.openWorkbench(this.#lastLookName());
+    const files = this.#plannedFiles().filter((file) => existsSync(join(bench.path, file)));
+    const read = files.map((file) => this.#readFile(bench, file));
+    const log: Log = (role, message, data = {}) => {
+      this.#log(role, message, data.kind?.startsWith('survey-') === true ? { ...data, last: true } : data);
+    };
+    const logEnd = this.#lastSurveyEvents().at(-1)?.kind === 'survey-started';
+    const waysIn = read.flatMap((file) => file.waysIn);
+    const missed = await this.#plant(bench, waysIn, { signal: this.#stop.signal, log, logEnd });
+    return read.map((file) => ({ ...file, missed }));
+  }
+
+  #planAfterLastLook(files: readonly SurveyedFile[]): void {
+    const jobs = this.#ledger.jobs();
+    const isSettled = ({ state, outcome }: Job): boolean => outcome === 'needs-human' || (outcome === null && state === 'running');
+    const settled = jobs.filter((job) => job.kind === 'wire' && isSettled(job)).flatMap((job) => (job.payload as JobPayload).bugs);
+    const ids = this.#queueJobs(jobsAfterLastLook(files, [...this.#calledHarmless(), ...settled], this.#night));
+    for (const { id, kind, state, outcome } of jobs) {
+      // Its holes are in the new jobs, as they are in today's code.
+      if (kind === 'wire' && state === 'queued' && outcome === null && !ids.includes(id)) this.#ledger.updateJob(id, { state: 'replaced' });
+    }
+    const summary = `took a last look at ${count(files.length, 'file')}: ${count(ids.length, 'job')} for the holes nobody has dealt with`;
+    this.#log('scout', summary, { kind: 'last-look', jobs: ids });
+  }
+
+  /** The files of every survey that was finished and planned. */
+  #plannedFiles(): string[] {
+    const planned = new Set(this.#eventsOf('plan').map((event) => dataOf(event)['batch']));
+    const chosen = this.#ledger.events().map(dataOf).filter(({ batch, files }) => planned.has(batch) && Array.isArray(files));
+    return [...new Set(chosen.flatMap(({ files }) => files as string[]))];
+  }
+
+  #lastLookName(): string {
+    return `last-${this.#night.id}`;
+  }
+
+  // More files
 
   /** The batch that was chosen and is not planned yet. */
   #openBatch(): Batch | undefined {
@@ -544,7 +742,9 @@ class Shift {
     // Its commit is kept, so merges in the meantime do not change the bugs that were planted already.
     const bench = await this.#house.openWorkbench(this.#surveyName(batch));
     const read = files.map((file) => this.#readFile(bench, file));
-    const missed = await this.#plant(bench, read.flatMap(({ waysIn }) => waysIn), signal, this.#log);
+    const last = this.#ledger.events().findLast(({ kind }) => kind.startsWith('survey-'));
+    const logEnd = last?.kind === 'survey-started' && JSON.stringify(dataOf(last)['files']) === JSON.stringify(files);
+    const missed = await this.#plant(bench, read.flatMap(({ waysIn }) => waysIn), { signal, log: this.#log, logEnd });
     return read.map((file) => ({ ...file, missed }));
   }
 
@@ -555,11 +755,11 @@ class Shift {
   }
 
   /** Returns the keys of the bugs that the tests missed. Those the ledger knows already are not planted again. */
-  async #plant(bench: Workbench, waysIn: readonly WayIn[], signal: AbortSignal, log: Log): Promise<Set<string>> {
+  async #plant(bench: Workbench, waysIn: readonly WayIn[], how: Pick<SurveyOptions, 'signal' | 'log' | 'logEnd'>): Promise<Set<string>> {
     const { nightDir, testCommand } = this.#config;
     const copies = openScratchCopies(bench.path, defaultCopyCount(), nightDir);
     try {
-      const { breakIns } = await survey(waysIn, { copies, testCommand, ledger: this.#ledger, boot: this.#boot, log, signal });
+      const { breakIns } = await survey(waysIn, { copies, testCommand, ledger: this.#ledger, boot: this.#boot, ...how });
       return new Set(breakIns.filter(({ verdict }) => verdict === 'got-away').map(({ key }) => key));
     } finally {
       closeScratchCopies(nightDir);
@@ -567,7 +767,7 @@ class Shift {
   }
 
   #surveyName(batch: number): string {
-    return `survey-${this.#night}-${batch}`;
+    return `survey-${this.#night.id}-${batch}`;
   }
 
   // Waiting
@@ -593,12 +793,11 @@ class Shift {
     const until = Date.now() + ms;
     // The Burglar needs no model, so it goes on while Tirion cannot.
     if (why === 'quota') await this.#surveyMeanwhile(ms);
-    await sleep(Math.max(0, until - Date.now()), undefined, { signal: this.#stop.signal }).catch(() => undefined);
-    this.#stop.signal.throwIfAborted();
+    await this.#pause(until);
   }
 
   async #surveyMeanwhile(ms: number): Promise<void> {
-    if (this.#nothingLeft) return;
+    if (this.#nothingLeft || this.#lastLook() === 'taken' || !this.#hasTimeToSurvey()) return;
     const waited = AbortSignal.timeout(Math.round(ms));
     try {
       const batch = this.#openBatch() ?? (await this.#chooseBatch());
@@ -616,12 +815,12 @@ class Shift {
     const reason = this.#endReason;
     const openIssues = await this.#countIssues();
     this.#log('crew', `clocks out: ${reason}`, { kind: 'clock-out', reason, openIssues });
-    return this.#report(reason);
+    return this.#report();
   }
 
-  async #report(reason: EndReason): Promise<number> {
+  async #report(): Promise<number> {
     await writeReport(this.#ledger, this.#settings.runDir, (facts) => this.#thinkers.writeEdition(facts));
-    return reason === 'breaker' ? STAY_DOWN : DONE;
+    return DONE;
   }
 
   /** SonarQube's total on the default branch. Null when it does not answer, which must never read as zero. */
@@ -637,17 +836,6 @@ class Shift {
   #eventsOf(kind: string): LedgerEvent[] {
     return this.#ledger.events().filter((event) => event.kind === kind);
   }
-}
-
-/** The earlier of `hours` after the start and the next time the clock shows `until`. */
-export function endOfShift(start: Date, { hours, until }: Pick<Config, 'hours' | 'until'>): number {
-  const byHours = hours === undefined ? Infinity : start.getTime() + hours * 3_600_000;
-  if (until === undefined) return byHours;
-  const [hour = 0, minute = 0] = until.split(':').map(Number);
-  const time = new Date(start);
-  time.setHours(hour, minute, 0, 0);
-  if (time <= start) time.setDate(time.getDate() + 1);
-  return Math.min(byHours, time.getTime());
 }
 
 function sourceFiles(root: string, folder: string): string[] {
@@ -667,10 +855,6 @@ function nightNumber(runDir: string): number | string {
 
 function lookName(job: string): string {
   return `look-${job}`;
-}
-
-function dataOf(event: LedgerEvent): EventData {
-  return (event.data ?? {}) as EventData;
 }
 
 function messageOf(error: unknown): string {

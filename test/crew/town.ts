@@ -67,6 +67,8 @@ export type Play =
   | 'lazy'
   /** The Locksmith writes a test that is red on the real code. */
   | 'red'
+  /** The Locksmith writes no test and calls every bug harmless. */
+  | 'shy'
   /** As `good`, but it changes the source too. */
   | 'stray'
   /** The Renovator changes the behaviour. */
@@ -100,6 +102,8 @@ export type Script = Readonly<{
   openIssues?: readonly OpenIssue[];
   /** The Scout turns the order around and adds a job that does not exist. Without it, the model gives no answer at all. */
   scout?: 'backwards';
+  /** The merge of this pull request also loses this file, as a careless resolution of a conflict would. */
+  loses?: Readonly<{ pull: number; file: string }>;
 }>;
 
 const STAND_IN_TIRION = `#!${process.execPath}
@@ -129,7 +133,8 @@ const launchesFile = path.join(home, 'launches.jsonl');
 const launches = fs.existsSync(launchesFile) ? fs.readFileSync(launchesFile, 'utf8').trim().split('\\n').map((line) => JSON.parse(line)) : [];
 const plays = script[role] ?? ['good'];
 const play = plays[Math.min(launches.filter((launch) => launch.role === role).length, plays.length - 1)];
-fs.appendFileSync(launchesFile, JSON.stringify({ role, session, play, task }) + '\\n');
+const model = args.includes('--build-base-model') ? flag('--build-base-model') : null;
+fs.appendFileSync(launchesFile, JSON.stringify({ role, session, play, model, task }) + '\\n');
 if (play === 'quota') {
   process.stderr.write('stand-in tirion: usage limit reached');
   process.exit(1);
@@ -160,7 +165,7 @@ const lines = known.map((name) => {
   const [module, numbers, answers] = checks[name];
   return 'assert.deepStrictEqual(' + numbers + ".map(require('../lib/" + module + ".js')." + name + '), ' + answers + ');';
 });
-if (play !== 'nothing') {
+if (play !== 'nothing' && play !== 'shy') {
   fs.writeFileSync(alarm, [
     "'use strict';",
     "const assert = require('node:assert');",
@@ -170,11 +175,11 @@ if (play !== 'nothing') {
   ].join('\\n'));
 }
 if (play === 'stray') edit('return value;', 'return value; // stray');
-const verdicts = bugs.map((bug) => ({
-  bug: bug.bug,
-  test: isTested(bug) ? 'ten is not | small' : null,
-  harmless: isTested(bug) ? null : 'both sides give the same <value>',
-}));
+const excuse = play === 'shy' ? 'nobody would ask about ten' : 'both sides give the same <value>';
+const verdicts = bugs.map((bug) => {
+  const hasTest = play !== 'shy' && isTested(bug);
+  return { bug: bug.bug, test: hasTest ? 'ten is not | small' : null, harmless: hasTest ? null : excuse };
+});
 const answer = play === 'lazy' || play === 'nothing' ? 'stand-in tirion: no idea' : JSON.stringify(verdicts);
 process.stdout.write('stand-in tirion: done\\n\\n\`\`\`json\\n' + answer + '\\n\`\`\`\\n');
 `;
@@ -200,6 +205,12 @@ const fail = (message) => {
   process.exit(1);
 };
 const git = (...words) => execFileSync('git', ['-C', path.join(home, 'remote.git'), ...words], { encoding: 'utf8' }).trim();
+const without = (lost, tree) => {
+  process.env.GIT_INDEX_FILE = path.join(home, 'stand-in-index');
+  git('read-tree', tree);
+  git('--work-tree=.', 'update-index', '--force-remove', lost);
+  return git('write-tree');
+};
 const pull = () => state.pulls.find((candidate) => String(candidate.number) === args[2]) ?? fail('no such pull request');
 const headOf = (branch) => git('rev-parse', 'refs/heads/' + branch);
 const checksOf = (head) => {
@@ -230,7 +241,8 @@ const steps = {
     const head = headOf(found.branch);
     if (flag('match-head-commit') !== head) fail('the head has changed');
     const base = headOf('main');
-    const tree = git('merge-tree', '--write-tree', base, head);
+    const merged = git('merge-tree', '--write-tree', base, head);
+    const tree = script.loses?.pull === found.number ? without(script.loses.file, merged) : merged;
     const oid = git('commit-tree', tree, '-p', base, '-p', head, '-m', 'Merge ' + found.branch);
     git('update-ref', 'refs/heads/main', oid);
     Object.assign(found, { state: 'MERGED', head, mergeCommit: { oid } });
@@ -329,7 +341,7 @@ export type GitHubState = {
   outages: number;
 };
 
-export type Launch = { role: string; session: string; play: Play; task: string };
+export type Launch = { role: string; session: string; play: Play; model: string | null; task: string };
 
 export type Town = Readonly<{
   directory: string;

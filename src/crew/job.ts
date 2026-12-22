@@ -47,6 +47,8 @@ export type JobPayload = Readonly<{
   issue?: SonarIssue;
   /** Other issues in the same function. Each gets a job of its own after this one. */
   later?: readonly SonarIssue[];
+  /** Only a second opinion has these: why Tirion called each bug harmless, by the key of the bug. */
+  doubted?: Readonly<Record<string, string>>;
 }>;
 
 export type Outcome = 'merged' | 'needs-human' | 'harmless';
@@ -60,6 +62,8 @@ export type JobTools = Readonly<{
   testCommand: readonly string[];
   /** The full check, run once for each proof. */
   checkCommand: readonly string[];
+  /** The model for second opinions. Undefined asks the usual one. */
+  secondModel?: string | undefined;
   nightDir: string;
   gateWaitMinutes: number;
   pollMs?: number;
@@ -138,11 +142,13 @@ export function whyWait(error: unknown): WaitReason | undefined {
   return busy || outage || NETWORK_TROUBLE.test(error.message) ? 'connection' : undefined;
 }
 
-/** Such as `Catch 4 bugs the tests missed in parse() near line 1208`. */
-export function titleOf({ bugs, issue, ...place }: JobPayload, caught: number = bugs.length): string {
+/** Such as `Catch 4 bugs the tests missed in parse() near line 1208`. `caught` is known once the tests are written. */
+export function titleOf({ bugs, issue, doubted, ...place }: JobPayload, caught?: number): string {
   const line = issue?.line ?? bugs[0]?.line;
   const where = `in ${placeName(place)}${line === undefined ? '' : ` near line ${line}`}`;
-  return issue === undefined ? `Catch ${count(caught, 'bug')} the tests missed ${where}` : `Fix ${issue.rule} ${where}`;
+  if (issue !== undefined) return `Fix ${issue.rule} ${where}`;
+  if (doubted !== undefined && caught === undefined) return `Doubt ${count(bugs.length, 'bug')} called harmless ${where}`;
+  return `Catch ${count(caught ?? bugs.length, 'bug')} the tests missed ${where}`;
 }
 
 export function placeName({ file, function: name }: Readonly<{ file: string; function: string | null }>): string {
@@ -278,7 +284,8 @@ class JobRun {
     ledger.updateJob(id, { state: 'running' });
     if (!this.#hasLogged('job-started')) {
       const holes = issue === undefined ? bugs.map((bug) => bug.key) : [];
-      const data = { jobKind: kind, title, file, function: name, holes, ...(issue === undefined ? {} : { issue }) };
+      const about = issue === undefined ? this.#opinion() : { issue };
+      const data = { jobKind: kind, title, file, function: name, holes, ...about };
       this.#log('crew', `takes a job: ${title}`, 'job-started', data);
     }
     if ((await mailbox.getSession(id)) !== undefined) return;
@@ -424,7 +431,9 @@ class JobRun {
     const open = found.filter((bug) => missed.has(bug.key));
     if (issue === undefined) {
       this.#progress.bugs = open;
-      for (const bug of caught) this.#note(`${describe(bug)} is caught by now, so it needs no alarm`, bug.key);
+      for (const bug of caught) {
+        this.#log('burglar', `${describe(bug)} is caught by now, so it needs no alarm`, 'caught-by-now', { key: bug.key });
+      }
       if (open.length === 0) {
         const gone = count(bugs.length - found.length, 'bug');
         return this.#end('harmless', `Nothing is left to wire: ${caught.length} caught by now, ${gone} not found again.`);
@@ -510,7 +519,10 @@ class JobRun {
 
   async #askTirion(bench: Workbench): Promise<WorkerResult> {
     const { attempt } = this.#progress;
-    const result = await this.#tools.coder.work({ workbench: bench, role: this.#worker, task: await this.#task(bench) });
+    const { secondModel } = this.#tools;
+    const model = this.#payload.doubted === undefined || secondModel === undefined ? {} : { model: secondModel };
+    const task = await this.#task(bench);
+    const result = await this.#tools.coder.work({ workbench: bench, role: this.#worker, task, ...model });
     const { outcome, sessionId, durationMs, sessionCostUsd, reason } = result;
     this.#log(this.#worker, `Tirion worked ${Math.round(durationMs / 1000)} s on try ${attempt}: ${outcome}`, 'tirion', {
       session: sessionId,
@@ -530,7 +542,9 @@ class JobRun {
     const node = await supportedNode(bench);
     const earlier = findings === undefined ? {} : { findings };
     if (issue === undefined) {
-      return locksmithTask(bugs.map((bug) => holeOf(bug, text)), { file: alarm ?? '', node, ...earlier });
+      const { doubted } = this.#payload;
+      const holes = bugs.map((bug) => ({ ...holeOf(bug, text), ...(doubted === undefined ? {} : { doubted: doubted[bug.key] ?? '' }) }));
+      return locksmithTask(holes, { file: alarm ?? '', node, ...earlier });
     }
     const { file, function: name } = this.#payload;
     const place = functionNow(file, text, name, issue.line);
@@ -674,7 +688,12 @@ class JobRun {
     const bug = this.#progress.bugs.find((candidate) => candidate.key === key);
     const reason = this.#progress.claims[key]?.harmless ?? '';
     const what = bug === undefined ? key : describe(bug);
-    this.#log('locksmith', `calls ${what} harmless: ${reason}`, 'harmless', { key, reason });
+    const again = this.#payload.doubted === undefined ? '' : ' again';
+    this.#log('locksmith', `calls ${what} harmless${again}: ${reason}`, 'harmless', { key, reason, ...this.#opinion() });
+  }
+
+  #opinion(): { opinion?: 2 } {
+    return this.#payload.doubted === undefined ? {} : { opinion: 2 };
   }
 
   #logProof({ green, caught, stillOpen, problem }: Proof): void {
@@ -879,6 +898,9 @@ class JobRun {
     return [
       `Someone could have made these mistakes in ${inCode(this.#place())} without any test noticing. Not any more.`,
       '',
+      ...(this.#payload.doubted === undefined
+        ? []
+        : ['Tirion had called the bugs in this table harmless. Asked for a second opinion, it found an input that shows the difference.', '']),
       '| Planted bug | The tests before | Caught now by |',
       '| --- | --- | --- |',
       ...rows,
