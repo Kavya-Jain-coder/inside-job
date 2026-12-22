@@ -45,6 +45,7 @@ import { SonarError } from '../inspector/sonar.ts';
 import type { CommitGate, SonarClient } from '../inspector/sonar.ts';
 import type { Job, Ledger, LedgerEvent } from '../ledger.ts';
 import type { Log, Role } from '../log.ts';
+import { inSlug, withoutEnding } from '../text.ts';
 import type { Failure, Thinkers } from './agents.ts';
 
 export type JobKind = 'wire' | 'renovate';
@@ -1005,8 +1006,7 @@ class JobRun {
   /** Such as `alarm.parse.splitTopLevel`, or `alarm.constants` for code outside any function. */
   #alarmName(): string {
     const { file, function: name } = this.#payload;
-    const parts = [posix.basename(file, posix.extname(file)), name ?? ''];
-    const words = parts.map((part) => part.replaceAll(/\W+/g, '-').replaceAll(/^-+|-+$/g, '').slice(0, 40));
+    const words = [posix.basename(file, posix.extname(file)), name ?? ''].map(inSlug);
     return ['alarm', ...words.filter((word) => word !== '')].join('.');
   }
 
@@ -1173,7 +1173,7 @@ function onOneLine(text: string): string {
 function shortAtWord(text: string, longest: number): string {
   if (text.length <= longest) return text;
   const cut = text.slice(0, longest);
-  const words = cut.slice(0, cut.lastIndexOf(' ')).replace(/[\s,;:.]+$/, '');
+  const words = withoutEnding(cut.slice(0, cut.lastIndexOf(' ')), /[\s,;:.]/);
   return `${words}\u2026`;
 }
 

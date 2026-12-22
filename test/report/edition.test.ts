@@ -8,7 +8,7 @@ import type { Editor, EditorFacts } from '../../src/report/desk.ts';
 import { buildEdition, writeReport } from '../../src/report/edition.ts';
 import type { Edition } from '../../src/report/edition.ts';
 import { nightFacts } from '../../src/report/facts.ts';
-import { temporaryDirectory } from '../helpers.ts';
+import { HOSTILE_LENGTH, temporaryDirectory, withinASecond } from '../helpers.ts';
 import { fillBigNight } from './big-night.ts';
 import {
   clockIn,
@@ -105,6 +105,12 @@ test('numbers in digits, in words and inside text facts are checked', () => {
   ];
   for (const sentence of holds) assert.ok(onlyKnownNumbers(sentence, facts), sentence);
   for (const sentence of invented) assert.ok(!onlyKnownNumbers(sentence, facts), sentence);
+});
+
+test('a number with a hostile run of dots is checked within a second', () => {
+  const dots = '.'.repeat(HOSTILE_LENGTH);
+  assert.ok(withinASecond(() => onlyKnownNumbers(`It caught 41${dots}`, { missed: 41 })));
+  assert.ok(!withinASecond(() => onlyKnownNumbers(`It caught 41${dots}x`, { missed: 41 })));
 });
 
 test('markup from the target, SonarQube and the model is escaped, and only https addresses are links', async (t) => {

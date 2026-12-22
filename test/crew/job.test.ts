@@ -14,6 +14,7 @@ import { ALARM_COMMENT, House } from '../../src/house.ts';
 import { GitHubError } from '../../src/inspector/github.ts';
 import { SonarError } from '../../src/inspector/sonar.ts';
 import type { Job, Ledger, LedgerEvent } from '../../src/ledger.ts';
+import { HOSTILE_LENGTH, withinASecond } from '../helpers.ts';
 import { townTools } from './job-process.ts';
 import { RULES, RULES_SOURCE, buildTown, git } from './town.ts';
 import type { Script, Town } from './town.ts';
@@ -361,6 +362,8 @@ test('the title of a renovation is the sentence of SonarQube, shortened at a wor
   const long = title('Word, '.repeat(40));
   assert.match(long, /^Fix matcher\(\): (?:Word, )+Word…$/);
   assert.ok(long.length > 90 && long.length <= 100, `${long.length} characters`);
+  const hostile = withinASecond(() => title(`Rename ${','.repeat(HOSTILE_LENGTH)} this`));
+  assert.equal(hostile, 'Fix matcher(): Rename…');
 });
 
 function runUntilDone(town: Town, payload: JobPayload): { kills: number; events: LedgerEvent[] } {

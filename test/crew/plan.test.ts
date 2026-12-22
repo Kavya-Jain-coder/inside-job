@@ -13,6 +13,7 @@ import {
   sortFindings,
 } from '../../src/crew/plan.ts';
 import type { PlannedJob, SurveyedFile } from '../../src/crew/plan.ts';
+import { HOSTILE_LENGTH, withinASecond } from '../helpers.ts';
 
 const NIGHT = { id: 'night', holesPerJob: 4 };
 
@@ -89,6 +90,14 @@ test('planning twice gives the same jobs, and another night gives others', () =>
   assert.deepEqual(ids('one'), ids('one'));
   assert.equal(new Set([...ids('one'), ...ids('two')]).size, 2 * ids('one').length);
   for (const id of ids('one')) assert.match(id, /^(?:wire|renovate)-\w+-\d+-[\da-f]{10}$/);
+});
+
+test('a function with a hostile name gets the id of its job within a second', () => {
+  const [first] = jobsInOrder(sortFindings([B], [], NIGHT), [], NIGHT);
+  assert.ok(first);
+  const name = `${'-'.repeat(HOSTILE_LENGTH)}parse${'-'.repeat(HOSTILE_LENGTH)}`;
+  const jobs = withinASecond(() => nextIssue({ ...first.payload, function: name, later: [issue('b.js', 7)] }, NIGHT));
+  assert.match(jobs[0]?.id ?? '', /^renovate-parse-7-[\da-f]{10}$/);
 });
 
 test('the setting decides how many holes a job gets', () => {

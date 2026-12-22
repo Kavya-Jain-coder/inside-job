@@ -3,6 +3,7 @@ import type { FunctionPlace, WayIn } from '../burglar/breakin.ts';
 import { findAgain, functionsIn } from '../burglar/mutate.ts';
 import type { SonarIssue } from '../coder.ts';
 import type { NewJob } from '../ledger.ts';
+import { inSlug } from '../text.ts';
 import type { PlannableJob } from './agents.ts';
 import { functionNow, hashText, placeName, titleOf } from './job.ts';
 import type { JobKind, JobPayload } from './job.ts';
@@ -282,7 +283,7 @@ function plannedJob(payload: JobPayload, night: Night): PlannedJob {
   const keys = bugs.map(({ key }) => key);
   const wanted = doubted === undefined ? keys : ['second opinion', ...keys];
   const about = issue === undefined ? wanted : [issue.key];
-  const place = (name ?? '').replaceAll(/\W+/g, '-').replaceAll(/^-+|-+$/g, '').slice(0, 40);
+  const place = inSlug(name ?? '');
   const line = issue?.line ?? bugs[0]?.line ?? 0;
   const id = `${kind}-${place === '' ? 'code' : place}-${line}-${digest(night.id, file, name, ...about)}`;
   return { id, kind, title: titleOf(payload), payload };

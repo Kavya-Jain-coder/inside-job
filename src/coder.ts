@@ -87,6 +87,8 @@ const LEFTOVER_MS = 2 * 60_000;
 /** How long a leftover Tirion gets to save its session once it is told to end. */
 const ENDING_MS = 5000;
 const PS_LIMIT_MS = 30_000;
+/** `ps` writes a start time such as `Tue Dec 22 21:04:05 2026`. */
+const START_TIME_WORDS = 5;
 
 /** Omega stores what it keeps of the output with the session, and standard output holds every event of the run. */
 const KEPT_OUTPUT_BYTES = 64 * 1024;
@@ -346,11 +348,21 @@ async function processes(): Promise<Process[]> {
   const options = { env: { ...process.env, LC_ALL: 'C' }, timeout: PS_LIMIT_MS, maxBuffer: 64 * 1024 * 1024 };
   const columns = 'pid=,ppid=,pgid=,lstart=,command=';
   const { stdout } = await execute('ps', ['-axww', '-o', columns], options).catch(() => ({ stdout: '' }));
-  return stdout.split('\n').flatMap((line) => {
-    const [, pid, parent, group, startedAt = '', command = ''] =
-      /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*)$/.exec(line) ?? [];
-    return pid === undefined ? [] : [{ pid: Number(pid), parent: Number(parent), group: Number(group), startedAt, command }];
-  });
+  return stdout.split('\n').flatMap((line) => readProcess(line) ?? []);
+}
+
+/** Reads three ids, the five words of the start time and the command. Undefined when the line does not hold them. */
+export function readProcess(line: string): Process | undefined {
+  const [pid = '', parent = '', group = '', ...rest] = line.trimStart().split(/\s+/);
+  const hasIds = [pid, parent, group].every((id) => /^\d+$/.test(id));
+  if (!hasIds || rest.length <= START_TIME_WORDS) return undefined;
+  return {
+    pid: Number(pid),
+    parent: Number(parent),
+    group: Number(group),
+    startedAt: rest.slice(0, START_TIME_WORDS).join(' '),
+    command: rest.slice(START_TIME_WORDS).join(' '),
+  };
 }
 
 /** Whether the process was started for this very session. An id alone proves nothing, because ids are used again. */
