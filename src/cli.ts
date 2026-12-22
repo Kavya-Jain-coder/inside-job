@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import {
+  LEFT_OUT,
   SurveyError,
   closeScratchCopies,
   defaultCopyCount,
@@ -72,7 +73,8 @@ function readSource(target: string, file: string): string {
 function describeHole(hole: BreakIn): string {
   const [before, after] = [hole.original, hole.replacement].map((code) => code.replaceAll(/\s+/g, ' '));
   const place = hole.function === null ? '' : ` in ${hole.function}`;
-  return `missed ${hole.file}:${hole.line}${place}: ${before} became ${after}`;
+  const change = hole.replacement === LEFT_OUT ? 'was left out' : `became ${after}`;
+  return `missed ${hole.file}:${hole.line}${place}: ${before} ${change}`;
 }
 
 function usage(): string {

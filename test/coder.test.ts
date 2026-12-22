@@ -340,6 +340,12 @@ test('the Locksmith gets every bug as a before and after pair and may write one 
   assert.throws(() => locksmithTask([], PLACE), /at least one hole/);
 });
 
+test('the Locksmith is told which statement was left out', () => {
+  const skipped = { ...HOLE, before: 'if (a) stop();', after: 'if (a) ;', leftOut: 'stop();' };
+  assert.ok(split(locksmithTask([skipped], PLACE)).data.includes('this statement is left out:\nstop();\n'));
+  assert.ok(!split(locksmithTask([HOLE], PLACE)).data.includes('left out'));
+});
+
 test('the Locksmith hears what went wrong with an earlier try, and that its alarm file is still there', () => {
   const first = split(locksmithTask([HOLE], PLACE));
   assert.doesNotMatch(first.instructions, /An earlier try had this problem|still in place/);

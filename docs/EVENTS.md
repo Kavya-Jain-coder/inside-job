@@ -8,7 +8,7 @@ The contract between the crew, which writes events, and the report and the audit
 | `restart` | crew | `boot`, `cause` (`crash` or `drill`), `step`, `number`, `of` when a job was running |
 | `drill` | crew | `boot`: the planned kill, logged by the watchman just before it happens |
 | `survey-started` | burglar | `files`, `waysIn`, `alreadyKnown`, `tests`: how many tests the target's runner reports, or null |
-| `break-in` | burglar | `key`, `original`, `replacement`: a planted bug that the tests missed |
+| `break-in` | burglar | `key`, `original`, `replacement`: a planted bug that the tests missed. A `replacement` of `;` means that the statement was left out |
 | `survey-finished` | burglar | `planted`, `caught`, `gotAway`, `timedOut`, `ms` |
 | `plan` | scout | `jobs`, `source` (`model` or `fallback`) |
 | `job-started` | crew | `jobKind` (`wire` or `renovate`), `title`, `file`, `function`, `holes` (a list of break-in keys), `issue` when there is one |

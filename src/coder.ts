@@ -340,6 +340,8 @@ export type Hole = Readonly<{
   before: string;
   /** The same code with the bug in it. */
   after: string;
+  /** The statement that is missing from `after`, when that is the bug. */
+  leftOut?: string;
   /** The source of the function, or of the code around the bug. */
   source: string;
 }>;
@@ -469,6 +471,7 @@ function describeHole(hole: Hole): string {
     `Function: ${hole.function ?? '(none)'}`,
     'Before, the code as it is now:',
     hole.before,
+    ...(hole.leftOut === undefined ? [] : ['The bug: this statement is left out:', hole.leftOut]),
     'After, the same code with the bug:',
     hole.after,
     'Source of the function:',

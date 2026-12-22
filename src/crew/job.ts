@@ -14,7 +14,14 @@ import {
   toolStep,
 } from '@future-agi/omega-core';
 import type { AgentWorkflowCheckpoint, FileAgentMailboxStore } from '@future-agi/omega-core';
-import { SurveyError, closeScratchCopies, confirm, defaultCopyCount, openScratchCopies } from '../burglar/breakin.ts';
+import {
+  LEFT_OUT,
+  SurveyError,
+  closeScratchCopies,
+  confirm,
+  defaultCopyCount,
+  openScratchCopies,
+} from '../burglar/breakin.ts';
 import type { FunctionPlace, WayIn } from '../burglar/breakin.ts';
 import { findAgain, functionsIn } from '../burglar/mutate.ts';
 import { locksmithTask, renovatorTask } from '../coder.ts';
@@ -1004,6 +1011,7 @@ function holeOf(bug: WayIn, text: string): Hole {
     function: bug.function?.name ?? null,
     before: text.slice(start, end),
     after: text.slice(start, bug.start) + bug.replacement + text.slice(bug.end, end),
+    ...(bug.replacement === LEFT_OUT ? { leftOut: bug.original } : {}),
     source: whole ? linesOf(text, startLine, endLine) : linesOf(text, Math.max(startLine, bug.line - around), Math.min(endLine, bug.line + around)),
   };
 }
@@ -1031,7 +1039,8 @@ function linesOf(text: string, first: number, last: number): string {
 }
 
 function describe(bug: WayIn): string {
-  return `${bug.file}:${bug.line} ${shortCode(bug.original)} became ${shortCode(bug.replacement)}`;
+  const change = bug.replacement === LEFT_OUT ? 'was left out' : `became ${shortCode(bug.replacement)}`;
+  return `${bug.file}:${bug.line} ${shortCode(bug.original)} ${change}`;
 }
 
 function shortCode(code: string): string {
@@ -1040,7 +1049,8 @@ function shortCode(code: string): string {
 }
 
 function changeInCode(bug: WayIn): string {
-  return `${inCode(`${bug.file}:${bug.line}`)} ${inCode(shortCode(bug.original))} became ${inCode(shortCode(bug.replacement))}`;
+  const change = bug.replacement === LEFT_OUT ? 'was left out' : `became ${inCode(shortCode(bug.replacement))}`;
+  return `${inCode(`${bug.file}:${bug.line}`)} ${inCode(shortCode(bug.original))} ${change}`;
 }
 
 /** A code span for a table: a bar would end the cell, and the fence must be longer than any run of backticks inside. */

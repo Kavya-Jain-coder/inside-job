@@ -34,7 +34,7 @@ const REPORTED = { key: ISSUE.key, rule: ISSUE.rule, message: ISSUE.message, lin
 const waysIn = findWaysIn(RULES, RULES_SOURCE, 'the suite of the survey');
 const inFunction = (name: string): WayIn[] => waysIn.filter((bug) => bug.function?.name === name);
 /** The bugs that the town's tests miss: two in `isSmall`, and one harmless one on each border of `clamp`. */
-const SMALL_HOLES = inFunction('isSmall');
+const SMALL_HOLES = inFunction('isSmall').filter((bug) => bug.kind !== 'skipped-line');
 const CLAMP_HOLES = inFunction('clamp').filter((bug) => bug.replacement === '<=' || bug.replacement === '>=');
 
 function wire(bugs: readonly WayIn[], name: string | null = 'isSmall'): JobPayload {

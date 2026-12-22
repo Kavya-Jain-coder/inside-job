@@ -150,7 +150,8 @@ if (role === 'renovator') {
 const alarm = /The only file you may write:\\n<[^>]+>\\n(.+)\\n/.exec(task)[1];
 const bugs = [...task.matchAll(/^Bug (\\d+) of \\d+:\\n[\\s\\S]*?^Function: (\\w+)\\n[\\s\\S]*?with the bug:\\n(.*)/gm)]
   .map(([, bug, name, after]) => ({ bug: Number(bug), name, after }));
-const isTested = ({ name, after }) => (name === 'isSmall' && !/>= 1000|1001/.test(after)) || name === 'isBig';
+// Beyond 1000 a grown function answers the same with its new line and without it.
+const isTested = ({ name, after }) => (name === 'isSmall' && !/>= 1000|1001|1000[)] ;/.test(after)) || name === 'isBig';
 const known = [...new Set(bugs.filter(isTested).map(({ name }) => name))];
 const checks = { isSmall: ['rules', '[9, 10, 5000]', '[true, false, false]'], isBig: ['more', '[100, 101]', '[false, true]'] };
 // The new line of a grown function was not there when its first alarm was written.

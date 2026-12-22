@@ -21,7 +21,23 @@ import { stripVTControlCharacters } from 'node:util';
 import type { BreakIn, Ledger, Verdict } from '../ledger.ts';
 import type { Log } from '../log.ts';
 
-export type WayInKind = 'comparison' | 'logic' | 'arithmetic' | 'boolean' | 'negated-if' | 'number';
+export type WayInKind =
+  | 'comparison'
+  | 'logic'
+  | 'arithmetic'
+  | 'boolean'
+  | 'negated-if'
+  | 'number'
+  | 'skipped-line'
+  | 'swapped-branches'
+  | 'lost-not'
+  | 'wrong-step';
+
+/**
+ * What a `skipped-line` bug puts in the place of its statement, because `if (a)` needs something after it. No other
+ * bug has this replacement, so whoever puts a bug into words can tell that a statement was left out.
+ */
+export const LEFT_OUT = ';';
 
 /** One small bug that can be planted: replace `original` at `start` with `replacement`. */
 export type WayIn = Readonly<{
@@ -39,6 +55,11 @@ export type WayIn = Readonly<{
   column: number;
   /** Null when the bug sits outside any function. */
   function: FunctionPlace | null;
+  /**
+   * Which one it is, from 1, of the bugs in functions of this name that change the same code in the same way.
+   * A night that was planned before this was recorded does not have it.
+   */
+  twin?: Readonly<{ number: number; of: number }>;
 }>;
 
 export type FunctionPlace = Readonly<{ name: string; startLine: number; endLine: number }>;

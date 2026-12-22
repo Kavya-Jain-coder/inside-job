@@ -105,12 +105,13 @@ test('a night starts with the SonarQube issue, follows its renovation, and ends 
     'wire clamp in lib/rules.js: harmless',
   ]);
   assert.match(town.merged(RULES), /if \(number > 1000\) \{ return false; \}\n {2}return number < 10;/);
-  assert.equal(ofKind(events, 'harmless').length, 4);
+  assert.equal(ofKind(events, 'harmless').length, 5);
+  assert.ok(town.github().pulls.some(({ body }) => /^- `lib\/rules\.js:4` `return false;` was left out: both sides/m.test(body)));
   assert.ok(!events.some(({ message }) => message.includes('cannot be found')));
 
   // The second renovation is judged by the bugs of the new code.
   const renovations = jobs.filter(({ kind }) => kind === 'renovate').map(({ payload }) => payload as JobPayload);
-  assert.deepEqual(renovations.map(({ bugs, harmless }) => [bugs.length, harmless.length]), [[2, 0], [6, 0]]);
+  assert.deepEqual(renovations.map(({ bugs, harmless }) => [bugs.length, harmless.length]), [[3, 0], [8, 0]]);
 
   assert.equal(ofKind(events, 'survey-started').length, 1, 'a look at one function is not a survey of the file');
   assert.equal(dataOf(ofKind(events, 'clock-in')[0])['openIssues'], 2);
