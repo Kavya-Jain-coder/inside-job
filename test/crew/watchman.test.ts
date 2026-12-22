@@ -209,6 +209,15 @@ test('the tenth night of a day is newer than the ninth', async (t) => {
   assert.ok(night.nights().includes('2026-12-22-11'));
 });
 
+test('a newest night whose ledger is damaged does not keep the next one from starting', async (t) => {
+  const night = standInCrew(t);
+  mkdirSync(join(night.runs, '2026-12-22-1'));
+  writeFileSync(join(night.runs, '2026-12-22-1', 'ledger.db'), 'This is no ledger. '.repeat(400));
+  assert.equal(await night.watch('0'), 0);
+  assert.deepEqual(night.nights(), ['2026-12-22-1', '2026-12-22-2']);
+  assert.match(night.shown(), /^Starts a new night, because the ledger in .*2026-12-22-1 cannot be used: file is not a database$/m);
+});
+
 test('a given run directory is used, unless its night is over', async (t) => {
   const night = standInCrew(t);
   const config = { runDir: join(night.runs, 'mine'), drillAt: undefined };
