@@ -5,6 +5,9 @@ The contract between the crew, which writes events, and the report and the audit
 | Kind | Role | Data |
 | --- | --- | --- |
 | `clock-in` | crew | `night`, `hours`, `until`, `repo`, `baseCommit`, `openIssues`: SonarQube's total on the default branch, or null |
+| `earlier-nights` | crew | `nights` (names, newest first), `unreadable` (nights whose ledger could not be used), `fresh`, `totals` of those nights: `closed` (bugs that no longer get past the tests), `fixes` (SonarQube fixes) and `merged` (pull requests). Logged once, after the pull requests of earlier nights and before the first survey. A crew that is killed later reads the same nights again |
+| `waiting` | crew | `waitsFor` (the job's id in the earlier night), `night`, `jobKind`, `title`, `file`, `function`, `reason`, `since`, and `number` and `url` when it had a pull request: a job of an earlier night that is left to the human and not tried again. `open: true` when its pull request is open and the crew leaves it alone. After the survey of its file it is logged again with `holes`, the keys its bugs have tonight. `settled: true` when nobody has to do anything any more. The last entry of a job counts |
+| `harmless-before` | scout | `file`, `bugs`: a list of `key`, `reason`, `since`, `opinion`. The tests missed them tonight, and an earlier night called them harmless in a function that is still the same |
 | `restart` | crew | `boot`, `cause` (`crash` or `drill`), `step`, `number`, `of` when a job was running |
 | `drill` | crew | `boot`: the planned kill, logged by the watchman just before it happens |
 | `survey-started` | burglar | `files`, `waysIn`, `alreadyKnown`, `tests`: how many tests the target's runner reports, or null |
@@ -14,7 +17,7 @@ The contract between the crew, which writes events, and the report and the audit
 | `look-finished` | burglar | `file`, `function`, `renovation`, `replaces` (keys of the function's holes from before the renovation), and the counts, `missed` and `ms` of `survey-finished`. It replaces what was known about that function, and nothing else |
 | `last-look` | scout | `jobs` for the holes it found, or `skipped`: why there was none. Its survey logs `survey-started` and `survey-finished` like the first one, with `last: true` and `breakInsBefore`, unless nothing has changed since the first |
 | `plan` | scout | `jobs`, `source` (`model` or `fallback`) |
-| `job-started` | crew | `jobKind` (`wire` or `renovate`), `title`, `file`, `function`, `holes` (a list of break-in keys), `issue` when there is one, `opinion: 2` for a second opinion on bugs that were called harmless |
+| `job-started` | crew | `jobKind` (`wire` or `renovate`), `title`, `file`, `function`, `holes` (a list of break-in keys), `issue` when there is one, `opinion: 2` for a second opinion on bugs that were called harmless. For a pull request that an earlier night opened and this one merged, `night` names that night, `closes` is how many holes its proof closed, and there are no steps |
 | `caught-by-now` | burglar | `key`, and `by` when the failed tests name one of the crew's alarm files: a bug of the job that the tests catch before the job has done anything, so it is neither open nor harmless. The first real shift logged it as a `note` with the `key` |
 | `step-started` | the step's role | `step`, `number`, `of` |
 | `step-finished` | the step's role | `step`, `number`, `of`, `ms` |
