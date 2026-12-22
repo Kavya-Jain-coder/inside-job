@@ -28,10 +28,14 @@ export type Config = Readonly<{
   checkCommand: readonly string[];
   /** Where scratch copies, the ledger and other working files live. */
   nightDir: string;
+  /** Holds the ledger, log and report of one night. */
+  runDir: string | undefined;
   /** Length of the shift. When `until` is also set, the earlier one wins. */
   hours: number | undefined;
   /** Local clock time to stop at, as HH:MM. */
   until: string | undefined;
+  /** Local clock time at which the watchman kills the crew once as a drill, as HH:MM. */
+  drillAt: string | undefined;
   model: string;
   coder: CoderConfig;
   /** The only GitHub repository the crew may touch, as owner/name. */
@@ -54,6 +58,7 @@ type Setting = Readonly<{
 }>;
 
 const COMMAND = 'a program and its arguments separated by spaces, without quotes or shell operators';
+const CLOCK_TIME = 'a 24-hour local time as HH:MM, such as 06:30';
 
 const SETTINGS = {
   target: {
@@ -81,6 +86,11 @@ const SETTINGS = {
     flag: 'night-dir',
     accepts: 'a directory path',
   },
+  runDir: {
+    variable: 'INSIDE_JOB_RUN_DIR',
+    flag: 'run-dir',
+    accepts: 'a directory path',
+  },
   hours: {
     variable: 'INSIDE_JOB_HOURS',
     flag: 'hours',
@@ -89,7 +99,12 @@ const SETTINGS = {
   until: {
     variable: 'INSIDE_JOB_UNTIL',
     flag: 'until',
-    accepts: 'a 24-hour local time as HH:MM, such as 06:30',
+    accepts: CLOCK_TIME,
+  },
+  drillAt: {
+    variable: 'INSIDE_JOB_DRILL_AT',
+    flag: 'drill-at',
+    accepts: CLOCK_TIME,
   },
   model: {
     variable: 'INSIDE_JOB_MODEL',
@@ -156,7 +171,8 @@ export function loadConfig(args: readonly string[], env: Environment): Config {
     return value;
   }
 
-  const until = read(SETTINGS.until, matching(/^(?:[01]\d|2[0-3]):[0-5]\d$/));
+  const clockTime = matching(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+  const until = read(SETTINGS.until, clockTime);
   const hours = read(SETTINGS.hours, numberUpTo(24));
   const testCommand = Object.freeze(read(SETTINGS.testCommand, commandWords) ?? ['npm', 'test']);
 
@@ -166,8 +182,10 @@ export function loadConfig(args: readonly string[], env: Environment): Config {
     testCommand,
     checkCommand: Object.freeze(read(SETTINGS.checkCommand, commandWords) ?? testCommand),
     nightDir: read(SETTINGS.nightDir, (text) => resolve(text)) ?? resolve('.night'),
+    runDir: read(SETTINGS.runDir, (text) => resolve(text)),
     hours: hours ?? (until === undefined ? DEFAULT_HOURS : undefined),
     until,
+    drillAt: read(SETTINGS.drillAt, clockTime),
     model: read(SETTINGS.model, matching(/^(?:tirion\/ask|[\w.-]+:\S+)$/)) ?? 'tirion/ask',
     coder: Object.freeze({
       profile: read(SETTINGS.coderProfile, matching(/^[A-Za-z\d][\w.-]*$/)),

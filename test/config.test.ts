@@ -12,7 +12,9 @@ test('an empty environment gives the defaults', () => {
   assert.deepEqual(config.files, []);
   assert.deepEqual(config.testCommand, ['npm', 'test']);
   assert.equal(config.nightDir, resolve('.night'));
+  assert.equal(config.runDir, undefined);
   assert.equal(config.hours, 8);
+  assert.equal(config.drillAt, undefined);
   assert.equal(config.model, 'tirion/ask');
   assert.deepEqual(config.coder, { profile: undefined, model: undefined, effort: undefined });
   assert.equal(config.gateWaitMinutes, 15);
@@ -38,6 +40,17 @@ test('a stop time replaces the default length of the shift', () => {
   const config = loadConfig(['--until', '06:30'], {});
   assert.equal(config.until, '06:30');
   assert.equal(config.hours, undefined);
+});
+
+test('the run directory and the drill can be set by variable or flag', () => {
+  const env = { INSIDE_JOB_RUN_DIR: 'runs/one', INSIDE_JOB_DRILL_AT: '02:15' };
+  const fromVariables = loadConfig([], env);
+  assert.equal(fromVariables.runDir, resolve('runs/one'));
+  assert.equal(fromVariables.drillAt, '02:15');
+  assert.equal(fromVariables.hours, 8);
+  const fromFlags = loadConfig(['--run-dir', 'runs/two', '--drill-at', '03:45'], env);
+  assert.equal(fromFlags.runDir, resolve('runs/two'));
+  assert.equal(fromFlags.drillAt, '03:45');
 });
 
 test('the full check is the test command unless it is set', () => {
@@ -68,6 +81,7 @@ const INVALID: ReadonlyArray<readonly [variable: string, values: readonly string
   ['INSIDE_JOB_CODER_EFFORT', ['very high', '-1'], /reasoning effort/],
   ['INSIDE_JOB_HOURS', ['soon', '0', '-1', '25', '1e1', 'Infinity'], /up to 24/],
   ['INSIDE_JOB_UNTIL', ['6:30', '24:00', '12:60'], /HH:MM/],
+  ['INSIDE_JOB_DRILL_AT', ['2:15', '24:00', '12:60'], /HH:MM/],
   ['INSIDE_JOB_MODEL', ['gpt', ':model'], /vendor:model/],
   ['INSIDE_JOB_REPO', ['picomatch', 'https://github.com/a/b', 'a/..'], /owner\/name/],
   ['INSIDE_JOB_GATE_WAIT_MINUTES', ['0', '121'], /up to 120/],
