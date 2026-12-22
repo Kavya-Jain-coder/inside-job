@@ -1,6 +1,9 @@
 # Brief 5c: the shift, with a better order
 
-Your work on `src/crew/job.ts` is committed. Read this before you build `src/crew/shift.ts`; where it differs from brief 5, this one counts. Merge `main` first: it now has the watchman, the audit and the newspaper.
+I stopped your session, because its test run was stuck for good. Your files are as you left them. Read this before you go on; where it differs from brief 5, this one counts.
+
+## 0. Finish `src/crew/job.ts`
+I read it and have no change to ask for. The test that kills the crew in every step hangs, and the crew is not at fault: `town.ts` serves the stand-in SonarQube from the test's own process, and that test starts the crew with `spawnSync`, which blocks the process it is called from. The crew waits for a server that cannot answer, forever. The two bodies `gate` and `noVerdict` then repeat without a pause, because waits last no time in tests. Start the crew without blocking, or make the stand-in a program of its own like the other two. Give every test that starts a process a time limit, so that a hang fails instead of waiting. Then commit `job.ts` with its tests, and merge `main`: it now has the watchman, the audit and the newspaper.
 
 ## 1. SonarQube decides where the night starts
 We measured the real target. It has 269 holes, which make about 80 wire jobs, and SonarQube reports about 13 issues. The functions that may be renovated hold 0, 2, 3, 13 and 13 holes. Four of those five are in `lib/parse.js`, which has 133 holes in all. With every wire job of a file before its first renovation, that file's first SonarQube fix would come after about 40 jobs, near dawn. So the order is now:
