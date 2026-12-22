@@ -89,6 +89,7 @@ type Pull = {
   headRefOid: string;
   mergeCommit: { oid: string } | null;
   comments: Array<{ body: string }>;
+  reviews?: object[];
   isCrossRepository: boolean;
   mergeStateStatus: string;
   statusCheckRollup: object[];
@@ -287,6 +288,13 @@ test('checks pass once the head commit has them, all are done and GitHub would m
     commit: HEAD_COMMIT,
   });
   assert.equal(count('pr view'), 6);
+});
+
+test('to look at a pull request tells its state, its head and how many reviews it has', async (t) => {
+  const { github, count } = standInGitHub(t, { pulls: [openPull()], views: [{}, { reviews: [{ state: 'COMMENTED' }] }] });
+  assert.deepEqual(await github.stateOf(1), { state: 'OPEN', headCommit: HEAD_COMMIT, reviews: 0 });
+  assert.deepEqual(await github.stateOf(1), { state: 'OPEN', headCommit: HEAD_COMMIT, reviews: 1 });
+  assert.deepEqual([count('pr view'), count('repo view')], [2, 0]);
 });
 
 test('checks that do not pass before the limit give none', async (t) => {

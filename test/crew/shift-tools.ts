@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test as nodeTest } from 'node:test';
 import type { TestContext } from 'node:test';
@@ -93,6 +93,14 @@ export async function workShift(
     await watching;
   }
 }
+
+/** The same town and the same `runs` folder on another night. */
+export const onNight = (town: Town, name: string): Town => ({ ...town, runDir: join(town.directory, 'runs', name) });
+
+export const pageOf = ({ runDir }: Town): string => readFileSync(join(runDir, 'morning.html'), 'utf8');
+
+/** By then a night has looked at everything that earlier ones left. */
+export const isPlanned = (event: LedgerEvent): boolean => event.kind === 'plan';
 
 export const isIdle = (event: LedgerEvent): boolean => event.kind === 'watching' && String(dataOf(event)['why']).startsWith('every job');
 

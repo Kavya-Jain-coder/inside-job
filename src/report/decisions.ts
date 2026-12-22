@@ -1,5 +1,5 @@
 import { setsOffAlarm } from './facts.ts';
-import type { Hole, JobFacts, NightFacts } from './facts.ts';
+import type { Hole, JobFacts, NightFacts, Waiting } from './facts.ts';
 import { capital, clip, count, figure, pullRequestName, webAddress } from './phrases.ts';
 
 /** Something only a human can settle. */
@@ -13,6 +13,8 @@ export type Decision = Readonly<{
   link: string;
   /** The id of a section of the page that says more. */
   section: string | null;
+  /** When an earlier night left it. Null for something new. */
+  since: string | null;
 }>;
 
 export const HARMLESS_SECTION = 'harmless';
@@ -22,19 +24,24 @@ const LONGEST_REASON = 170;
 
 /**
  * Everything the crew left for a human. A job that holds up other work comes
- * first, then the other open pull requests, then the rest.
+ * first, then the other open pull requests, then the rest. What was already
+ * waiting before this night comes last.
  */
 export function decisions(facts: NightFacts): Decision[] {
   const waiting = facts.jobs
     .filter((job) => job.outcome === 'needs-human' || (job.outcome === 'unfinished' && job.pullRequest !== null))
     .map((job) => ({ job, holdsUp: holdsUpRenovations(job, facts.holes) }))
     .toSorted((a, b) => urgency(b) - urgency(a));
-  return [...waiting.map(({ job, holdsUp }) => jobDecision(job, holdsUp)), ...harmlessDecision(facts)];
+  return [
+    ...waiting.map(({ job, holdsUp }) => jobDecision(job, holdsUp)),
+    ...harmlessDecision(facts),
+    ...facts.waiting.map((left) => oldDecision(left, holdsUpRenovations(left, facts.holes))),
+  ];
 }
 
-type Waiting = Readonly<{ job: JobFacts; holdsUp: boolean }>;
+type NewJob = Readonly<{ job: JobFacts; holdsUp: boolean }>;
 
-function urgency({ job, holdsUp }: Waiting): number {
+function urgency({ job, holdsUp }: NewJob): number {
   return (holdsUp ? 2 : 0) + (job.pullRequest === null ? 0 : 1);
 }
 
@@ -43,7 +50,7 @@ function urgency({ job, holdsUp }: Waiting): number {
  * that bug is harmless. A later survey may have found the job's bugs again
  * under new keys, or found that the tests catch them by now.
  */
-function holdsUpRenovations(job: JobFacts, holes: readonly Hole[]): boolean {
+function holdsUpRenovations(job: Pick<JobFacts, 'kind' | 'holes'>, holes: readonly Hole[]): boolean {
   const unsettled = holes.filter((hole) => job.holes.includes(hole.key) && !setsOffAlarm(hole) && hole.harmless === null);
   const changes = new Set(unsettled.map(changeOf));
   return job.kind === 'wire' && holes.some((hole) => hole.open && changes.has(changeOf(hole)));
@@ -68,6 +75,21 @@ function jobDecision(job: JobFacts, holdsUp: boolean): Decision {
     url: webAddress(pullRequest?.url),
     link: pullRequest === null ? 'No pull request was opened' : capital(pullRequestName(pullRequest)),
     section: null,
+    since: null,
+  };
+}
+
+function oldDecision(left: Waiting, holdsUp: boolean): Decision {
+  const { pullRequest, isOpen } = left;
+  const title = clip(left.title, LONGEST_TITLE);
+  return {
+    title: isOpen ? `Finish or close: ${title}` : title,
+    why: clip(left.reason ?? 'The crew stopped without recording a reason.', LONGEST_REASON),
+    holdsUp: holdsUp ? `It holds up every SonarQube fix in ${functionName(left)}.` : null,
+    url: webAddress(pullRequest?.url),
+    link: pullRequest === null ? 'No pull request was opened' : capital(pullRequestName(pullRequest)),
+    section: null,
+    since: left.since,
   };
 }
 
@@ -78,16 +100,24 @@ function harmlessDecision(facts: NightFacts): Decision[] {
   const twice = holes.filter(({ opinions }) => opinions > 1).length;
   const again = twice === claimed ? 'all' : figure(twice);
   const asked = twice === 0 ? '' : ` Asked for a second opinion, it called ${again} of them harmless again.`;
+  const old = holes.filter(({ harmlessSince }) => harmlessSince !== null).length;
   return [
     {
       title: `Check ${count(claimed, 'bug')} that Tirion calls harmless`,
-      why: `It says they change nothing, and only a human can confirm that.${asked}`,
+      why: `It says they change nothing, and only a human can confirm that.${asked}${knownBefore(old, claimed)}`,
       holdsUp: null,
       url: null,
       link: 'The list is in the paper',
       section: HARMLESS_SECTION,
+      since: null,
     },
   ];
+}
+
+function knownBefore(old: number, claimed: number): string {
+  if (old === 0) return '';
+  if (claimed === 1) return ' It is known from an earlier night.';
+  return ` ${old === claimed ? 'All' : figure(old)} of them ${old === 1 ? 'is' : 'are'} known from earlier nights.`;
 }
 
 /**

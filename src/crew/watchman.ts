@@ -61,14 +61,15 @@ const CREW: readonly [string, ...string[]] = [
   fileURLToPath(new URL('../cli.ts', import.meta.url)),
   'crew',
 ];
-const LEDGER_FILE = 'ledger.db';
+export const LEDGER_FILE = 'ledger.db';
 const STAY_DOWN = 3;
 const TOO_MANY_DEATHS = 5;
 const DEATH_WINDOW_MS = 10 * 60_000;
 /** A crew at work logs something at least every ten minutes. */
 const LONGEST_SILENCE_MS = 11 * 60_000;
 const LAST_WORDS_MS = 1000;
-const NIGHT_NAME = /^(\d{4}-\d\d-\d\d)-(\d+)$/;
+/** Such as `2026-12-22-1`: the date, and which night of that date it is. */
+export const NIGHT_NAME = /^(\d{4}-\d\d-\d\d)-(\d+)$/;
 const LOG_LINE = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d {2}([a-z]+) /;
 
 const COLOURS: Readonly<Record<Role, Parameters<typeof styleText>[0]>> = {
@@ -85,7 +86,8 @@ const COLOURS: Readonly<Record<Role, Parameters<typeof styleText>[0]>> = {
 export async function watchNight(options: WatchOptions): Promise<number> {
   const now = options.now ?? (() => new Date());
   const { runDir } = options.config;
-  const night = runDir === undefined ? chooseNight(resolve(options.runs ?? 'runs'), now()) : givenNight(runDir);
+  const screen = options.screen ?? process.stdout;
+  const night = runDir === undefined ? chooseNight(resolve(options.runs ?? 'runs'), now(), screen) : givenNight(runDir);
   const ledger = new Ledger(join(night.directory, LEDGER_FILE));
   try {
     return await new Watchman(options, night, ledger, now).run();
@@ -95,16 +97,29 @@ export async function watchNight(options: WatchOptions): Promise<number> {
 }
 
 /** Continues the newest night when it never clocked out, and otherwise names a new one. */
-function chooseNight(runs: string, today: Date): Night {
+function chooseNight(runs: string, today: Date, screen: Screen): Night {
   const nights = nightsIn(runs);
   const newest = nights.at(-1);
   if (newest !== undefined) {
     const directory = join(runs, newest.name);
-    if (!isOver(directory)) return { directory, continued: true };
+    if (!isOverOrUnusable(directory, screen)) return { directory, continued: true };
   }
   const date = localDate(today);
   const last = nights.findLast((night) => night.date === date)?.number ?? 0;
   return { directory: join(runs, `${date}-${last + 1}`), continued: false };
+}
+
+/** A ledger that is damaged or from another version of this code must not keep the next night from starting. */
+function isOverOrUnusable(directory: string, screen: Screen): boolean {
+  try {
+    return isOver(directory);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    // Somebody is writing in it, so it is neither damaged nor over.
+    if (/database is locked/.test(reason)) throw error;
+    screen.write(`Starts a new night, because the ledger in ${directory} cannot be used: ${reason}\n`);
+    return true;
+  }
 }
 
 function givenNight(directory: string): Night {
@@ -115,7 +130,7 @@ function givenNight(directory: string): Night {
 }
 
 /** Oldest first. */
-function nightsIn(runs: string): Array<{ name: string; date: string; number: number }> {
+export function nightsIn(runs: string): Array<{ name: string; date: string; number: number }> {
   if (!existsSync(runs)) return [];
   const nights = readdirSync(runs).flatMap((name) => {
     const [, date, number] = NIGHT_NAME.exec(name) ?? [];

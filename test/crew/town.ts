@@ -202,6 +202,7 @@ export type Pull = {
   state: 'OPEN' | 'CLOSED' | 'MERGED';
   mergeCommit: { oid: string } | null;
   comments: Array<{ body: string }>;
+  reviews?: Array<{ state: string }>;
 };
 
 export type GitHubState = {

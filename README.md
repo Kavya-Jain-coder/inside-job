@@ -46,6 +46,8 @@ npm run night -- --hours 8
 ```
 After that, let cron or launchd start it every evening. On a Mac, put `caffeinate -is` in front so that the computer stays awake.
 
+Every night after the first reads the ledgers of the ones before it. It merges a pull request that was only waiting for its checks, unless somebody else pushed to it or reviewed it. It does not ask again about a bug that was called harmless, or try again what it left to you, until the function changes. After you change the model or the settings, `npm run night -- --fresh` makes it forget all that for one night.
+
 What it will never do: push to your default branch, change or delete a test that exists, touch a file outside its job, renovate a function whose holes are still open, or merge anything that SonarQube has not passed. When three jobs in a row fail, it rests instead of burning money.
 
 ## How the parts work together
