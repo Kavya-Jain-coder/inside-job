@@ -28,7 +28,12 @@ export type Gate = {
 };
 
 /** A gate that is known to belong to one commit of one pull request. */
-export type CommitGate = Gate & { pullRequest: number; commit: string };
+export type CommitGate = Gate & {
+  pullRequest: number;
+  commit: string;
+  /** The open issues of the pull request at that commit. When the status is `none` they may not have been read. */
+  issues: Issue[];
+};
 
 export type WaitOptions = Readonly<{
   /** Pass `gateWaitMinutes` from the config. */
@@ -47,17 +52,20 @@ export class SonarError extends Error {
   readonly path: string;
   /** Undefined when there was no answer at all. */
   readonly status: number | undefined;
+  /** True when the network failed, and false when the request itself could not be sent. */
+  readonly unreachable: boolean;
 
-  constructor(problem: string, path: string, status?: number) {
+  constructor(problem: string, path: string, status?: number, unreachable = false) {
     super(`SonarQube ${problem} for ${path}.`);
     this.path = path;
     this.status = status;
+    this.unreachable = unreachable;
   }
 }
 
 type Query = Readonly<Record<string, string | number | undefined>>;
+/** With a limit, an unreachable SonarQube is also tried again. */
 type Persistence = Readonly<{ attempts: number; limit?: AbortSignal }>;
-type Answer = Readonly<{ status: number; body: unknown }>;
 
 type IssuesPage = {
   paging?: { total?: number };
@@ -100,22 +108,7 @@ export class SonarClient {
 
   /** Every unresolved issue of the main branch, or of one pull request. */
   async openIssues(project: string, options: Readonly<{ pullRequest?: number }> = {}): Promise<Issue[]> {
-    const path = '/api/issues/search';
-    const issues: Issue[] = [];
-    for (let page = 1; ; page += 1) {
-      const query = {
-        componentKeys: project,
-        pullRequest: options.pullRequest,
-        resolved: 'false',
-        ps: PAGE_SIZE,
-        p: page,
-      };
-      const body = (await this.#get(path, query)) as IssuesPage;
-      const total = body.paging?.total;
-      if (!Array.isArray(body.issues) || total === undefined) throw unexpectedAnswer(path);
-      issues.push(...body.issues.map((issue) => toIssue(issue, project)));
-      if (issues.length >= total || body.issues.length === 0) return issues;
-    }
+    return this.#openIssues(project, options.pullRequest, DEFAULT_PERSISTENCE);
   }
 
   /** The latest gate of a pull request, whichever commit that was for. Only `waitForGate` ties it to a commit. */
@@ -124,8 +117,9 @@ export class SonarClient {
   }
 
   /**
-   * Waits until SonarQube has analysed exactly `headCommit`. When the limit
-   * passes first, the status is `none`, which must be treated as not passed.
+   * Waits until SonarQube has analysed exactly `headCommit`, through any outage.
+   * When the limit passes first, the status is `none`, which must be treated as
+   * not passed. A passed gate can still come with issues, because it looks at ratings.
    */
   async waitForGate(
     project: string,
@@ -139,7 +133,7 @@ export class SonarClient {
       return { ...gate, pullRequest, commit: headCommit };
     } catch (error) {
       if (!limit.aborted || error instanceof SonarError) throw error;
-      return { status: 'none', conditions: [], pullRequest, commit: headCommit };
+      return { status: 'none', conditions: [], issues: [], pullRequest, commit: headCommit };
     }
   }
 
@@ -149,16 +143,30 @@ export class SonarClient {
     headCommit: string,
     pollMs: number,
     limit: AbortSignal,
-  ): Promise<Gate> {
+  ): Promise<Gate & { issues: Issue[] }> {
     // An outage is waited out here, because the limit already ends the wait.
     const persistence = { attempts: Infinity, limit };
     for (;;) {
       if ((await this.#analysedCommit(project, pullRequest, persistence)) === headCommit) {
         const gate = await this.#gate(project, pullRequest, persistence);
-        // The gate does not name its commit, so make sure no other analysis replaced it in between.
-        if ((await this.#analysedCommit(project, pullRequest, persistence)) === headCommit) return gate;
+        const issues = await this.#openIssues(project, pullRequest, persistence);
+        // Neither answer names its commit, so make sure no other analysis replaced it in between.
+        if ((await this.#analysedCommit(project, pullRequest, persistence)) === headCommit) return { ...gate, issues };
       }
       await sleep(pollMs, undefined, { signal: limit });
+    }
+  }
+
+  async #openIssues(project: string, pullRequest: number | undefined, persistence: Persistence): Promise<Issue[]> {
+    const path = '/api/issues/search';
+    const issues: Issue[] = [];
+    for (let page = 1; ; page += 1) {
+      const query = { componentKeys: project, pullRequest, resolved: 'false', ps: PAGE_SIZE, p: page };
+      const body = (await this.#get(path, query, persistence)) as IssuesPage;
+      const total = body.paging?.total;
+      if (!Array.isArray(body.issues) || total === undefined) throw unexpectedAnswer(path);
+      issues.push(...body.issues.map((issue) => toIssue(issue, project)));
+      if (issues.length >= total || body.issues.length === 0) return issues;
     }
   }
 
@@ -189,19 +197,29 @@ export class SonarClient {
 
   async #get(path: string, query: Query, persistence: Persistence = DEFAULT_PERSISTENCE): Promise<object> {
     for (let attempt = 1; ; attempt += 1) {
-      const { status, body } = await this.#request(path, query, persistence.limit);
-      if (status === 200) {
-        if (typeof body === 'object' && body !== null) return body;
-        throw unexpectedAnswer(path);
+      try {
+        return await this.#request(path, query, persistence.limit);
+      } catch (error) {
+        if (attempt >= persistence.attempts || !isTemporary(error, persistence)) throw error;
       }
-      const temporary = status === 429 || status >= 500;
-      if (!temporary || attempt >= persistence.attempts) throw new SonarError(`answered ${status}`, path, status);
       const delay = Math.min(this.#retryDelayMs * 2 ** (attempt - 1), LONGEST_RETRY_DELAY_MS);
       await sleep(delay, undefined, { signal: persistence.limit });
     }
   }
 
-  async #request(path: string, query: Query, limit: AbortSignal | undefined): Promise<Answer> {
+  async #request(path: string, query: Query, limit: AbortSignal | undefined): Promise<object> {
+    const { status, text } = await this.#fetch(path, query, limit);
+    if (status !== 200) throw new SonarError(`answered ${status}`, path, status);
+    const body = parseJson(text);
+    if (typeof body !== 'object' || body === null) throw unexpectedAnswer(path);
+    return body;
+  }
+
+  async #fetch(
+    path: string,
+    query: Query,
+    limit: AbortSignal | undefined,
+  ): Promise<Readonly<{ status: number; text: string }>> {
     const url = new URL(this.#hostUrl + path);
     for (const [name, value] of Object.entries(query)) {
       if (value !== undefined) url.searchParams.set(name, String(value));
@@ -213,12 +231,13 @@ export class SonarClient {
         redirect: 'manual',
         signal: limit === undefined ? timeout : AbortSignal.any([timeout, limit]),
       });
-      const text = await response.text();
-      return { status: response.status, body: response.status === 200 ? parseJson(text) : undefined };
+      return { status: response.status, text: await response.text() };
     } catch (error) {
       limit?.throwIfAborted();
       // The original error is left out on purpose: fetch quotes a header it refuses, token included.
-      throw new SonarError(`could not be reached (${errorCode(error)})`, path);
+      const code = networkErrorCode(error);
+      const problem = code === undefined ? 'could not be asked' : `could not be reached (${code})`;
+      throw new SonarError(problem, path, undefined, code !== undefined);
     }
   }
 }
@@ -254,9 +273,17 @@ function parseJson(text: string): unknown {
   }
 }
 
-function errorCode(error: unknown): string {
-  if (!(error instanceof Error)) return 'unknown error';
+function isTemporary(error: unknown, { limit }: Persistence): boolean {
+  if (!(error instanceof SonarError)) return false;
+  if (error.status === undefined) return error.unreachable && limit !== undefined;
+  return error.status === 429 || error.status >= 500;
+}
+
+/** Undefined when the network is not to blame, as when fetch refuses to send a header. */
+function networkErrorCode(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  if (error.name === 'TimeoutError') return error.name;
   const { cause } = error;
-  if (cause instanceof Error && 'code' in cause && typeof cause.code === 'string') return cause.code;
-  return error.name;
+  if (!(cause instanceof Error && 'code' in cause && typeof cause.code === 'string')) return undefined;
+  return cause.code === 'UND_ERR_INVALID_ARG' ? undefined : cause.code;
 }

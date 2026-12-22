@@ -117,7 +117,7 @@ function standInGitHub(t: TestContext, changes: Partial<State> = {}) {
 }
 
 function gateFor(commit: string, status: GateStatus = 'passed', pullRequest = 1): CommitGate {
-  return { status, conditions: [], pullRequest, commit };
+  return { status, conditions: [], issues: [], pullRequest, commit };
 }
 
 function git(directory: string, ...args: string[]): string {

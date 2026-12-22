@@ -20,7 +20,8 @@ const ISSUES = '/api/issues/search';
 const GATE = '/api/qualitygates/project_status';
 const PULL_REQUESTS = '/api/project_pull_requests/list';
 
-type Reply = { status?: number; body?: unknown };
+/** `hangUp` closes the connection without an answer. */
+type Reply = { status?: number; body?: unknown; hangUp?: boolean };
 type Route = (query: URLSearchParams, call: number) => Reply;
 type Request = { path: string; query: URLSearchParams; authorization: string | undefined };
 
@@ -31,7 +32,11 @@ async function standInSonar(t: TestContext, routes: Readonly<Record<string, Rout
     const { pathname: path, searchParams: query } = new URL(request.url ?? '/', 'http://localhost');
     requests.push({ path, query, authorization: request.headers.authorization });
     const call = requests.filter((earlier) => earlier.path === path).length;
-    const { status = 200, body = {} } = routes[path]?.(query, call) ?? { status: 404 };
+    const { status = 200, body = {}, hangUp = false } = routes[path]?.(query, call) ?? { status: 404 };
+    if (hangUp) {
+      request.socket.destroy();
+      return;
+    }
     response.writeHead(status, { 'content-type': 'application/json', 'x-stand-in': 'sonar' });
     response.end(typeof body === 'string' ? body : JSON.stringify(body));
   });
@@ -46,6 +51,13 @@ async function standInSonar(t: TestContext, routes: Readonly<Record<string, Rout
 }
 
 const analysed = (sha: string): Reply => ({ body: { pullRequests: [{ key: '7', commit: { sha } }] } });
+
+const issuesAre = (...keys: string[]): Reply => ({
+  body: {
+    paging: { total: keys.length },
+    issues: keys.map((key) => ({ key, rule: 'r', severity: 'MINOR', message: 'm', component: `${PROJECT}:lib/a.js` })),
+  },
+});
 
 const gateIs = (status: string): Reply => ({
   body: {
@@ -123,13 +135,27 @@ test('the gate is returned once the head commit itself has been analysed', async
       return analysed(call === 2 ? OLD_COMMIT : HEAD_COMMIT);
     },
     [GATE]: () => gateIs('OK'),
+    [ISSUES]: () => issuesAre(),
   });
   const gate = await client.waitForGate(PROJECT, 7, HEAD_COMMIT, { limitMinutes: 1, pollMs: 1 });
   assert.equal(gate.status, 'passed');
   assert.equal(gate.commit, HEAD_COMMIT);
   assert.equal(gate.pullRequest, 7);
+  assert.deepEqual(gate.issues, []);
   const paths = requests.map((request) => request.path);
-  assert.deepEqual(paths, [PULL_REQUESTS, PULL_REQUESTS, PULL_REQUESTS, GATE, PULL_REQUESTS]);
+  assert.deepEqual(paths, [PULL_REQUESTS, PULL_REQUESTS, PULL_REQUESTS, GATE, ISSUES, PULL_REQUESTS]);
+});
+
+test('a passed gate still names the issues the pull request adds', async (t) => {
+  const { client, requests } = await standInSonar(t, {
+    [PULL_REQUESTS]: () => analysed(HEAD_COMMIT),
+    [GATE]: () => gateIs('OK'),
+    [ISSUES]: () => issuesAre('new-one', 'new-two'),
+  });
+  const gate = await client.waitForGate(PROJECT, 7, HEAD_COMMIT, { limitMinutes: 1, pollMs: 1 });
+  assert.equal(gate.status, 'passed');
+  assert.deepEqual(gate.issues.map((issue) => issue.key), ['new-one', 'new-two']);
+  assert.equal(requests.find((request) => request.path === ISSUES)?.query.get('pullRequest'), '7');
 });
 
 test('an analysis of an older commit is never accepted', async (t) => {
@@ -138,18 +164,20 @@ test('an analysis of an older commit is never accepted', async (t) => {
     [GATE]: () => gateIs('OK'),
   });
   const gate = await client.waitForGate(PROJECT, 7, HEAD_COMMIT, { limitMinutes: 0.03, pollMs: 5 });
-  assert.deepEqual(gate, { status: 'none', conditions: [], pullRequest: 7, commit: HEAD_COMMIT });
+  assert.deepEqual(gate, { status: 'none', conditions: [], issues: [], pullRequest: 7, commit: HEAD_COMMIT });
   assert.ok(requests.length > 0, 'it never asked');
   assert.ok(requests.every((request) => request.path !== GATE));
 });
 
-test('a gate that another analysis may have replaced is not accepted', async (t) => {
+test('a gate and issues that another analysis may have replaced are not accepted', async (t) => {
   const { client } = await standInSonar(t, {
     [PULL_REQUESTS]: (_query, call) => analysed(call === 2 ? OLD_COMMIT : HEAD_COMMIT),
     [GATE]: (_query, call) => gateIs(call === 1 ? 'OK' : 'ERROR'),
+    [ISSUES]: (_query, call) => issuesAre(call === 1 ? 'old' : 'current'),
   });
   const gate = await client.waitForGate(PROJECT, 7, HEAD_COMMIT, { limitMinutes: 1, pollMs: 1 });
   assert.equal(gate.status, 'failed');
+  assert.deepEqual(gate.issues.map((issue) => issue.key), ['current']);
 });
 
 test('a long outage is waited out, but a refusal is reported at once', async (t) => {
@@ -159,11 +187,40 @@ test('a long outage is waited out, but a refusal is reported at once', async (t)
       return call <= 7 ? { status: 503 } : analysed(HEAD_COMMIT);
     },
     [GATE]: () => gateIs('OK'),
+    [ISSUES]: () => issuesAre(),
   });
   const options = { limitMinutes: 1, pollMs: 1 };
   assert.equal((await client.waitForGate(PROJECT, 7, HEAD_COMMIT, options)).status, 'passed');
   const refused = client.waitForGate('private', 7, HEAD_COMMIT, options);
   await assert.rejects(refused, { name: 'SonarError', status: 403 });
+});
+
+test('a connection that drops while waiting is an outage, for every request', async (t) => {
+  const dropsTwice = (reply: Reply): Route => (_query, call) => (call <= 2 ? { hangUp: true } : reply);
+  const { client } = await standInSonar(t, {
+    [PULL_REQUESTS]: dropsTwice(analysed(HEAD_COMMIT)),
+    [GATE]: dropsTwice(gateIs('OK')),
+    [ISSUES]: dropsTwice(issuesAre('new-one')),
+  });
+  const gate = await client.waitForGate(PROJECT, 7, HEAD_COMMIT, { limitMinutes: 1, pollMs: 1 });
+  assert.equal(gate.status, 'passed');
+  assert.equal(gate.issues.length, 1);
+});
+
+test('a SonarQube that stays unreachable gives none at the limit, but a request that cannot be sent is an error', async () => {
+  // A port that was just closed. fetch refuses low ports such as 1 without trying them.
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((resolve) => server.close(resolve));
+  const unreachable = (token: string) => {
+    const { sonar } = loadConfig([], { SONAR_HOST_URL: `http://127.0.0.1:${port}`, SONAR_TOKEN: token });
+    return new SonarClient(sonar, { retryDelayMs: 1 });
+  };
+  const gate = await unreachable(TOKEN).waitForGate(PROJECT, 7, HEAD_COMMIT, { limitMinutes: 0.003, pollMs: 1 });
+  assert.equal(gate.status, 'none');
+  const unsendable = unreachable(`${TOKEN}\u0001`).waitForGate(PROJECT, 7, HEAD_COMMIT, { limitMinutes: 1 });
+  await assert.rejects(unsendable, { name: 'SonarError', unreachable: false });
 });
 
 test('429 and 5xx are tried again, a limited number of times', async (t) => {
