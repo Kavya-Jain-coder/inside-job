@@ -273,8 +273,17 @@ function numberUpTo(limit: number): (text: string) => number | undefined {
 function targetDirectory(text: string): string | undefined {
   const path = withoutLinks(resolve(text));
   if (path === undefined) return undefined;
-  const isAllowed = [homedir(), process.cwd(), tmpdir()].some((folder) => isInside(path, withoutLinks(folder)));
-  return isAllowed && statSync(path).isDirectory() ? path : undefined;
+  for (const folder of allowedFolders()) {
+    if (path === folder && statSync(folder).isDirectory()) return folder;
+    if (path.startsWith(`${folder}${sep}`) && statSync(path).isDirectory()) return path;
+  }
+  return undefined;
+}
+
+/** The root of the file system is left out, because everything is inside it. launchd starts programs there. */
+function allowedFolders(): string[] {
+  const folders = [homedir(), process.cwd(), tmpdir()].flatMap((folder) => withoutLinks(folder) ?? []);
+  return folders.filter((folder) => folder !== dirname(folder));
 }
 
 /** Undefined when nothing can be reached there. */
@@ -285,12 +294,6 @@ function withoutLinks(path: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-/** The root of the file system allows nothing, because everything is inside it. launchd starts programs there. */
-function isInside(path: string, folder: string | undefined): boolean {
-  if (folder === undefined || folder === dirname(folder)) return false;
-  return path === folder || path.startsWith(`${folder}${sep}`);
 }
 
 function relativePaths(text: string): string[] | undefined {
