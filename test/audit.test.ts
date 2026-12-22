@@ -169,6 +169,15 @@ test('a late entry is fine after a crash, and so is a second try on the same pul
   assert.equal(lines.filter((line) => line.startsWith('confirmed')).length, 2);
 });
 
+test('the merge of a pull request that an earlier night opened is confirmed', async (t) => {
+  const pull = { ...PULL, createdAt: '2026-12-22T01:00:00Z' };
+  const { directory, env } = await night(t, [GATE, MERGED], { pulls: { 7: pull }, analyses: [{ ...ANALYSIS, analysisDate: '2026-12-22T03:15:00+0200' }] });
+  const { code, lines } = await audit(directory, env);
+  assert.equal(code, 0, lines.join('\n'));
+  assert.deepEqual(lines.slice(0, 2).map((line) => line.split(' ')[0]), ['confirmed', 'confirmed']);
+  assert.match(lines[1] ?? '', /pull request 7 merged as commit/);
+});
+
 test('without SonarQube settings the gates cannot be checked, and the rest is', async (t) => {
   const { directory, env } = await night(t, [GATE, MERGED]);
   const { code, lines } = await audit(directory, { ...env, SONAR_PROJECT: '' });
