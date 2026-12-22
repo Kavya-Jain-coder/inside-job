@@ -44,7 +44,7 @@ export function send(pid: number, signal: NodeJS.Signals | 0): boolean {
 }
 
 export function processTable(): Array<{ pid: number; parent: number }> {
-  const table = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' });
+  const table = execFileSync('/bin/ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' });
   return table.trim().split('\n').map((line) => {
     const [pid = 0, parent = 0] = line.trim().split(/\s+/).map(Number);
     return { pid, parent };

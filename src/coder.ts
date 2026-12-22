@@ -347,7 +347,7 @@ async function processes(): Promise<Process[]> {
   // The start time is written in the language of the environment.
   const options = { env: { ...process.env, LC_ALL: 'C' }, timeout: PS_LIMIT_MS, maxBuffer: 64 * 1024 * 1024 };
   const columns = 'pid=,ppid=,pgid=,lstart=,command=';
-  const { stdout } = await execute('ps', ['-axww', '-o', columns], options).catch(() => ({ stdout: '' }));
+  const { stdout } = await execute('/bin/ps', ['-axww', '-o', columns], options).catch(() => ({ stdout: '' }));
   return stdout.split('\n').flatMap((line) => readProcess(line) ?? []);
 }
 

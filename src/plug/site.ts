@@ -6,6 +6,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Ledger } from '../ledger.ts';
 import { killTree } from './processes.ts';
+import { findProgram } from './programs.ts';
 import { STAND_IN_GH, emptyGitHub, gitSettings, standInSonar, startSonar } from './stand-ins.ts';
 import { STAND_IN_TIRION } from './tirion.ts';
 import { deedsInLedger } from './twice.ts';
@@ -32,6 +33,7 @@ export class Site {
   readonly #nights: Night[] = [];
   #sonar: Awaited<ReturnType<typeof startSonar>> | undefined;
   #ledger: Ledger | undefined;
+  #gitProgram: string | undefined;
 
   constructor(live: boolean) {
     this.#live = live;
@@ -161,8 +163,10 @@ export class Site {
   }
 
   #git(folder: string, ...args: string[]): string {
-    const options = { encoding: 'utf8', stdio: 'pipe', env: this.#environment() } as const;
-    return execFileSync('git', ['-C', this.#path(folder), ...args], options).trim();
+    const env = this.#environment();
+    this.#gitProgram ??= findProgram('git', env['PATH']);
+    const options = { encoding: 'utf8', stdio: 'pipe', env } as const;
+    return execFileSync(this.#gitProgram, ['-C', this.#path(folder), ...args], options).trim();
   }
 }
 
@@ -173,7 +177,7 @@ function branchOf(job: string): string {
 
 function checkTirion(): void {
   try {
-    execFileSync('tirion', ['--version'], { stdio: 'ignore' });
+    execFileSync(findProgram('tirion'), ['--version'], { stdio: 'ignore' });
   } catch (error) {
     throw new Error('--live needs a tirion that runs and is signed in.', { cause: error });
   }
