@@ -367,8 +367,7 @@ function afterBrackets(operand: SyntaxNode, text: string): number {
 function afterSpace(start: number, text: string): number {
   const space = /(?:\s|\/\*[\s\S]*?\*\/|\/\/.*)*/y;
   space.lastIndex = start;
-  space.test(text);
-  return space.lastIndex;
+  return space.test(text) ? space.lastIndex : start;
 }
 
 function swapOperator(node: SyntaxNode, text: string): Bug | undefined {
