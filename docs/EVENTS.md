@@ -8,6 +8,7 @@ The contract between the crew, which writes events, and the report and the audit
 | `restart` | crew | `boot`, `cause` (`crash` or `drill`), `step`, `number`, `of` when a job was running |
 | `drill` | crew | `boot`: the planned kill, logged by the watchman just before it happens |
 | `survey-started` | burglar | `files`, `waysIn`, `alreadyKnown` |
+| `break-in` | burglar | `key`, `original`, `replacement`: a planted bug that the tests missed |
 | `survey-finished` | burglar | `planted`, `caught`, `gotAway`, `timedOut`, `ms` |
 | `plan` | scout | `jobs`, `source` (`model` or `fallback`) |
 | `job-started` | crew | `jobKind` (`wire` or `renovate`), `title`, `file`, `function`, `holes` (a list of break-in keys), `issue` when there is one |
@@ -20,6 +21,7 @@ The contract between the crew, which writes events, and the report and the audit
 | `harmless` | locksmith | `key`, `reason`: Tirion says this bug changes nothing, and a human should confirm |
 | `pull-request` | inspector | `number`, `url`, `branch`, `head` |
 | `gate` | inspector | `number`, `head`, `status` (`passed`, `failed`, `none`), `conditions`, `issues` |
+| `checks` | inspector | `number`, `head`, `status` (`passed`, `failed`, `none`), `checks`: GitHub's own test runs |
 | `merged` | inspector | `number`, `head`, `commit` |
 | `job-finished` | crew | `outcome` (`merged`, `needs-human`, `harmless`), `reason` |
 | `wait` | crew | `why` (`quota` or `connection`), `ms` |

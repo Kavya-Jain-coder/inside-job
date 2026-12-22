@@ -36,7 +36,7 @@ The **Scout** plans the night: it reads SonarQube's open issues and the Burglar'
 1. A diff outside the role's allowed paths is thrown away.
 2. A new test must be green on the real code and red on the planted bug.
 3. A renovation must keep the whole suite green, and every bug that was caught before must still be caught.
-4. Nothing reaches the target's default branch except a pull request whose SonarQube gate passed.
+4. Nothing reaches the target's default branch except a pull request whose SonarQube gate passed, that adds no SonarQube issue, and whose tests passed on GitHub's machines too. GitHub is set to refuse the merge otherwise, so the crew could not get around this even with a bug.
 5. Three tries per job, then it goes to the human with the reason. Three failed jobs in a row stop the shift.
 6. The model writes prose, never numbers. Every number in the report comes from the ledger.
 
