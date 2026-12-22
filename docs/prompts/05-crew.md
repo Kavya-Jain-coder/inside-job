@@ -12,6 +12,7 @@ One Omega workflow per job, one step per role:
 - `case` confirms every hole with `confirm` on the current code. When the file changed since the survey, `findAgain` finds the bug again; a hole that cannot be found again is dropped and logged.
 - The task for Tirion names the versions of Node that the target supports, from `engines` in its `package.json`, because a test or a fix that only runs on a new version breaks the target for its users.
 - Each step first checks whether its effect already exists. A step that was interrupted runs again without harm.
+- The merge rule lives in one place: `mergeWhenPassed` in `src/inspector/github.ts` also takes the result of `waitForChecks`, and refuses unless the gate passed, it lists no issue, and the checks passed, all for the same commit.
 - `prove` runs the target's full check (`INSIDE_JOB_CHECK_COMMAND`) once on the real code, then plants each bug with the fast test command. After a pass it posts a commit status named `inside-job/proof` on the pushed commit, such as `6 of 6 planted bugs caught`, so anyone who opens the pull request sees it next to SonarQube's.
 - Pull requests are written for a reviewer in a hurry. The title says what changed, such as `Catch 5 bugs the tests missed in parse() near line 1208`. The body has one table: the planted bug, what the tests said before, and the test that catches it now. Bugs that Tirion called harmless are listed below it with the reason. Credit Tirion for the tests, and name no other AI tool.
 - Commit messages are one imperative line without trailers.
