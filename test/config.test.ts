@@ -14,6 +14,7 @@ test('an empty environment gives the defaults', () => {
   assert.equal(config.nightDir, resolve('.night'));
   assert.equal(config.hours, 8);
   assert.equal(config.model, 'tirion/ask');
+  assert.deepEqual(config.coder, { profile: undefined, model: undefined, effort: undefined });
   assert.equal(config.gateWaitMinutes, 15);
   assert.equal(config.sonar.hostUrl, 'https://sonarcloud.io');
   assert.equal(config.sonar.token, undefined);
@@ -39,10 +40,32 @@ test('a stop time replaces the default length of the shift', () => {
   assert.equal(config.hours, undefined);
 });
 
+test('the full check is the test command unless it is set', () => {
+  const env = { INSIDE_JOB_TEST_COMMAND: 'npx mocha' };
+  assert.deepEqual(loadConfig([], {}).checkCommand, ['npm', 'test']);
+  assert.deepEqual(loadConfig([], env).checkCommand, ['npx', 'mocha']);
+  const config = loadConfig([], { ...env, INSIDE_JOB_CHECK_COMMAND: 'npm run check' });
+  assert.deepEqual(config.checkCommand, ['npm', 'run', 'check']);
+  assert.deepEqual(config.testCommand, ['npx', 'mocha']);
+});
+
+test('who does the work can be set by variable or flag', () => {
+  const config = loadConfig(['--coder-effort', 'xhigh'], {
+    INSIDE_JOB_CODER_PROFILE: 'claude-plan',
+    INSIDE_JOB_CODER_MODEL: '@cf/vendor/model-1.5:free',
+    INSIDE_JOB_CODER_EFFORT: 'low',
+  });
+  assert.deepEqual(config.coder, { profile: 'claude-plan', model: '@cf/vendor/model-1.5:free', effort: 'xhigh' });
+});
+
 const INVALID: ReadonlyArray<readonly [variable: string, values: readonly string[], accepts: RegExp]> = [
   ['INSIDE_JOB_TARGET', ['/no/such/directory'], /existing directory/],
   ['INSIDE_JOB_FILES', ['../secret.js', '/etc/hosts', 'a.js,,b.js'], /inside the target/],
   ['INSIDE_JOB_TEST_COMMAND', ['npm test && true', 'sh -c "x"'], /without quotes/],
+  ['INSIDE_JOB_CHECK_COMMAND', ['npm test && true'], /without quotes/],
+  ['INSIDE_JOB_CODER_PROFILE', ['two words', '--full'], /provider profile/],
+  ['INSIDE_JOB_CODER_MODEL', ['two words', '--full'], /id of a model/],
+  ['INSIDE_JOB_CODER_EFFORT', ['very high', '-1'], /reasoning effort/],
   ['INSIDE_JOB_HOURS', ['soon', '0', '-1', '25', '1e1', 'Infinity'], /up to 24/],
   ['INSIDE_JOB_UNTIL', ['6:30', '24:00', '12:60'], /HH:MM/],
   ['INSIDE_JOB_MODEL', ['gpt', ':model'], /vendor:model/],
@@ -89,7 +112,7 @@ test('the token is readable but never printed, serialised or named in an error',
 
 test('the config is frozen all the way down', () => {
   const config = loadConfig(['--files', 'a.js'], {});
-  for (const part of [config, config.files, config.testCommand, config.sonar]) assert.ok(Object.isFrozen(part));
+  for (const part of [config, config.files, config.testCommand, config.checkCommand, config.coder, config.sonar]) assert.ok(Object.isFrozen(part));
 });
 
 test('.env.example lists every variable, each after a one-line comment', () => {
