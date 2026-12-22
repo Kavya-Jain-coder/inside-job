@@ -281,6 +281,19 @@ export async function alarmFile(workbench: Workbench, name: string): Promise<str
   }
 }
 
+/**
+ * The crew's alarm file that a failed test run names, or undefined when it names none. Some runners list every file
+ * they run, so only a place inside the file counts, such as `test/alarm.parse.scan.js:12`.
+ */
+export async function alarmThatFailed(workbench: Workbench, output: string): Promise<string | undefined> {
+  const isNamed = (file: string): boolean => output.split(`${file}:`).slice(1).some((rest) => /^\d/.test(rest));
+  const files = await filesAtBase(workbench);
+  for (const file of files.filter((path) => posix.basename(path).startsWith('alarm.') && isNamed(path))) {
+    if (linesOf(await textAtBase(workbench, file))[0] === ALARM_COMMENT) return file;
+  }
+  return undefined;
+}
+
 /** Makes sure that the alarm file is there and begins with the crew's comment. Doing it twice changes nothing. */
 export function startAlarmFile(workbench: Workbench, file: string): void {
   const path = join(workbench.path, file);

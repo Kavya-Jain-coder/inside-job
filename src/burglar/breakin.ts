@@ -100,7 +100,16 @@ export type ConfirmOptions = Readonly<{
   signal?: AbortSignal | undefined;
 }>;
 
-export type Confirmation = Readonly<{ key: string; verdict: Verdict; durationMs: number }>;
+export type Confirmation = Readonly<{
+  key: string;
+  verdict: Verdict;
+  durationMs: number;
+  /** The end of what the tests printed with the bug in place. It can name the test that caught it. */
+  output: string;
+}>;
+
+/** What came of one planted bug. */
+type Trial = Omit<Confirmation, 'key'>;
 
 /** The Burglar cannot start or go on, for a reason the user can act on. */
 export class SurveyError extends Error {
@@ -224,7 +233,7 @@ export async function breakIn(
   copy: ScratchCopy,
   wayIn: WayIn,
   options: BreakInOptions,
-): Promise<{ verdict: Verdict; durationMs: number }> {
+): Promise<Trial> {
   const path = realpathSync(join(copy.directory, wayIn.file));
   if (!isInside(realpathSync(copy.directory), path)) {
     throw new SurveyError(`${wayIn.file} is a link that leaves the target, so no bug is planted in it.`);
@@ -237,8 +246,8 @@ export async function breakIn(
   const limitMs = Math.max(SHORTEST_LIMIT_MS, 4 * options.baselineMs);
   try {
     writeFileSync(path, text.slice(0, wayIn.start) + wayIn.replacement + text.slice(wayIn.end));
-    const { ending, durationMs } = await runTests(copy, options.testCommand, limitMs, options.signal);
-    return { verdict: VERDICTS[ending], durationMs };
+    const { ending, durationMs, output } = await runTests(copy, options.testCommand, limitMs, options.signal);
+    return { verdict: VERDICTS[ending], durationMs, output };
   } finally {
     writeFileSync(path, before);
   }
@@ -254,7 +263,7 @@ async function breakInFairly(
   copy: ScratchCopy,
   wayIn: WayIn,
   options: BreakInOptions,
-): Promise<{ verdict: Verdict; durationMs: number; baselineMs: number }> {
+): Promise<Trial & Readonly<{ baselineMs: number }>> {
   const { testCommand, baselineMs, signal } = options;
   const result = await breakIn(copy, wayIn, options);
   if (result.verdict !== 'timed-out') return { ...result, baselineMs };
@@ -277,9 +286,9 @@ export async function confirm(
   let { durationMs: baselineMs } = await measureBaseline([copy], options.testCommand, options.signal);
   const confirmations: Confirmation[] = [];
   for (const wayIn of waysIn) {
-    const result = await breakInFairly(copy, wayIn, { ...options, baselineMs });
-    baselineMs = result.baselineMs;
-    confirmations.push({ key: wayIn.key, verdict: result.verdict, durationMs: result.durationMs });
+    const { baselineMs: next, ...trial } = await breakInFairly(copy, wayIn, { ...options, baselineMs });
+    baselineMs = next;
+    confirmations.push({ key: wayIn.key, ...trial });
   }
   return confirmations;
 }

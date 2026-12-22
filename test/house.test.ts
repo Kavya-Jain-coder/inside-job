@@ -8,6 +8,7 @@ import {
   ALARM_COMMENT,
   House,
   alarmFile,
+  alarmThatFailed,
   changes,
   commit,
   enforce,
@@ -395,6 +396,15 @@ test('an alarm without a usable name or place is refused', async (t) => {
     await assert.rejects(alarmFile(workbench, name), /cannot be the name/);
   }
   await assert.rejects(alarmFile(workbenchWith(t, { 'lib/a.js': '\n' }), 'alarm'), /no test files/);
+});
+
+test('the alarm file that failed is known by a place in it, and only when the crew wrote it', async (t) => {
+  const files = { 'test/alarm.add.js': `${ALARM_COMMENT}\n`, 'test/alarm.old.js': '// Not from the crew.\n' };
+  const workbench = workbenchWith(t, files);
+  const failed = (output: string): Promise<string | undefined> => alarmThatFailed(workbench, output);
+  assert.equal(await failed('at Context.<anonymous> (/night/copy-1/test/alarm.add.js:12:3)'), 'test/alarm.add.js');
+  assert.equal(await failed('PASS test/alarm.add.js\nat test/add.test.js:3:1'), undefined);
+  assert.equal(await failed('at test/alarm.old.js:1:1'), undefined);
 });
 
 test('the supported versions of Node come from the branch point', async (t) => {
