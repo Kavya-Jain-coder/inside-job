@@ -135,11 +135,16 @@ export function hashTestSuite(target: string, testCommand: readonly string[]): s
   const files = filesBelow(target, '').filter(
     (file) => TEST_DIRECTORY.test(file) || TEST_FILE.test(file) || SUITE_SETTINGS.test(file),
   );
-  for (const file of files.toSorted()) {
+  for (const file of files.toSorted(byCodeUnits)) {
     const contents = createHash('sha256').update(readFileSync(join(target, file))).digest('hex');
     hash.update(JSON.stringify([file, contents]));
   }
   return hash.digest('hex');
+}
+
+/** Not `localeCompare`: its order depends on the language of the computer, and the hash must not. */
+function byCodeUnits(a: string, b: string): number {
+  return Number(a > b) - Number(a < b);
 }
 
 function filesBelow(root: string, directory: string): string[] {
