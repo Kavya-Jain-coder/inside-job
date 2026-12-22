@@ -1,7 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import {
-  LEFT_OUT,
   SurveyError,
   closeScratchCopies,
   defaultCopyCount,
@@ -10,6 +9,7 @@ import {
   survey,
 } from './burglar/breakin.ts';
 import { findWaysIn } from './burglar/mutate.ts';
+import { sayChange } from './burglar/words.ts';
 import { ConfigError, loadConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { runCrew } from './crew/shift.ts';
@@ -71,10 +71,8 @@ function readSource(target: string, file: string): string {
 }
 
 function describeHole(hole: BreakIn): string {
-  const [before, after] = [hole.original, hole.replacement].map((code) => code.replaceAll(/\s+/g, ' '));
   const place = hole.function === null ? '' : ` in ${hole.function}`;
-  const change = hole.replacement === LEFT_OUT ? 'was left out' : `became ${after}`;
-  return `missed ${hole.file}:${hole.line}${place}: ${before} ${change}`;
+  return `missed ${hole.file}:${hole.line}${place}: ${sayChange(hole, (code) => code.replaceAll(/\s+/g, ' '))}`;
 }
 
 function usage(): string {
