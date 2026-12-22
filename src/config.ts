@@ -38,6 +38,10 @@ export type Config = Readonly<{
   drillAt: string | undefined;
   model: string;
   coder: CoderConfig;
+  /** A stronger model for the second opinion on harmless bugs. Undefined asks the usual one again. */
+  secondModel: string | undefined;
+  /** The most holes that one job gets. */
+  holesPerJob: number;
   /** The only GitHub repository the crew may touch, as owner/name. */
   repo: string | undefined;
   gateWaitMinutes: number;
@@ -126,6 +130,16 @@ const SETTINGS = {
     flag: 'coder-effort',
     accepts: 'a reasoning effort as one word, such as low, medium, high or max',
   },
+  secondModel: {
+    variable: 'INSIDE_JOB_SECOND_MODEL',
+    flag: 'second-model',
+    accepts: 'the id of a model, without spaces and not starting with a hyphen',
+  },
+  holesPerJob: {
+    variable: 'INSIDE_JOB_HOLES_PER_JOB',
+    flag: 'holes-per-job',
+    accepts: 'a whole number from 1 to 10',
+  },
   repo: {
     variable: 'INSIDE_JOB_REPO',
     flag: 'repo',
@@ -154,6 +168,7 @@ const SETTINGS = {
 export const CONFIG_VARIABLES: readonly string[] = Object.values(SETTINGS).map((setting) => setting.variable);
 
 const DEFAULT_HOURS = 8;
+const DEFAULT_HOLES_PER_JOB = 4;
 
 /**
  * Reads the flags after the command name, then the environment. A flag wins
@@ -171,6 +186,8 @@ export function loadConfig(args: readonly string[], env: Environment): Config {
     return value;
   }
 
+  // It becomes an argument of its own, so a leading hyphen would be read as a flag.
+  const modelId = matching(/^[^\s-]\S*$/);
   const clockTime = matching(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
   const until = read(SETTINGS.until, clockTime);
   const hours = read(SETTINGS.hours, numberUpTo(24));
@@ -189,10 +206,11 @@ export function loadConfig(args: readonly string[], env: Environment): Config {
     model: read(SETTINGS.model, matching(/^(?:tirion\/ask|[\w.-]+:\S+)$/)) ?? 'tirion/ask',
     coder: Object.freeze({
       profile: read(SETTINGS.coderProfile, matching(/^[A-Za-z\d][\w.-]*$/)),
-      // They become arguments of their own, so a leading hyphen would be read as a flag.
-      model: read(SETTINGS.coderModel, matching(/^[^\s-]\S*$/)),
+      model: read(SETTINGS.coderModel, modelId),
       effort: read(SETTINGS.coderEffort, matching(/^[A-Za-z\d][\w.-]*$/)),
     }),
+    secondModel: read(SETTINGS.secondModel, modelId),
+    holesPerJob: Number(read(SETTINGS.holesPerJob, matching(/^(?:[1-9]|10)$/)) ?? DEFAULT_HOLES_PER_JOB),
     repo: read(SETTINGS.repo, matching(/^[A-Za-z\d][A-Za-z\d-]*\/(?!\.{1,2}$)[\w.-]+$/)),
     gateWaitMinutes: read(SETTINGS.gateWaitMinutes, numberUpTo(120)) ?? 15,
     sonar: sonarConfig(

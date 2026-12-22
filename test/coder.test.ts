@@ -119,6 +119,13 @@ test('who does the work is passed on, and what is unset is left to Tirion', asyn
   assert.deepEqual(await flags({ ...worker, profile: undefined, effort: undefined }), ['--build-base-model', 'model-1']);
 });
 
+test('one task can go to another model, and the rest stays as it is', async (t) => {
+  const { coder, workbench, seen } = hire(t, {}, { worker: { profile: 'claude-plan', model: 'model-1', effort: undefined } });
+  await coder.work({ workbench, role: 'locksmith', task: 'Doubt it.', model: 'model-2' });
+  const { args } = seen();
+  assert.deepEqual(args.slice(args.indexOf('--result-file') + 2), ['--build-provider-profile', 'claude-plan', '--build-base-model', 'model-2']);
+});
+
 test('the worker cannot see a secret in the environment of the crew', async (t) => {
   const secrets = { SONAR_TOKEN: 'stand-in-secret', GH_TOKEN: 'stand-in-secret', USER: 'night-crew' };
   const before = Object.keys(secrets).map((name) => [name, process.env[name]] as const);
