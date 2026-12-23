@@ -112,6 +112,10 @@ export type Script = Readonly<{
   holdsGate?: true;
   /** SonarQube has not analysed the newest commit of the default branch yet. */
   holdsBranch?: true;
+  /** How many approvals the default branch wants, by classic protection and by a ruleset. */
+  approvals?: Readonly<{ classic?: number; ruleset?: number }>;
+  /** What SonarQube and GitHub say about the pull request of the night. `holdsGate`: SonarQube has not analysed it yet. */
+  night?: Verdict & Readonly<{ holdsGate?: true }>;
   /** Until this time, in milliseconds since 1970, GitHub is slow to open a pull request. */
   createsAfter?: number;
 }>;
@@ -203,6 +207,7 @@ export type Pull = {
   number: number;
   url: string;
   branch: string;
+  baseRefName: string;
   title: string;
   body: string;
   state: 'OPEN' | 'CLOSED' | 'MERGED';
@@ -238,6 +243,8 @@ export type Town = Readonly<{
   setGitHub(changes: Partial<GitHubState>): void;
   setScript(script: Script): void;
   launches(): Launch[];
+  /** What a human does with a pull request into the default branch, in GitHub's own window. */
+  decide(number: number, state: 'MERGED' | 'CLOSED'): void;
   /** The text of a file on the default branch of the town's GitHub. */
   merged(file: string): string;
 }>;
@@ -283,6 +290,13 @@ export async function buildTown(t: TestContext, script: Script = {}, plan: TownP
     setGitHub: (changes) => replaceFile(stateFile, JSON.stringify({ ...readState(), ...changes })),
     setScript,
     launches: () => (existsSync(launchesFile) ? readLines(launchesFile) : []),
+    decide: (number, state) => {
+      const { pulls } = readState();
+      const pull = pulls.find((candidate) => candidate.number === number);
+      if (pull === undefined) throw new Error(`The town has no pull request ${number}.`);
+      Object.assign(pull, { state, mergeCommit: state === 'MERGED' ? { oid: mergeIntoMain(paths.remote, pull.branch) } : null });
+      replaceFile(stateFile, JSON.stringify({ ...readState(), pulls }));
+    },
     merged: (file) => git(paths.remote, 'show', `main:${file}`),
   };
 }
@@ -329,6 +343,13 @@ function buildTarget(target: string, remote: string, { tested = false, more = fa
   git(target, 'commit', '--quiet', '--message=Start');
   git(target, 'clone', '--quiet', '--bare', target, remote);
   git(target, 'remote', 'add', 'origin', remote);
+}
+
+function mergeIntoMain(remote: string, branch: string): string {
+  const tree = git(remote, 'merge-tree', '--write-tree', 'main', branch);
+  const commit = git(remote, 'commit-tree', tree, '-p', 'main', '-p', branch, '-m', `Merge ${branch} by hand`);
+  git(remote, 'update-ref', 'refs/heads/main', commit);
+  return commit;
 }
 
 export function git(directory: string, ...args: string[]): string {
