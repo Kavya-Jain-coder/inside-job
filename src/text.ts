@@ -5,6 +5,14 @@ export function withoutEnding(text: string, ending: RegExp): string {
   return text.slice(0, end);
 }
 
+/** Code in Markdown. The fence must be longer than any run of backticks inside. */
+export function codeSpan(code: string): string {
+  const longest = Math.max(0, ...(code.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = '`'.repeat(longest + 1);
+  const space = longest === 0 ? '' : ' ';
+  return `${fence}${space}${code}${space}${fence}`;
+}
+
 /** A short form of a name for files, branches and ids: words joined by single hyphens. It can be empty. */
 export function inSlug(name: string): string {
   // After the first step no two hyphens stand side by side, so there is at most one at each end.

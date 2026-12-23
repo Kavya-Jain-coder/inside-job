@@ -38,6 +38,8 @@ export type WorkerResult = Readonly<{
   verdicts: readonly BugVerdict[];
   /** Why the Renovator says it cannot fix the issue. Only a finished run has one, and only the crew can tell whether it counts. */
   refusal: string | undefined;
+  /** What else Tirion says is wrong in the project's own code, also from a run that did not finish. */
+  noticed: readonly Remark[];
   /** Why the run did not finish. Undefined when it did. */
   reason: string | undefined;
 }>;
@@ -52,13 +54,25 @@ export type BugVerdict = Readonly<{
   harmless: string | null;
 }>;
 
+/**
+ * A problem in the project's own code that is not part of the job. Nobody has confirmed it, and it can be a security
+ * hole, so it must never reach a pull request, a comment or a commit.
+ */
+export type Remark = Readonly<{
+  what: string;
+  file: string | null;
+  function: string | null;
+  /** The shortest code that shows it. */
+  code: string | null;
+}>;
+
 export type WorkOrder = Readonly<{
   workbench: Workbench;
   role: WorkerRole;
   task: string;
   /** Another model than the usual one, for this task only. */
   model?: string;
-  /** Writes one line in the night's log, in plain words. `hung` marks one about a Tirion that hung. */
+  /** Writes one line in the night's log, in plain words. `hung` marks one about a command that did not end in time. */
   note: (line: string, kind?: 'hung') => void;
   /** How long the target's full check took the last time, when it is known. Tirion may run it too. */
   checkMs?: number | undefined;
@@ -75,7 +89,7 @@ export type CoderOptions = Readonly<{
   maxModelRequests?: number;
   /** How long to wait before asking again for a session that another process still holds. */
   busyWaitMs?: number;
-  /** Tirion hangs when it does nothing but wait for a command for this long, or for three full checks. */
+  /** The crew ends a run that does nothing but wait for one command for this long, or for three full checks. */
   silenceMs?: number;
   /** How long a Tirion that a former crew left behind may go on before it is ended. */
   leftoverMs?: number;
@@ -140,19 +154,23 @@ export class Coder {
   }
 
   /**
-   * Gives Tirion a task. The same job and role always reopen the same session. A Tirion that hangs is ended,
-   * and its session is opened once more to go on. A second hang counts as stopped short.
+   * Gives Tirion a task. The same job and role always reopen the same session. A run that waits too long for one
+   * command is ended, and its session is opened once more to go on. A second such wait counts as stopped short.
    */
   async work(order: WorkOrder): Promise<WorkerResult> {
     const first = await this.#openSession(order);
     if (!first.hung || order.signal?.aborted === true) return first.result;
     const silence = inWords(this.#patienceMs(order));
-    order.note(`Tirion hung: nothing but waiting for ${silence}. Its run was ended, and the same session goes on with the task`, 'hung');
+    order.note(`Tirion waited ${silence} for one command, so the crew ended it. The same session goes on with the task`, 'hung');
     const { result, hung } = await this.#openSession({ ...order, task: afterHang(order.task) });
-    const durationMs = first.result.durationMs + result.durationMs;
-    if (!hung) return { ...result, durationMs };
-    order.note(`Tirion hung again on the same try, after another ${silence} of waiting. Its run was ended, and the try counts as stopped short`, 'hung');
-    return { ...result, durationMs, outcome: 'stopped-short', reason: 'Tirion hung twice while it waited for a command.' };
+    const both = {
+      ...result,
+      durationMs: first.result.durationMs + result.durationMs,
+      noticed: [...first.result.noticed, ...result.noticed],
+    };
+    if (!hung) return both;
+    order.note(`Tirion waited ${silence} for one command again on the same try, so the crew ended it. The try counts as stopped short`, 'hung');
+    return { ...both, outcome: 'stopped-short', reason: `Twice on this try, Tirion waited ${silence} for one command, and the crew ended it.` };
   }
 
   /** Runs Tirion once nobody else holds the session: a killed crew can have left a Tirion that still does. */
@@ -329,8 +347,11 @@ function isProgress(line: string): boolean {
 
 function afterHang(task: string): string {
   return [
-    'Your last command hung. The crew ended it, together with everything else that run had started. Your changes to',
-    'the files are still there. Look at what is done already, and go on with the task from there.',
+    'Your last command did not end in time. The crew ended it, together with everything else that run had started.',
+    'From now on, give every command a time limit of its own, so that it ends by itself.',
+    "If it was the project's own code that never returned, and not a script or a test of yours that was only slow, that",
+    'is worth a report in a `noticed` block, as the task describes it.',
+    'Your changes to the files are still there. Look at what is done already, and go on with the task from there.',
     'This is the task again, unchanged:',
     '',
     task,
@@ -460,6 +481,7 @@ function notStarted(sessionId: string, reason = 'The run ended without a result.
     answer: '',
     verdicts: [],
     refusal: undefined,
+    noticed: [],
     reason,
   };
   return { result, holder: undefined, hung: false };
@@ -483,6 +505,7 @@ function readAttempt(
     answer,
     verdicts: role === 'locksmith' ? verdictsIn(answer) : [],
     refusal: role === 'renovator' && outcome === 'done' ? refusalIn(answer) : undefined,
+    noticed: remarksIn(answer),
     reason: outcome === 'done' ? undefined : reasonOf(run, report),
   };
   return { result, holder: outcome === 'failed' ? holderIn(`${problem}\n${run.stderr}`) : undefined, hung: false };
@@ -530,6 +553,25 @@ function readVerdict(entry: unknown): BugVerdict[] {
   if (typeof bug !== 'number' || !Number.isInteger(bug) || bug < 1) return [];
   const words = (name: string): string | null => textOf(field(entry, name))?.trim() || null;
   return [{ bug, test: words('test'), harmless: field(entry, 'test') === null ? words('harmless') : null }];
+}
+
+/** Entries that cannot be read are left out. */
+function remarksIn(answer: string): Remark[] {
+  const blocks = answer.matchAll(/^[ \t]*```noticed[ \t]*\r?\n([\s\S]*?)^[ \t]*```/gim);
+  return [...blocks].flatMap(([, block = '']) => {
+    const entries = parseJson(block);
+    return Array.isArray(entries) ? entries.flatMap(readRemark) : [];
+  });
+}
+
+function readRemark(entry: unknown): Remark[] {
+  const words = (name: string): string | null => textOf(field(entry, name))?.trim() || null;
+  const what = words('what');
+  if (what === null) return [];
+  // The same place has to read the same in every job, because the paper tells of it once.
+  const file = words('file')?.replace(/^\.\//, '') ?? null;
+  const name = words('function')?.replace(/\(\)$/, '') || null;
+  return [{ what, file, function: name, code: words('code') }];
 }
 
 /** Undefined when Tirion wrote no result, or was killed while writing it. */
@@ -660,6 +702,8 @@ export function locksmithTask(holes: readonly Hole[], place: AlarmPlace): string
           'If your lines from that try are still in the file, you may change them, but no line of an earlier job.',
           '',
         ]),
+    ...NOTICED,
+    '',
     'End your answer with one JSON block like this one, with an entry for every bug and nothing after it:',
     '',
     '```json',
@@ -705,6 +749,8 @@ export function renovatorTask(issue: SonarIssue, evidence: RenovationEvidence): 
     dataBlock([`Name: ${evidence.function ?? '(none)'}`, 'Source:', evidence.source].join('\n')),
     '',
     ...(findings === undefined ? [] : ['An earlier try had this problem:', dataBlock(findings), '']),
+    ...NOTICED,
+    '',
     'Finish with a short summary of what you changed and why behaviour is the same.',
     '',
     ...REFUSAL,
@@ -742,7 +788,23 @@ const REFUSAL = [
   '{ "cannot": "in one or two sentences, what stands in the way, and what a human would have to decide" }',
   '```',
   '',
-  'When you did change something, leave the block out.',
+  'When you did change something, leave this block out.',
+];
+
+const NOTICED = [
+  "You may come across a real problem in the project's own code that is not part of your job, such as an input that",
+  'makes it crash, never return or give a wrong answer. Do not fix it, and do not write about it in any file, in the',
+  'name of a test, in a summary or in any other JSON block: those can become public, and it can be a security hole.',
+  'Report it, but only when you have seen it happen by running it. The bugs and the issue of this job never belong in',
+  'the report. It is a block of its own, marked `noticed`, before the last JSON block if there is one:',
+  '',
+  '```noticed',
+  '[',
+  '  { "what": "what is wrong, in one or two sentences", "file": "its path in the repository", "function": "its name, or null", "code": "the shortest code that shows it" }',
+  ']',
+  '```',
+  '',
+  'Leave that block out when there is nothing to report.',
 ];
 
 const HOUSE_RULES = [
