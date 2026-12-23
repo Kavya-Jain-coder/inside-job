@@ -49,6 +49,9 @@ const steps = {
   'repo view': () => JSON.stringify({ nameWithOwner: state.repo, viewerPermission: 'WRITE', defaultBranchRef: { name: 'main' } }),
   'pr list': () => JSON.stringify(state.pulls.filter((candidate) => candidate.state === 'OPEN' && candidate.branch === flag('head'))),
   'pr create': () => {
+    // GitHub is slow until that time.
+    const slowMs = (script.createsAfter ?? 0) - Date.now();
+    if (slowMs > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, slowMs);
     const number = state.pulls.length + 1;
     const url = 'https://github.com/' + state.repo + '/pull/' + number;
     state.pulls.push({ number, url, branch: flag('head'), baseRefName: flag('base'), title: flag('title'), body: flag('body'),
@@ -71,6 +74,10 @@ const steps = {
     const oid = git('commit-tree', tree, '-p', base, '-p', head, '-m', 'Merge ' + found.branch);
     git('update-ref', 'refs/heads/main', oid);
     Object.assign(found, { state: 'MERGED', head, mergeCommit: { oid } });
+    return '';
+  },
+  'pr comment': () => {
+    pull().comments.push({ body: flag('body') });
     return '';
   },
   'pr close': () => {
@@ -118,14 +125,23 @@ const verdictOn = (number) => {
 const newIssues = (count) => Array.from({ length: count }, (_, index) => ({
   key: 'new-' + index, rule: 'javascript:S1116', message: 'Remove this from the stand-in.', line: 1, file: 'test/alarm.rules.isSmall.js',
 }));
-const openIssues = () => (read('script.json').openIssues ?? []).filter(({ file = '${file}', until }) =>
-  until === undefined || !git('show', 'main:' + file).includes(until));
+const openIssues = () => (read('script.json').openIssues ?? []).filter(({ file = '${file}', since, until }) => {
+  const text = git('show', 'main:' + file);
+  return (since === undefined || text.includes(since)) && (until === undefined || !text.includes(until));
+});
 const routes = {
   '/api/issues/search': (pull) => {
     const issues = pull === null ? openIssues() : newIssues(verdictOn(pull).issues ?? 0);
     const listed = issues.map(({ file = '${file}', ...issue }) => ({ ...issue, severity: 'MINOR', component: '${project}:' + file }));
     return { paging: { total: listed.length }, issues: listed };
   },
+  '/api/project_branches/list': () => ({
+    branches: [
+      { name: 'old', isMain: false, commit: { sha: '0'.repeat(40) }, analysisDate: '2026-12-22T01:00:00+0000' },
+      { name: 'main', isMain: true, analysisDate: '2026-12-22T02:00:00+0000',
+        commit: { sha: git('rev-parse', read('script.json').holdsBranch ? 'main~1' : 'main') } },
+    ],
+  }),
   '/api/project_pull_requests/list': () => ({
     pullRequests: read('script.json').holdsGate ? [] : read('github.json').pulls.map((pull) => ({ key: String(pull.number), commit: { sha: headOf(pull) } })),
   }),

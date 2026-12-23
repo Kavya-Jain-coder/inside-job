@@ -91,6 +91,8 @@ export type OpenIssue = Readonly<{
   message: string;
   line: number;
   file?: string;
+  /** The issue is there once its file has this text on the default branch. */
+  since?: string;
   /** The issue is solved once its file has this text on the default branch. */
   until?: string;
 }>;
@@ -108,6 +110,10 @@ export type Script = Readonly<{
   loses?: Readonly<{ pull: number; file: string }>;
   /** SonarQube has not analysed any pull request yet. */
   holdsGate?: true;
+  /** SonarQube has not analysed the newest commit of the default branch yet. */
+  holdsBranch?: true;
+  /** Until this time, in milliseconds since 1970, GitHub is slow to open a pull request. */
+  createsAfter?: number;
 }>;
 
 const STAND_IN_TIRION = `#!${process.execPath}
