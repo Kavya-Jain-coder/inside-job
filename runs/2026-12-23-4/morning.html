@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>The Morning After: 2 SonarQube fixes merged in picomatch on a night that fitted no alarm</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper: #f7f2e6;
+  --ink: #1d1a16;
+  --soft: #5f574a;
+  --rule: #b9ae98;
+  --band: #e4dac3;
+  --red: #8f1d1d;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #191713; --ink: #ebe4d4; --soft: #b0a693; --rule: #574f42; --band: #3a3429; --red: #e0776c; }
+}
+* { box-sizing: border-box; }
+body {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 1.25rem 1.25rem 2rem;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1.0625rem/1.5 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+  overflow-wrap: break-word;
+}
+h1, h2, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; }
+h1, h2 { font-weight: 700; line-height: 1.1; text-wrap: balance; }
+a { color: inherit; text-underline-offset: 0.15em; white-space: nowrap; }
+code { font: 0.88em ui-monospace, Menlo, Consolas, monospace; }
+.sample { margin-bottom: 1rem; padding: 0.4rem; border: 1px solid var(--ink); text-align: center; font-weight: 700; }
+h1 {
+  padding-bottom: 0.75rem;
+  text-align: center;
+  font-family: "Bodoni 72", Didot, "Bodoni MT", "Iowan Old Style", Georgia, serif;
+  font-size: clamp(2.5rem, 10vw, 6.25rem);
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+.dateline {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 1.5rem;
+  padding: 0.35rem 0;
+  border-top: 3px double var(--ink);
+  border-bottom: 1px solid var(--ink);
+  font-size: 0.9rem;
+  list-style: none;
+}
+.front { display: grid; margin-bottom: 1.5rem; }
+.lead { padding: 1.25rem 0; }
+.lead h2 { font-size: clamp(1.9rem, 5.2vw, 3.4rem); }
+.lead > p { max-width: 38em; margin-top: 0.75rem; font-size: 1.15rem; }
+.numbers { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 1.25rem; }
+.numbers > div { display: flex; flex-direction: column; padding: 0 0.75rem; border-left: 1px solid var(--rule); }
+.numbers > div:first-child { padding-left: 0; border-left: 0; }
+.numbers dt { order: 2; color: var(--soft); font-size: 0.95rem; line-height: 1.25; }
+.numbers dd { font-size: clamp(2.5rem, 8vw, 4.5rem); font-variant-numeric: lining-nums; line-height: 1; }
+.numbers dd.unknown { padding-bottom: 0.5rem; font-size: 0.95rem; line-height: 1.35; }
+.lead > .later { font-size: 0.95rem; color: var(--soft); }
+.needs-you { padding: 1.25rem 0 1.4rem; border-top: 3px solid var(--red); }
+.needs-you h2, .needs-you a, .needs-you li::marker { color: var(--red); }
+.needs-you h2 { font-size: 1.6rem; }
+.needs-you ol { padding-left: 1.2em; }
+.needs-you li, .needs-you p { margin-top: 0.6rem; }
+section { padding: 0.9rem 0 1.4rem; border-top: 1px solid var(--ink); }
+section > h2 { margin-bottom: 0.5rem; font-size: 1.35rem; }
+section p + p { margin-top: 0.5rem; }
+.columns { columns: 19rem; column-gap: 2.5rem; column-rule: 1px solid var(--rule); list-style: none; }
+.columns li { margin-bottom: 0.8rem; break-inside: avoid; }
+figure { padding: 0.25rem 1.1rem 0; }
+.strip { display: block; overflow: visible; }
+.strip text { fill: var(--ink); font-size: 12px; }
+.strip .late { text-anchor: end; }
+.strip .hour { fill: var(--soft); text-anchor: middle; }
+.strip .axis, .strip .mark { stroke: var(--ink); }
+.strip .mark { stroke-dasharray: 3 2; }
+.strip rect { stroke: var(--paper); }
+.strip.crowded rect { stroke-width: 0.5px; }
+.strip .merged { fill: var(--ink); }
+.strip .needs-human { fill: var(--red); }
+.strip .harmless { fill: var(--soft); }
+.strip .caught { fill: var(--rule); }
+.strip .moot { fill: var(--paper); stroke: var(--soft); stroke-dasharray: 3 2; }
+.strip .unfinished, .strip.crowded .unfinished { fill: var(--paper); stroke: var(--ink); stroke-width: 1px; }
+.strip .wait { fill: var(--band); }
+figcaption { margin-top: 0.5rem; color: var(--soft); font-size: 0.9rem; }
+.key { display: inline-block; margin-right: 1.25rem; }
+.swatch { display: inline-block; width: 1.1em; height: 0.8em; margin-right: 0.4em; border: 1px solid transparent; }
+.swatch.merged { background: var(--ink); }
+.swatch.needs-human { height: 0.45em; background: var(--red); }
+.swatch.harmless { background: var(--soft); }
+.swatch.caught { background: var(--rule); }
+.swatch.moot { border: 1px dashed var(--soft); }
+.swatch.unfinished { border-color: var(--ink); }
+.swatch.wait { background: var(--band); }
+.more { margin-top: 0.6rem; }
+.more-needs-you ol { padding-left: 1.6em; }
+.more-needs-you li { margin-top: 0.5rem; }
+summary { cursor: pointer; }
+details h3 { margin: 0.9rem 0 0.2rem; font-size: 1rem; break-after: avoid; }
+details ul { padding-left: 1.2em; }
+.back { display: grid; }
+table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+th, td { padding: 0.2rem 0; border-bottom: 1px solid var(--rule); font-weight: 400; text-align: left; vertical-align: top; }
+td { padding-left: 1rem; text-align: right; }
+footer { padding-top: 0.6rem; border-top: 3px double var(--ink); font-size: 0.9rem; }
+@media (min-width: 52rem) {
+  /* Needs you is the tallest part after a busy night, so the strip fills the space under the lead. */
+  .front { grid-template: auto 1fr / minmax(0, 2fr) minmax(0, 1fr); }
+  .needs-you { grid-area: 1 / 2 / span 2; }
+  .glance { margin-right: 2rem; }
+  .lead { padding-right: 2rem; }
+  .needs-you { margin-top: 1.25rem; padding: 0.6rem 0 0 1.5rem; border-top: 0; border-left: 3px solid var(--red); }
+  .back { grid-template-columns: repeat(3, 1fr); }
+  .back section { padding-right: 1.5rem; padding-left: 1.5rem; border-left: 1px solid var(--rule); }
+  .back section:first-child { padding-left: 0; border-left: 0; }
+  .back section:last-child { padding-right: 0; }
+}
+@media print {
+  :root { color-scheme: light; --paper: #fff; --ink: #000; --soft: #444; --rule: #999; --band: #ddd; --red: #8f1d1d; }
+  @page { margin: 14mm; }
+  body { max-width: none; padding: 0; font-size: 10pt; }
+  .swatch { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  h2 { break-after: avoid; }
+  figure, table { break-inside: avoid; }
+  /* Paper cannot be unfolded. */
+  details::details-content { display: block; height: auto; content-visibility: visible; }
+}
+</style>
+</head>
+<body>
+<header>
+<h1>The Morning After</h1>
+<ul class="dateline">
+<li>Wednesday 23 December 2026</li>
+<li>No. 4</li>
+<li>The crew worked alone for 29 min</li>
+<li>Price: one coffee</li>
+</ul>
+</header>
+<main>
+<div class="front">
+<article class="lead">
+<h2>2 SonarQube fixes merged in picomatch on a night that fitted no alarm</h2>
+<p>The renovator had the busy shift at Kavya-Jain-coder/picomatch on Wednesday 23 December 2026: 2 SonarQube fixes were merged. Open issues stood at 34 when the night began and 31 when it ended. The crew worked alone for 29 min, with 2254 tests passing at the start. The burglar planted 1943 bugs, and the tests caught 1900 of them.</p>
+<dl class="numbers">
+<div><dt>Bugs planted</dt><dd>1,943</dd></div>
+<div><dt>Missed before the night</dt><dd>43</dd></div>
+<div><dt>Missed now</dt><dd>43</dd></div>
+</dl>
+<p class="later">“Missed now” comes from the last look at every file, which ended at 17:40.</p>
+<p class="later">The story so far, after 6 nights: 457 bugs no longer get past the tests, 9 SonarQube fixes are in, and 155 pull requests are merged.</p>
+</article>
+<section class="needs-you" aria-labelledby="needs-you">
+<h2 id="needs-you">Needs you</h2>
+<ol>
+<li><strong>Fix parse(): Refactor this function to reduce its Cognitive Complexity from 380 to the 15 allowed</strong> The complexity of parse() is 380. Above 60 the crew only adds tests, so its SonarQube issues are yours. No pull request was opened.</li>
+<li><strong>Check 42 bugs that Tirion calls harmless</strong> It says they change nothing, and only a human can confirm that. Asked for a second opinion, it called 26 of them harmless again. 28 of them are known from earlier nights. <a href="#harmless">The list is below</a>.</li>
+<li><strong>Fix scan(): Refactor this function to reduce its Cognitive Complexity from 208 to the 15 allowed</strong> Waiting since Wednesday 23 December 2026. The complexity of scan() is 208. Above 60 the crew only adds tests, so its SonarQube issues are yours. No pull request was opened.</li>
+</ol>
+</section>
+<section class="glance" aria-labelledby="glance">
+<h2 id="glance">The night at a glance</h2>
+<figure>
+<svg class="strip" width="100%" height="84" role="img" aria-labelledby="strip-title strip-words">
+<title id="strip-title">The night from 17:16 to 17:46</title>
+<desc id="strip-words">10 jobs ran: 2 merged, 1 left to you, 6 called harmless and 1 no longer needed. Those left to you began at 17:19.</desc>
+<rect class="needs-human" x="9.97%" y="38" width="0.5%" height="22"><title>17:19 Fix parse(): Refactor this function to reduce its Cognitive Complexity from 380 to the 15 allowed: left to you</title></rect>
+<rect class="merged" x="9.98%" y="24" width="4.84%" height="36"><title>17:19 Fix globstar(): `String.raw` should be used to avoid escaping `\`: merged</title></rect>
+<rect class="merged" x="17.94%" y="24" width="4.95%" height="36"><title>17:22 Fix makeRe(): Use &#39;String#startsWith&#39; method instead: merged</title></rect>
+<rect class="moot" x="25.69%" y="24" width="0.5%" height="36"><title>17:24 Fix makeRe(): Use &#39;String#startsWith&#39; method instead: no longer needed</title></rect>
+<rect class="harmless" x="25.93%" y="24" width="3.86%" height="36"><title>17:24 Catch 3 bugs the tests missed in parse() near line 702: called harmless</title></rect>
+<rect class="harmless" x="29.79%" y="24" width="1.58%" height="36"><title>17:25 Catch 3 bugs the tests missed in parse() near line 962: called harmless</title></rect>
+<rect class="harmless" x="31.37%" y="24" width="22.53%" height="36"><title>17:26 Catch 3 bugs the tests missed in parse() near line 1014: called harmless</title></rect>
+<rect class="harmless" x="79.25%" y="24" width="6.44%" height="36"><title>17:40 Catch 3 bugs the tests missed in parse() near line 1177: called harmless</title></rect>
+<rect class="harmless" x="85.69%" y="24" width="2.53%" height="36"><title>17:42 Catch 2 bugs the tests missed in parse() near line 1340: called harmless</title></rect>
+<rect class="harmless" x="88.22%" y="24" width="1.82%" height="36"><title>17:43 Catch 1 bug the tests missed in fastpaths() near line 1380: called harmless</title></rect>
+<line class="axis" x1="0" x2="100%" y1="60" y2="60"/>
+<line class="axis" x1="10.53%" x2="10.53%" y1="60" y2="65"/>
+<text class="hour" x="10.53%" y="79">17:20</text>
+<line class="axis" x1="27.26%" x2="27.26%" y1="60" y2="65"/>
+<text class="hour" x="27.26%" y="79">17:25</text>
+<line class="axis" x1="43.99%" x2="43.99%" y1="60" y2="65"/>
+<text class="hour" x="43.99%" y="79">17:30</text>
+<line class="axis" x1="60.72%" x2="60.72%" y1="60" y2="65"/>
+<text class="hour" x="60.72%" y="79">17:35</text>
+<line class="axis" x1="77.45%" x2="77.45%" y1="60" y2="65"/>
+<text class="hour" x="77.45%" y="79">17:40</text>
+<line class="axis" x1="94.19%" x2="94.19%" y1="60" y2="65"/>
+<text class="hour" x="94.19%" y="79">17:45</text>
+</svg>
+<figcaption><span class="key"><span class="swatch merged"></span>2 jobs merged</span> <span class="key"><span class="swatch needs-human"></span>1 job left to you</span> <span class="key"><span class="swatch harmless"></span>6 jobs called harmless</span> <span class="key"><span class="swatch moot"></span>1 job no longer needed</span> </figcaption>
+</figure>
+</section>
+</div>
+<section aria-labelledby="blotter">
+<h2 id="blotter">Police blotter</h2>
+<ul class="columns">
+<li><strong>17:18.</strong> lib/parse.js, line 702, in parse. Suspect swapped <code>0</code> for <code>1</code> and walked past 2,254 tests. No alarm fitted: Tirion says it changes nothing.</li>
+<li><strong>17:18.</strong> lib/parse.js, line 926, in parse. Suspect swapped <code>0</code> for <code>1</code> and left without a sound. No alarm fitted: Tirion says it changes nothing.</li>
+<li><strong>17:18.</strong> lib/parse.js, line 926, in parse. Suspect swapped <code>&gt;=</code> for <code>&gt;</code> and walked past 2,254 tests. No alarm fitted: Tirion says it changes nothing.</li>
+<li><strong>17:18.</strong> lib/parse.js, line 962, in parse. Suspect swapped <code>0</code> for <code>1</code> and was not stopped by a single test. No alarm fitted: Tirion says it changes nothing.</li>
+<li><strong>17:18.</strong> lib/parse.js, line 963, in parse. Suspect left out <code>extglobs[extglobs.length - 1].conditions++;</code> and walked past 2,254 tests. No alarm fitted: Tirion says it changes nothing.</li>
+<li><strong>17:18.</strong> lib/parse.js, line 963, in parse. Suspect swapped <code>++</code> for <code>--</code> and slipped out again. No alarm fitted: Tirion says it changes nothing.</li>
+<li><strong>17:18.</strong> lib/parse.js, line 1014, in parse. Suspect left out <code>prev.output = DOT_LITERAL;</code> and walked past 2,254 tests. No alarm fitted: Tirion says it changes nothing.</li>
+<li><strong>17:18.</strong> lib/parse.js, line 1014, in parse. Suspect swapped <code>===</code> for <code>!==</code> and left without a sound. No alarm fitted: Tirion says it changes nothing.</li>
+</ul>
+</section>
+<section aria-labelledby="renovations">
+<h2 id="renovations">Renovations</h2>
+<ul class="columns">
+<li><strong>globstar() in lib/parse.js.</strong> SonarQube had said: <q>`String.raw` should be used to avoid escaping `\`.</q> Rule <code>javascript:S7780</code>. Merged in <a href="https://github.com/Kavya-Jain-coder/picomatch/pull/155" rel="noreferrer">pull request #155</a>. SonarQube no longer reports the issue.</li>
+<li><strong>makeRe() in lib/picomatch.js.</strong> SonarQube had said: <q>Use &#39;String#startsWith&#39; method instead.</q> Rule <code>javascript:S6557</code>. Merged in <a href="https://github.com/Kavya-Jain-coder/picomatch/pull/156" rel="noreferrer">pull request #156</a>. SonarQube no longer reports the issue.</li>
+</ul>
+</section>
+<div class="back">
+<section aria-labelledby="corrections">
+<h2 id="corrections">Corrections</h2>
+<p>Nothing went wrong that the ledger knows of.</p>
+</section>
+<section aria-labelledby="weather">
+<h2 id="weather">Weather</h2>
+<p><strong>Clear.</strong> Of 2 pull requests, SonarQube&#39;s gate passed on 2.</p>
+<p>2 SonarQube fixes merged. SonarQube&#39;s total went from 34 to 31 open issues, 3 fewer.</p>
+</section>
+<section aria-labelledby="notes">
+<h2 id="notes">Shift notes</h2>
+<table>
+<tr><th scope="row">Clocked in</th><td>17:16</td></tr>
+<tr><th scope="row">Clocked out</th><td>17:46</td></tr>
+<tr><th scope="row">Restarts</th><td>0</td></tr>
+<tr><th scope="row">Steps cut off and run again</th><td>0</td></tr>
+<tr><th scope="row">Finished steps that ran twice</th><td>0</td></tr>
+<tr><th scope="row">Waits</th><td>0</td></tr>
+<tr><th scope="row">Tirion sessions</th><td>8</td></tr>
+<tr><th scope="row">Tirion hung</th><td>once, ended by the crew</td></tr>
+<tr><th scope="row">At list prices</th><td>$1.18</td></tr>
+<tr><th scope="row">Jobs never started</th><td>0</td></tr>
+<tr><th scope="row">Bugs that hung the tests</th><td>37, counted as caught</td></tr>
+<tr><th scope="row">Planted again to check</th><td>1,424</td></tr>
+</table>
+</section>
+</div>
+<section aria-labelledby="harmless">
+<h2 id="harmless">Called harmless</h2>
+<p>Tirion says these planted bugs change nothing, so they got no alarm. Nobody has confirmed it yet. Each line number is from the survey that found the bug.</p>
+<details>
+<summary>42 bugs in 11 functions</summary>
+<h3>isPlainBranch() in lib/parse.js</h3>
+<ul>
+<li>Line 102: <code>continue;</code> was left out. Said twice. The versions can differ only when ch is exactly a backslash, where the bug adds one call to /[?*+@!()[\]{}]/.test(ch). The only backslash in that class is the escape in \], not a member, so the call… Known since Wednesday 23 December 2026.</li>
+</ul>
+<h3>normalizeSimpleBranch() in lib/parse.js</h3>
+<ul>
+<li>Line 122: <code>changed = true;</code> was left out. Said twice. `changed` is local and read only by the while condition, so omitting the assignment only skips a second pass. That pass could alter `value` only if it still contained a literal `(`, but the first pas… Known since Wednesday 23 December 2026.</li>
+<li>Line 122: <code>true</code> became <code>false</code>. Said twice. `changed` is already false at this point, so assigning false behaves the same as leaving the statement out: the loop ends after one pass. The skipped second pass would need a `(` in `value` to do any… Known since Wednesday 23 December 2026.</li>
+</ul>
+<h3>hasRepeatedCharPrefixOverlap() in lib/parse.js</h3>
+<ul>
+<li>Line 136: <code>&lt;</code> became <code>&lt;=</code>. Said twice. `values` is a local array that never changes length during the loops. The mutant adds only one outer pass, with i equal to the length n. That pass sets j to n + 1, finds n + 1 &lt; n false, and ends wit… Known since Wednesday 23 December 2026.</li>
+<li>Line 146: <code>===</code> became <code>!==</code>. Said twice. Let c be the first UTF-16 unit of a. The preceding guard lets a pair through only if a is c repeated m times and b is c repeated n times, with m and n at least 1 because filter(Boolean) removed empty… Known since Wednesday 23 December 2026.</li>
+<li>Line 152: <code>return false;</code> was left out. Said twice. The mutant differs only in returning undefined instead of false when no overlap is found. The function is private to lib/parse.js and has one call site, as the last operand of the `if` condition in a… Known since Wednesday 23 December 2026.</li>
+</ul>
+<h3>findUnquotedIndex() in lib/parse.js</h3>
+<ul>
+<li>Line 160: <code>&lt;</code> became <code>&lt;=</code>. The extra iteration reads input[input.length], which is undefined. That is not a backslash or a quote, and the only test callback (findClosingParen) returns false for it, so the function still return… Known since Wednesday 23 December 2026.</li>
+</ul>
+<h3>findClosingParen() in lib/parse.js</h3>
+<ul>
+<li>Line 192: <code>return false;</code> was left out. The statement is the fall-through return of the callback findClosingParen passes to findUnquotedIndex. Without it the callback returns undefined instead of false, and its only consumer, `if (!quoted… Known since Wednesday 23 December 2026.</li>
+</ul>
+<h3>negate() in lib/parse.js</h3>
+<ul>
+<li>Line 458: <code>++</code> became <code>--</code>. Said twice. After n extra &#39;!&#39; the counter is 1+n in the current code and 1-n with the bug. These differ by 2n, always an even number, so the one check that reads the counter (is it even?) gives the same answer f… Known since Wednesday 23 December 2026.</li>
+<li>Line 462: <code>false</code> became <code>true</code>. Said twice. The changed value is never observed. negate is a const inside parse(), is not attached to state (unlike peek and advance) and is not exported, so no caller, option or returned state can reach it. Its… Known since Wednesday 23 December 2026.</li>
+<li>Line 467: <code>return true;</code> was left out. Said twice. The removed statement is the last one in the function, so leaving it out skips no other work and only changes the result from true to undefined. That result is dropped by the only call, the bare stat… Known since Wednesday 23 December 2026.</li>
+<li>Line 467: <code>true</code> became <code>false</code>. Said twice. The changed boolean cannot reach anything observable. Unlike peek and advance, negate is never attached to the returned state, the tokens, the options or the exports, so no outside code can call it.… Known since Wednesday 23 December 2026.</li>
+</ul>
+<h3>push() in lib/parse.js</h3>
+<ul>
+<li>Line 491: <code>||</code> became <code>&amp;&amp;</code>. Said twice. isExtglob is read only in the condition that demotes a globstar to a star, and the changed clause has no side effects. The two versions differ only when an extglob is open and the token is a &#39;paren&#39;… Known since Wednesday 23 December 2026.</li>
+</ul>
+<h3>extglobOpen() in lib/parse.js</h3>
+<ul>
+<li>Line 519: <code>1</code> became <code>2</code>. Said twice. Every decision about an extglob is made from other data: closing uses parens, type, inner, output, close, prev, startIndex and tokensIndex, and the limits on alternatives and nesting are recomputed f… Known since Wednesday 23 December 2026.</li>
+</ul>
+<h3>parse() in lib/parse.js</h3>
+<ul>
+<li>Line 926: <code>0</code> became <code>1</code>. `i &gt;= 1` is equivalent to bug 2&#39;s `i &gt; 0`; the loop always breaks on a `brace` token before reaching the bos token at index 0.</li>
+<li>Line 926: <code>&gt;=</code> became <code>&gt;</code>. The loop only skips index 0 (the bos token), and it never gets there: a `brace` token always exists at a higher index when a range brace closes, so it breaks first.</li>
+<li>Line 962: <code>0</code> became <code>1</code>. The condition only guards an increment of the extglob record&#39;s `conditions` counter, which nothing reads; the record is never exposed, and the `|` token is pushed either way.</li>
+<li>Line 963: <code>extglobs[extglobs.length - 1].conditions++;</code> was left out. `conditions` is only initialised (line 519) and incremented (line 963) and is never read, so leaving out the increment has no observable effect.</li>
+<li>Line 963: <code>++</code> became <code>--</code>. `conditions` is never read and its record never leaves the parser, so decrementing it instead of incrementing it has no observable effect.</li>
+<li>Line 1014: <code>prev.output = DOT_LITERAL;</code> was left out. prev.output is already DOT_LITERAL whenever line 1014 runs, so leaving out the assignment changes nothing.</li>
+<li>Line 1014: <code>===</code> became <code>!==</code>. Line 1014 runs only when prev is a &#39;dot&#39; token, whose output is already DOT_LITERAL (the only later write to it is followed by pushing a star token, so the dot stops being prev). Assigning DOT_LITERA…</li>
+<li>Line 1149: <code>state.globstar = true;</code> was left out. The branch is reached only after a token became a globstar (directly, or via prev.star set by this same branch), and every such place already sets state.globstar = true. It is never reset to false.</li>
+<li>Line 1177: <code>||</code> became <code>&amp;&amp;</code>. No token ever has type &#39;pipe&#39; (&#39;|&#39; is pushed as &#39;text&#39;), so isExtglob only mattered for a &#39;paren&#39; prior, and the condition using it already requires prior.type !== &#39;paren&#39;.</li>
+<li>Line 1197: <code>&gt;</code> became <code>&gt;=</code>. The change only matters when state.parens is 0, where the next check is rest === &#39;&#39;. rest is the unread input, so it is empty only when eos() is already true and has short-circuited the expression. N…</li>
+<li>Line 1226: <code>0</code> became <code>1</code>. void 1 and void 0 both evaluate to undefined.</li>
+<li>Line 1340: <code>state.output += token.suffix;</code> was left out. Line 1340 is unreachable: no parser code or EXTGLOB_CHARS constant ever sets a token&#39;s suffix property (it is only deleted at lib/parse.js:553), so `if (token.suffix)` is always false and removing th…</li>
+<li>Line 1340: <code>+=</code> became <code>=</code>. Line 1340 is unreachable for the same reason: token.suffix is never set, so changing `+=` to `=` there is never executed.</li>
+</ul>
+<h3>fastpaths() in lib/parse.js</h3>
+<ul>
+<li>Line 1380: <code>false</code> became <code>true</code>. The state object is local to parse.fastpaths and is only passed to utils.removePrefix, which writes state.prefix and never reads state.negated. fastpaths returns only the regex source string, so the…</li>
+</ul>
+<h3>scan() in lib/scan.js</h3>
+<ul>
+<li>Line 105: <code>continue;</code> was left out. Said twice. The skipped `continue` could only matter if a statement between it and the end of the inner while body had an effect. Those statements are four ifs, each requiring the local `code` to strictly equal… Known since Wednesday 23 December 2026.</li>
+<li>Line 110: <code>continue;</code> was left out. Said twice. This path is entered only when the local `code` strictly equals 123 (&#39;{&#39;), and braces++ does not touch it. The rest of the inner while body is three ifs that need `code` to be 46, 44 or 125, so none… Known since Wednesday 23 December 2026.</li>
+<li>Line 164: <code>continue;</code> was left out. Said twice. The branch only runs when index === start + 1, so after start += 2 the extra assignment sets lastIndex to exactly start. No condition in the scan loop reads lastIndex, so the scan takes the same path… Known since Wednesday 23 December 2026.</li>
+<li>Line 193: <code>continue;</code> was left out. Said twice. The inner advance() changes only index and prev, and it does so in both versions. Its return value is not assigned, so code still holds the backslash (92). The rest of the loop body is two ifs that n… Known since Wednesday 23 December 2026.</li>
+<li>Line 198: <code>continue;</code> was left out. Said twice. This continue is only reached when code is the opening parenthesis (40), after parens++ has already run. The one statement it skips is an if whose first operand compares code with the closing parenth… Known since Wednesday 23 December 2026.</li>
+<li>Line 202: <code>finished = true;</code> was left out. Said twice. Line 202 can only run after line 181 in the same pass of the outer loop, because both sit in the same extglob branch. `finished` is a local variable that no helper (eos, peek, advance) writes, and it… Known since Wednesday 23 December 2026.</li>
+<li>Line 220: <code>break;</code> was left out. Said twice. Leaving out the break does not lead to another loop pass or another character being read. `code` is still 42 (&#39;*&#39;), and every later branch that could call advance() or change start, negated or a toke… Known since Wednesday 23 December 2026.</li>
+<li>Line 230: <code>break;</code> was left out. Said twice. The &#39;?(&#39; extglob case has already left the loop or continued before this point, unless noext is true, and then a &#39;?&#39; is handled here like any other. After the missing break `code` is still 63 (&#39;?&#39;),… Known since Wednesday 23 December 2026.</li>
+<li>Line 238: <code>continue;</code> was left out. Said twice. The skipped code is a single `if` that compares the local `next` with &#39;]&#39;. Entering the backslash branch requires `next` to be 92, and nothing there reassigns it: advance() only writes `prev` and `in… Known since Wednesday 23 December 2026.</li>
+<li>Line 259: <code>continue;</code> was left out. Said twice. Only two `if` blocks follow. The first needs `code` to be &#39;(&#39;, but `code` is &#39;!&#39; here. The second needs isGlob to be true, which cannot happen when index === start: `start` only moves past a &#39;!&#39; (by… Known since Wednesday 23 December 2026.</li>
+<li>Line 272: <code>continue;</code> was left out. Said twice. Entering the branch requires `code` to be 92, and the escaped character is consumed by an advance() whose return value is never assigned to `code`, so even an escaped &#39;(&#39; or &#39;)&#39; is not seen by the la… Known since Wednesday 23 December 2026.</li>
+<li>Line 277: <code>continue;</code> was left out. Said twice. The rest of the loop body is one short-circuit condition, `code === CHAR_RIGHT_PARENTHESES &amp;&amp; --parens === 0`. `code` is a local that is not reassigned between the two checks, so it still equals 40 a… Known since Wednesday 23 December 2026.</li>
+<li>Line 287: <code>break;</code> was left out. Said twice. `scanToEnd` is a constant computed once before the loop, so reaching this line means it is false for the whole call. The next block then leaves the same loop through its own `break`, without advancin… Known since Wednesday 23 December 2026.</li>
+<li>Line 297: <code>break;</code> was left out. Said twice. To reach this line, `isGlob` must be true while `scanToEnd` is false. `isGlob` starts false and is set only in the brace, extglob, asterisk, question mark, square bracket and paren branches. With `sc… Known since Wednesday 23 December 2026.</li>
+</ul>
+</details>
+</section>
+</main>
+<footer><p>Check this page against GitHub and SonarQube: <code>npm run audit -- runs/2026-12-23-4</code></p></footer>
+</body>
+</html>
