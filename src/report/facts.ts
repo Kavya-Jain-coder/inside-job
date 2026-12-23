@@ -60,7 +60,8 @@ export type JobOutcome = 'merged' | 'needs-human' | 'harmless' | 'caught' | 'moo
 
 /**
  * What SonarQube said about the issue after the merge. `unknown` when it had no answer in time, and `pending` when the
- * repair is on the branch of the night, about which SonarQube has nothing to say before a human merges it.
+ * repair is on the branch of the night: SonarQube has nothing to say about it before a human merges that, and the crew
+ * does not ask afterwards.
  */
 export type LastWord = 'gone' | 'open' | 'unknown' | 'pending';
 
@@ -168,6 +169,11 @@ export type NightBranch = Readonly<{
   pullRequest: PullRequest | null;
   /** What somebody did with the pull request while the crew was still at work. */
   decided: 'merged' | 'closed' | null;
+  /**
+   * How many of the jobs the pull request did not list yet when the crew last saw it open. When somebody has merged it
+   * since, the ledger cannot tell whether they were in it.
+   */
+  notListed: number;
   verdict: BranchVerdict | null;
 }>;
 
@@ -383,6 +389,7 @@ function branchOf(events: Events, jobs: readonly JobFacts[]): NightBranch | null
   const merged = jobs.filter(({ outcome }) => outcome === 'merged');
   const repairs = merged.filter(({ kind }) => kind === 'renovate').length;
   const opened = ofKind(events, 'night-pull-request').at(-1);
+  const listed = textsIn(dataOf(opened), 'jobs');
   const state = textIn(dataOf(ofKind(events, 'night-decided').at(-1)), 'state');
   return {
     name,
@@ -391,6 +398,7 @@ function branchOf(events: Events, jobs: readonly JobFacts[]): NightBranch | null
     repairs,
     pullRequest: opened === undefined ? null : { number: numberIn(dataOf(opened), 'number'), url: textIn(dataOf(opened), 'url') },
     decided: state === 'merged' || state === 'closed' ? state : null,
+    notListed: merged.filter(({ id }) => !listed.includes(id)).length,
     verdict: branchVerdict(ofKind(events, 'night-verdict').at(-1)),
   };
 }

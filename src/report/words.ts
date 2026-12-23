@@ -2,7 +2,7 @@ import { decisions } from './decisions.ts';
 import type { Decision } from './decisions.ts';
 import type { EditorFacts, Template } from './desk.ts';
 import { isFix, totalsOf } from './facts.ts';
-import type { Hole, JobFacts, LaterLook, NightFacts, Rest, Restart, Wait } from './facts.ts';
+import type { Hole, JobFacts, LaterLook, NightBranch, NightFacts, Rest, Restart, Totals, Wait } from './facts.ts';
 import { clip, count, dollars, duration, figure, list, listSome, pullRequestName, times } from './phrases.ts';
 import type { Clock } from './phrases.ts';
 
@@ -61,11 +61,13 @@ export function laterLookNote({ laterLooks, lastLook }: NightFacts, clock: Clock
   return `“Missed now” counts the newest look at each file. The crew looked again at ${where}.`;
 }
 
-/** The totals of all nights, from the second one on. */
+const NOTHING: Totals = { closed: 0, fixes: 0, merged: 0 };
+
+/** The totals of all nights, from the second one on. A night whose pull request was closed adds nothing to them. */
 export function storySoFar(facts: NightFacts): string | null {
   const { earlier } = facts;
   if (earlier === null || earlier.count === 0) return null;
-  const tonight = totalsOf(facts);
+  const tonight = facts.branch?.decided === 'closed' ? NOTHING : totalsOf(facts);
   const [closed, fixes, merged] = (['closed', 'fixes', 'merged'] as const).map((part) => earlier.totals[part] + tonight[part]);
   return (
     `The story so far, after ${figure(earlier.count + 1)} nights: ` +
@@ -74,11 +76,23 @@ export function storySoFar(facts: NightFacts): string | null {
   );
 }
 
-/** Says once where the work of the night is until a human merges it. Null when it is in the default branch. */
-export function branchNote({ branch }: NightFacts): string | null {
-  if (branch === null || branch.alarms + branch.repairs === 0) return null;
-  const { decided, into, pullRequest } = branch;
+/** The branch of the night when there is work on it. */
+function branchWithWork({ branch }: NightFacts): NightBranch | null {
+  return branch === null || branch.alarms + branch.repairs === 0 ? null : branch;
+}
+
+/** Says once where the work of the night is. Null when the crew merged it into the default branch itself. */
+export function branchNote(facts: NightFacts): string | null {
+  const branch = branchWithWork(facts);
+  if (branch === null) return null;
+  const { decided, into, pullRequest, notListed } = branch;
   const name = `pull request ${pullRequest?.number ?? 'of the night'}`;
+  if (decided === 'merged' && notListed > 0) {
+    return (
+      `You merged ${name} while the crew was still at work, so the jobs that it listed went into ${into}. ` +
+      `The crew merged ${count(notListed, 'more job')} into the branch of the night, and nobody has checked whether ${notListed === 1 ? 'it is' : 'they are'} in ${into} too.`
+    );
+  }
   if (decided === 'merged') return `You merged ${name} while the crew was still at work, so all this went into ${into}.`;
   if (decided === 'closed') return `Somebody closed ${name} while the crew was still at work, so none of this is in ${into}.`;
   return `All this is on the branch of the night until you merge ${pullRequest === null ? 'it' : name}.`;
@@ -106,13 +120,32 @@ export function editorFacts(facts: NightFacts, clock: Clock): EditorFacts {
     'missed bugs that now set off an alarm': bugs.wired,
     'SonarQube fixes merged': renovations(facts).length,
     ...(unconfirmed(facts).length === 0 ? {} : { 'merged repairs that SonarQube has not confirmed': unconfirmed(facts).length }),
-    ...(pending(facts).length === 0 ? {} : { 'repairs that SonarQube can confirm only after a human merges the night': pending(facts).length }),
-    ...(facts.branch === null ? {} : { 'where the work is': 'on a branch of its own, until a human merges it' }),
+    ...branchFacts(facts),
     ...(survived(facts).length === 0 ? {} : { 'merged repairs that did not solve their SonarQube issue': survived(facts).length }),
     'decisions waiting for a human': decisions(facts).length,
     'crashes the crew recovered from': crashes(facts).length,
     'planned kills': facts.drills.length,
   };
+}
+
+function branchFacts(facts: NightFacts): EditorFacts {
+  const branch = branchWithWork(facts);
+  if (branch === null) return {};
+  const [place, repairs] = placeOfWork(branch);
+  const waiting = pending(facts).length;
+  return { 'where the work is': place, ...(waiting === 0 ? {} : { [repairs]: waiting }) };
+}
+
+/** Where the work is, and what to call its repairs, for the Night Editor. */
+function placeOfWork({ decided, notListed }: NightBranch): readonly [place: string, repairs: string] {
+  if (decided === null) {
+    return ['on a branch of its own, until a human merges it', 'repairs that SonarQube can confirm only after a human merges the night'];
+  }
+  if (decided === 'closed') {
+    return ['not in the default branch, because somebody closed its pull request', 'repairs that are not in the default branch'];
+  }
+  const doubt = notListed === 0 ? '' : ', but nobody has checked whether the last of it is in there';
+  return [`in the default branch, where a human merged it${doubt}`, 'repairs that nobody has asked SonarQube about since a human merged the night'];
 }
 
 function withOutcome(facts: NightFacts, outcome: JobFacts['outcome']): JobFacts[] {
@@ -129,7 +162,7 @@ function unconfirmed(facts: NightFacts): JobFacts[] {
   return facts.jobs.filter(({ lastWord }) => lastWord === 'unknown');
 }
 
-/** Renovations on the branch of the night, which SonarQube does not look at. */
+/** Renovations that went into the branch of the night. The crew never asks SonarQube about them. */
 function pending(facts: NightFacts): JobFacts[] {
   return facts.jobs.filter(({ lastWord }) => lastWord === 'pending');
 }
@@ -147,12 +180,20 @@ export function noFixes(facts: NightFacts): string {
 /** Such as `1 more repair is merged but unconfirmed: SonarQube …`, or nothing. */
 export function unconfirmedNote(facts: NightFacts): string {
   const waiting = pending(facts).length;
-  if (waiting > 0) return `${count(waiting, 'repair is', 'repairs are')} confirmed only after your merge, when SonarQube looks at the default branch.`;
+  if (waiting > 0) return pendingNote(waiting, facts.branch?.decided ?? null);
   const more = renovations(facts).length === 0 ? '' : 'more ';
   return said(
     unconfirmed(facts).length,
     (n) => `${count(n, `${more}repair is`, `${more}repairs are`)} merged but unconfirmed: SonarQube had not looked at ${n === 1 ? 'it' : 'them'} again in time.`,
   );
+}
+
+function pendingNote(waiting: number, decided: NightBranch['decided']): string {
+  const repairs = count(waiting, 'repair is', 'repairs are');
+  const them = waiting === 1 ? 'it' : 'them';
+  if (decided === 'merged') return `${repairs} merged but unconfirmed: nobody has asked SonarQube about ${them} since your merge.`;
+  if (decided === 'closed') return `${repairs} not in the default branch, because the pull request of the night was closed, so SonarQube cannot confirm ${them}.`;
+  return `${repairs} confirmed only after your merge, when SonarQube looks at the default branch.`;
 }
 
 export function placeOf({ file, line }: Pick<Hole, 'file' | 'line'>): string {
@@ -328,7 +369,8 @@ export function weather(facts: NightFacts): Weather {
   const { passed, failed, none } = facts.gates.latest;
   const total = passed + failed + none;
   const fixed = renovations(facts).length;
-  const noFix = pending(facts).length === 0 ? 'No SonarQube fix was merged.' : 'No SonarQube fix is confirmed yet.';
+  const yet = facts.branch?.decided === 'closed' ? '' : ' yet';
+  const noFix = pending(facts).length === 0 ? 'No SonarQube fix was merged.' : `No SonarQube fix is confirmed${yet}.`;
   const fixes = fixed === 0 ? noFix : `${count(fixed, 'SonarQube fix', 'SonarQube fixes')} merged.`;
   const verdicts = [said(passed, (n) => `passed on ${n}`), said(failed, (n) => `failed on ${n}`), said(none, (n) => `gave no verdict on ${n}`)];
   return {
@@ -341,11 +383,11 @@ export function weather(facts: NightFacts): Weather {
   };
 }
 
-function issuesChange({ openIssues: { before, after }, branch }: NightFacts): string {
+function issuesChange(facts: NightFacts): string {
+  const { before, after } = facts.openIssues;
+  const branch = branchWithWork(facts);
   const total = after ?? before;
-  if (branch !== null && total !== null) {
-    return `SonarQube counts ${count(total, 'open issue')} on the default branch, which does not have the night's work yet.`;
-  }
+  if (branch !== null && total !== null) return issuesBeside(branch.decided, total, after !== null);
   if (before !== null && after !== null) return issuesMoved(before, after);
   if (before === null && after === null) {
     return `The change in all open issues is left out, because the ledger does not record SonarQube's total.`;
@@ -355,6 +397,15 @@ function issuesChange({ openIssues: { before, after }, branch }: NightFacts): st
     `SonarQube had ${count(counted, 'open issue')} at the ${seen} of the night. ` +
     `The change is left out, because the ledger has no total for the ${missing}.`
   );
+}
+
+/** The total of the default branch, when the work of the night went into another one. `isLate`: it is from the end of the night. */
+function issuesBeside(decided: NightBranch['decided'], total: number, isLate: boolean): string {
+  const issues = `${count(total, 'open issue')} on the default branch`;
+  if (decided === 'closed') return `SonarQube counts ${issues}, which does not have the night's work.`;
+  if (decided === null) return `SonarQube counts ${issues}, which does not have the night's work yet.`;
+  if (!isLate) return `SonarQube counted ${issues} when the night began. The ledger has no total from after your merge.`;
+  return `SonarQube counted ${issues} when the night ended. Nobody has asked whether it had looked at your merge by then.`;
 }
 
 function issuesMoved(before: number, after: number): string {
