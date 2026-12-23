@@ -81,6 +81,13 @@ test('the second opinion and the size of a job can be set by variable or flag', 
   assert.deepEqual([fromFlags.secondModel, fromFlags.holesPerJob], ['strong-2', 1]);
 });
 
+test('a night has no spending limit unless it is set by variable or flag', () => {
+  const env = { INSIDE_JOB_MAX_COST: '7.50' };
+  assert.equal(loadConfig([], {}).maxCostUsd, undefined);
+  assert.equal(loadConfig([], env).maxCostUsd, 7.5);
+  assert.equal(loadConfig(['--max-cost', '20'], env).maxCostUsd, 20);
+});
+
 const INVALID: ReadonlyArray<readonly [variable: string, values: readonly string[], accepts: RegExp]> = [
   ['INSIDE_JOB_TARGET', ['/no/such/directory'], /existing directory/],
   ['INSIDE_JOB_FILES', ['../secret.js', '/etc/hosts', 'a.js,,b.js'], /inside the target/],
@@ -91,6 +98,7 @@ const INVALID: ReadonlyArray<readonly [variable: string, values: readonly string
   ['INSIDE_JOB_CODER_EFFORT', ['very high', '-1'], /reasoning effort/],
   ['INSIDE_JOB_SECOND_MODEL', ['two words', '--full'], /id of a model/],
   ['INSIDE_JOB_HOLES_PER_JOB', ['0', '11', '2.5', 'four'], /from 1 to 10/],
+  ['INSIDE_JOB_MAX_COST', ['much', '$5', '0', '0.00', '-1', '1,50', '1,000', '0.001', '1e3', 'Infinity', '1000000'], /US dollars/],
   ['INSIDE_JOB_HOURS', ['soon', '0', '-1', '25', '1e1', 'Infinity'], /up to 24/],
   ['INSIDE_JOB_UNTIL', ['6:30', '24:00', '12:60'], /HH:MM/],
   ['INSIDE_JOB_DRILL_AT', ['2:15', '24:00', '12:60'], /HH:MM/],
