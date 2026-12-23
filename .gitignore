@@ -2,3 +2,5 @@ node_modules/
 .env
 .night/
 coverage/
+runs/*/ledger.db*
+runs/*/crew.lock
