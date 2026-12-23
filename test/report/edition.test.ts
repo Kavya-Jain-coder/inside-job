@@ -635,6 +635,86 @@ test('the bugs still missed have their reason when every one was called harmless
   assert.doesNotMatch((await print(night)).html, /still missed were/, 'only 1 of the 2 was called harmless');
 });
 
+/** Four places in one function where the same bug can be planted. */
+const TWINS = [12, 20, 30, 40].map((line) => ({ key: `twin-${line}`, line, original: '0', replacement: '1' }));
+
+/** A made-up job that calls all its bugs harmless. */
+function callHarmless(night: MadeUpNight, time: string, id: string, holes: readonly string[]): void {
+  startJob(night, time, { id, holes });
+  for (const key of holes) night.at(time, 'locksmith', 'harmless', { kind: 'harmless', job: id, key, reason: 'Never read.' });
+  finishJob(night, time, id, 'harmless');
+}
+
+/** The last look at the door. It misses `missed`, of which only `planted` are new to the ledger, and makes the job `last`. */
+function takeLastLook(night: MadeUpNight, missed: typeof TWINS, planted: typeof TWINS): void {
+  const about = { files: ['lib/door.js'], last: true };
+  const alreadyKnown = missed.length - planted.length;
+  const breakInsBefore = night.ledger.breakIns().length;
+  night.at('23:01', 'burglar', 'casing', { kind: 'survey-started', ...about, waysIn: missed.length, alreadyKnown, breakInsBefore });
+  for (const bug of planted) night.plant('23:02', bug);
+  const counts = { planted: missed.length, caught: 0, gotAway: missed.length, timedOut: 0, ms: 1 };
+  night.at('23:03', 'burglar', 'surveyed', { kind: 'survey-finished', ...about, ...counts, missed: missed.map(({ key }) => key) });
+  night.at('23:04', 'scout', 'looked', { kind: 'last-look', jobs: ['last'] });
+}
+
+/** Every part of the paper that counts the harmless bugs has to give these numbers. */
+async function assertHarmless(night: MadeUpNight, called: number, missed: number): Promise<void> {
+  const { html, markdown, bulletin, told } = await printAndTell(night);
+  const decision = `Check ${called} bugs that Tirion calls harmless`;
+  for (const text of [section(html, 'needs-you'), markdown]) assert.ok(text.includes(decision), text);
+  assert.ok(html.includes(`<summary>${called} bugs in 1 function</summary>`));
+  assert.equal(section(html, 'harmless').match(/Never read\./g)?.length, called);
+  assert.equal(told['bugs still missed that were called harmless'], called);
+  assert.equal(told['bugs the tests still miss now'], missed);
+  const note = `All ${missed} bugs that are still missed were called harmless.`;
+  for (const text of [html, markdown]) assert.equal(text.includes(note), called === missed, text);
+  assert.equal(bulletin.includes(`and miss ${missed} now, all of them called harmless.`), called === missed, bulletin);
+}
+
+test('a bug that only a job of the last look called harmless counts beside its twins, with and without new keys', async (t) => {
+  const again = TWINS.map((bug) => ({ ...bug, key: `${bug.key}-again` }));
+  for (const [found, planted] of [[again, again], [TWINS, []]] as const) {
+    const night = openNight(t);
+    clockIn(night, '22:00');
+    surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], TWINS);
+    callHarmless(night, '22:10', 'first', TWINS.slice(0, 3).map(({ key }) => key));
+    takeLastLook(night, [...found], [...planted]);
+    await assertHarmless(night, 3, 4);
+    callHarmless(night, '23:10', 'last', found.slice(3).map(({ key }) => key));
+    await assertHarmless(night, 4, 4);
+  }
+});
+
+test('a bug that an earlier night called harmless counts once, whether or not a job of the last look asks again', async (t) => {
+  const again = TWINS.map((bug) => ({ ...bug, key: `${bug.key}-again` }));
+  // In a function that has changed, the last look asks about all four. Otherwise it leaves out the two that are known.
+  for (const asked of [again, again.slice(2)]) {
+    const night = openNight(t);
+    clockIn(night, '22:00');
+    surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], TWINS);
+    calledBefore(night, '22:03', ['twin-12', 'twin-20']);
+    takeLastLook(night, again, again);
+    await assertHarmless(night, 2, 4);
+    callHarmless(night, '23:10', 'last', asked.map(({ key }) => key));
+    await assertHarmless(night, 4, 4);
+  }
+});
+
+test('a bug called harmless twice under two keys counts once, also beside one from a job of the last look', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], TWINS);
+  callHarmless(night, '22:10', 'first', TWINS.slice(0, 3).map(({ key }) => key));
+  const second = TWINS.map((bug) => ({ ...bug, key: `${bug.key}-second` }));
+  surveyFiles(night, ['22:21', '22:22'], ['lib/door.js'], second);
+  callHarmless(night, '22:30', 'second', second.slice(0, 2).map(({ key }) => key));
+  await assertHarmless(night, 3, 4);
+  const third = TWINS.map((bug) => ({ ...bug, key: `${bug.key}-third` }));
+  takeLastLook(night, third, third);
+  callHarmless(night, '23:10', 'last', third.slice(3).map(({ key }) => key));
+  await assertHarmless(night, 4, 4);
+});
+
 test('a renovation says each thing once: the place, the complaint, the rule, the pull request and what came of it', async (t) => {
   const night = openNight(t);
   clockIn(night, '22:00', { confirmsFixes: true });

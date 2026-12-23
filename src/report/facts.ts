@@ -55,6 +55,11 @@ export type Hole = Readonly<{
   calledBefore: boolean;
   /** True when an earlier look of this night had found the same bug. */
   isRepeat: boolean;
+  /**
+   * True when a job that the last look made was given the bug. Then no earlier job of this night had dealt with it, but
+   * an earlier night can have called it harmless in a function that has changed since.
+   */
+  isLeftover: boolean;
 }>;
 
 /**
@@ -808,6 +813,8 @@ function holesOf(breakIns: readonly BreakIn[], events: Events, jobs: readonly Jo
   for (const key of caught.keys()) claims.delete(key);
   const alarms = alarmsOf(events, jobs);
   const calledBefore = harmlessBefore(events);
+  const lastJobs = new Set(textsIn(dataOf(ofKind(events, 'last-look')[0]), 'jobs'));
+  const leftovers = new Set(jobs.filter(({ id }) => lastJobs.has(id)).flatMap((job) => job.holes));
   const surveys = events.filter(({ kind }) => kind === 'survey-started' || kind === 'look-started');
   /** For each bug, the look that found it first. */
   const firstLooks = new Map<string, number>();
@@ -841,6 +848,7 @@ function holesOf(breakIns: readonly BreakIn[], events: Events, jobs: readonly Jo
         harmlessSince: textIn(claims.get(key) ?? {}, 'since'),
         calledBefore: calledBefore.has(key),
         isRepeat: (firstLooks.get(change) ?? lookedFrom) < lookedFrom,
+        isLeftover: leftovers.has(key),
       };
     });
 }

@@ -221,14 +221,30 @@ function knownBefore(old: number, claimed: number): string {
 /**
  * The bugs without an alarm that Tirion called harmless. The same bug can be
  * called harmless again after a later survey found it under a new key, so of
- * bugs that look the same only as many are kept as one survey found.
+ * bugs that look the same only as many are kept as one survey found. The jobs
+ * of the last look are only about bugs that no job of this night had dealt
+ * with, so what they call harmless comes on top.
  */
 export function harmlessHoles({ holes }: NightFacts): Hole[] {
-  const claimed = holes.filter((hole) => hole.alarm === null && hole.harmless !== null);
-  return [...Map.groupBy(claimed, changeOf).values()].flatMap((group) => {
-    const perLook = [...Map.groupBy(group, (hole) => hole.look).values()].map((sameLook) => sameLook.length);
-    return group.slice(-Math.max(...perLook));
+  return [...Map.groupBy(holes, changeOf).values()].flatMap((alike) => {
+    const claimed = alike.filter((hole) => hole.alarm === null && hole.harmless !== null);
+    const leftovers = claimed.filter(({ isLeftover }) => isLeftover);
+    const others = claimed.filter(({ isLeftover }) => !isLeftover);
+    const perLook = [...Map.groupBy(others, (hole) => hole.look).values()].map((sameLook) => sameLook.length);
+    const kept = others.slice(others.length - Math.max(0, ...perLook));
+    const askedAgain = new Set(claimsAskedAgain(kept, leftovers.length, alike));
+    return [...kept.filter((hole) => !askedAgain.has(hole)), ...leftovers];
   });
+}
+
+/**
+ * The claims of earlier nights that a job of the last look has made anew, because the function had changed. The last
+ * look gives its jobs every bug that is not settled, so a claim without a settled bug to belong to was asked again.
+ */
+function claimsAskedAgain(kept: readonly Hole[], claimedLast: number, alike: readonly Hole[]): Hole[] {
+  const settled = alike.filter(({ open, isLeftover }) => open && !isLeftover).length;
+  const old = kept.filter(({ harmlessSince }) => harmlessSince !== null);
+  return old.slice(0, Math.max(0, Math.min(claimedLast, kept.length - settled)));
 }
 
 /**
