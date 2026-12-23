@@ -73,7 +73,12 @@ export type JobPayload = Readonly<{
 }>;
 
 export type Outcome = 'merged' | 'needs-human' | 'harmless';
-export type Ending = Readonly<{ outcome: Outcome; reason: string }>;
+export type Ending = Readonly<{
+  outcome: Outcome;
+  reason: string;
+  /** Set when Tirion said that the issue cannot be fixed here. Nothing failed then. */
+  refused?: true;
+}>;
 export type WaitReason = 'quota' | 'connection';
 
 export type JobTools = Readonly<{
@@ -373,11 +378,12 @@ class JobRun {
   }
 
   /** The event goes first: once the ledger calls the job finished, no crew looks at it again. */
-  #finish({ outcome, reason }: Ending): void {
+  #finish({ outcome, reason, refused }: Ending): void {
     if (!this.#hasLogged('job-finished')) {
       // By now fewer bugs can be left than the job began with, and the pull request says how many.
       const title = this.#progress.published?.title ?? this.#job.title;
-      this.#log('crew', `${title}: ${outcome}. ${reason}`, 'job-finished', { outcome, reason });
+      const data = { outcome, reason, ...(refused === undefined ? {} : { refused }) };
+      this.#log('crew', `${title}: ${outcome}. ${reason}`, 'job-finished', data);
     }
     this.#tools.ledger.updateJob(this.#job.id, { state: 'finished', outcome, reason });
   }
@@ -596,7 +602,9 @@ class JobRun {
       await this.#receive(this.#worker);
       const bench = await this.#workbench();
       await this.#startAlarm(bench);
-      const { verdicts, reason } = await this.#askTirion(bench);
+      const { verdicts, refusal, reason } = await this.#askTirion(bench);
+      // Next to a change a refusal means nothing, and the proof decides. What Tirion has taken back is no change.
+      if (refusal !== undefined && (await changes(bench)).length === 0) return this.#end('needs-human', refusal, { refused: true });
       for (const { bug, test, harmless } of verdicts) {
         const key = progress.bugs[bug - 1]?.key;
         if (key !== undefined && this.#worker === 'locksmith') progress.claims[key] = { test, harmless };
@@ -1092,8 +1100,8 @@ class JobRun {
     return events.map((event) => String((event.data as Record<string, unknown>)['key']));
   }
 
-  #end(outcome: Outcome, reason: string): void {
-    this.#progress.ending = { outcome, reason: onOneLine(reason).slice(0, LONGEST_REASON) };
+  #end(outcome: Outcome, reason: string, more: Pick<Ending, 'refused'> = {}): void {
+    this.#progress.ending = { outcome, reason: onOneLine(reason).slice(0, LONGEST_REASON), ...more };
     this.#save();
   }
 
