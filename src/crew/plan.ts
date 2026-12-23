@@ -211,17 +211,18 @@ export function jobsAfterLastLook(files: readonly SurveyedFile[], settled: reado
 function sortIssues(surveyed: SurveyedFile, issues: readonly SonarIssue[], night: Night): Pick<Batch, 'renovations' | 'refusals'> {
   const functions = functionsIn(surveyed.file, surveyed.text);
   const around = (issue: SonarIssue): FunctionPlace[] => functionsAround(issue.line, functions);
+  // A function without a name counts for the one around it, so one place can have several. The highest is its own.
   const complexity = new Map<FunctionPlace, number>();
   for (const issue of issues) {
     const found = COMPLEXITY.exec(issue.message)?.[1];
     const place = around(issue)[0];
-    if (found !== undefined && place !== undefined) complexity.set(place, Number(found));
+    if (found !== undefined && place !== undefined) complexity.set(place, Math.max(Number(found), complexity.get(place) ?? 0));
   }
 
   const { before } = surveyed;
   const waits = (issue: SonarIssue): boolean => before?.issues.has(issue.key) ?? false;
   // One job stands for all issues of a function that is too complex, also when an earlier night left it.
-  const told = new Set(issues.filter(waits).flatMap((issue) => around(issue).map(({ name }) => name)));
+  const told = new Set(issues.filter(waits).flatMap(around));
   const refusals: Refusal[] = [];
   const toRenovate = new Map<FunctionPlace, SonarIssue[]>();
   for (const issue of issues.toSorted((a, b) => (a.line ?? 0) - (b.line ?? 0) || a.key.localeCompare(b.key))) {
@@ -230,7 +231,7 @@ function sortIssues(surveyed: SurveyedFile, issues: readonly SonarIssue[], night
     const why = waits(issue) ? 'An earlier night left it to you, and its function is still the same.' : whyUnsafe(place, surveyed);
     if (tooComplex !== undefined && !waits(issue)) {
       refusals.push(refuseComplex(surveyed, issue, tooComplex, complexity.get(tooComplex) ?? 0, told, night));
-      told.add(tooComplex.name);
+      told.add(tooComplex);
     } else if (why !== undefined) {
       refusals.push({ issue, why });
     } else if (place !== undefined) {
@@ -255,14 +256,14 @@ function refuseComplex(
   issue: SonarIssue,
   place: FunctionPlace,
   complexity: number,
-  told: ReadonlySet<string>,
+  told: ReadonlySet<FunctionPlace>,
   night: Night,
 ): Refusal {
   const why =
     `The complexity of ${placeName({ file, function: place.name })} is ${complexity}. ` +
     `Above ${HIGHEST_COMPLEXITY} the crew only adds tests, so its SonarQube issues are yours.`;
   const payload = { ...whereabouts(file, text, place), bugs: [], harmless: [], issue };
-  return told.has(place.name) ? { issue, why } : { issue, why, job: plannedJob(payload, night) };
+  return told.has(place) ? { issue, why } : { issue, why, job: plannedJob(payload, night) };
 }
 
 function toRenovation(

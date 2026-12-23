@@ -137,6 +137,36 @@ test('nothing inside a function above 60 is renovated, and one job tells the hum
   assert.match(refusals[0]?.why ?? '', /^The complexity of big\(\) is 61\./);
 });
 
+test('the highest complexity of a function counts, whatever the order of its issues', () => {
+  const text = [
+    'function big(list) {',
+    '  function named(n) {',
+    '    return n > 1;',
+    '  }',
+    '  return list.map((n) => n > 2).filter(named);',
+    '}',
+  ].join('\n');
+  const file = surveyed('big.js', text);
+  const own = issue('big.js', 1, complexity(380));
+  const inside = issue('big.js', 3);
+  // The callback has no name, so its complexity is reported for `big` as well.
+  const callback = issue('big.js', 5, complexity(20));
+  for (const found of [[own, inside, callback], [callback, inside, own]]) {
+    const { renovations, refusals } = sortFindings([file], found, NIGHT);
+    assert.deepEqual(renovations.map(({ unit }) => unit.function), []);
+    assert.deepEqual(refusals.map(({ issue: { line } }) => line), [1, 3, 5]);
+    assert.deepEqual(refusals.map(({ job }) => job?.payload.function), ['big', undefined, undefined]);
+    assert.ok(refusals.every(({ why }) => why.startsWith('The complexity of big() is 380.')));
+  }
+});
+
+test('two functions of the same name that are too complex each get a job for the human', () => {
+  const text = ['class A {', '  run(n) { return n > 1; }', '}', 'class B {', '  run(n) { return n > 2; }', '}'].join('\n');
+  const found = [issue('a.js', 2, complexity(61)), issue('a.js', 5, complexity(62))];
+  const { refusals } = sortFindings([surveyed('a.js', text)], found, NIGHT);
+  assert.deepEqual(refusals.map(({ job }) => job?.payload.issue?.line), [2, 5]);
+});
+
 test('an issue where no bug can be planted is left alone', () => {
   const file = surveyed('a.js', `const list = [];\nfunction empty() {}\n${compare('f', 1)}`);
   const { renovations, refusals } = sortFindings([file], [issue('a.js', 1), issue('a.js', 2), { ...issue('a.js', 3), line: undefined }], NIGHT);
