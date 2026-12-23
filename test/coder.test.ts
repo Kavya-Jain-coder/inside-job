@@ -315,6 +315,7 @@ test('a finished run returns the answer, the session and the cost', async (t) =>
     sessionCoveredUsd: 1,
     answer: 'fake-tirion: wired one alarm',
     verdicts: [],
+    refusal: undefined,
     reason: undefined,
   });
 });
@@ -392,6 +393,23 @@ test('an answer without a readable block calls no bug harmless and is not a fail
     setReply({ report: { final_text: answer } });
     const { outcome, verdicts } = await work();
     assert.deepEqual({ outcome, verdicts }, { outcome: 'done', verdicts: [] }, answer);
+  }
+});
+
+test('a refusal is the text under `cannot` in the last JSON block of a Renovator that finished', async (t) => {
+  const { work, setReply } = hire(t, {});
+  const refusalIn = async (answer: string, reply: Reply = {}, role: WorkOrder['role'] = 'renovator'): Promise<string | undefined> => {
+    setReply({ ...reply, report: { final_text: answer } });
+    return (await work({ role })).refusal;
+  };
+  const refusal = block({ cannot: ' It needs `at()`. ' });
+  assert.equal(await refusalIn(`fake-tirion:\n${refusal}\n`), 'It needs `at()`.');
+  assert.equal(await refusalIn(refusal, {}, 'locksmith'), undefined);
+  assert.equal(await refusalIn(refusal, { exitCode: 1 }), undefined, 'a run that did not finish refuses nothing');
+  const unreadable = ['fake-tirion', '```json\n{"cannot": "It\n```', '```json\n{"cannot": "It needs"}'];
+  const noText = [{ cannot: true }, { cannot: ' ' }, { cannot: null }, { cannot: { why: 'x' } }, { reason: 'x' }, [{ cannot: 'x' }], null];
+  for (const answer of [...unreadable, ...noText.map(block), `${refusal}\n${block({})}`]) {
+    assert.equal(await refusalIn(answer), undefined, answer);
   }
 });
 
@@ -657,6 +675,8 @@ test('the Renovator gets the issue and the function, and may change neither beha
   assert.match(instructions, /Behaviour must not change/);
   assert.match(instructions, /Do not touch any test/);
   assert.doesNotMatch(instructions, /earlier try/);
+  assert.match(instructions, /You may refuse, but only when every way .+ Look for another way first\./s);
+  assert.match(instructions, /```json\n\{ "cannot": "[^"]+" \}\n```/);
 
   const again = split(renovatorTask(ISSUE, { ...evidence, findings: 'S1066 is new on line 14' }));
   assert.match(again.instructions, /earlier try/);

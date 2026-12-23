@@ -36,6 +36,8 @@ export type WorkerResult = Readonly<{
   answer: string;
   /** What the Locksmith says about each bug. Empty for the Renovator, and when the answer has no readable block. */
   verdicts: readonly BugVerdict[];
+  /** Why the Renovator says it cannot fix the issue. Only a finished run has one, and only the crew can tell whether it counts. */
+  refusal: string | undefined;
   /** Why the run did not finish. Undefined when it did. */
   reason: string | undefined;
 }>;
@@ -457,6 +459,7 @@ function notStarted(sessionId: string, reason = 'The run ended without a result.
     sessionCoveredUsd: undefined,
     answer: '',
     verdicts: [],
+    refusal: undefined,
     reason,
   };
   return { result, holder: undefined, hung: false };
@@ -479,6 +482,7 @@ function readAttempt(
     sessionCoveredUsd: report?.sessionCoveredUsd,
     answer,
     verdicts: role === 'locksmith' ? verdictsIn(answer) : [],
+    refusal: role === 'renovator' && outcome === 'done' ? refusalIn(answer) : undefined,
     reason: outcome === 'done' ? undefined : reasonOf(run, report),
   };
   return { result, holder: outcome === 'failed' ? holderIn(`${problem}\n${run.stderr}`) : undefined, hung: false };
@@ -503,10 +507,19 @@ function reasonOf(run: SubagentRunResult, report: Report | undefined): string {
   return report?.error || report?.unfinished || lastWords || `Tirion ended with exit code ${run.exitCode}.`;
 }
 
-/** Reads the last JSON block of the answer. Two entries for the same bug contradict each other, so neither counts. */
-function verdictsIn(answer: string): BugVerdict[] {
+/** What the last JSON block of the answer holds. Undefined when there is none, or when it cannot be read. */
+function lastBlockIn(answer: string): unknown {
   const block = [...answer.matchAll(/^[ \t]*```json[ \t]*\r?\n([\s\S]*?)^[ \t]*```/gim)].at(-1)?.[1];
-  const entries = block === undefined ? undefined : parseJson(block);
+  return block === undefined ? undefined : parseJson(block);
+}
+
+function refusalIn(answer: string): string | undefined {
+  return textOf(field(lastBlockIn(answer), 'cannot'))?.trim() || undefined;
+}
+
+/** Two entries for the same bug contradict each other, so neither counts. */
+function verdictsIn(answer: string): BugVerdict[] {
+  const entries = lastBlockIn(answer);
   if (!Array.isArray(entries)) return [];
   const verdicts = entries.flatMap(readVerdict);
   return verdicts.filter(({ bug }) => verdicts.filter((other) => other.bug === bug).length === 1);
@@ -693,6 +706,8 @@ export function renovatorTask(issue: SonarIssue, evidence: RenovationEvidence): 
     '',
     ...(findings === undefined ? [] : ['An earlier try had this problem:', dataBlock(findings), '']),
     'Finish with a short summary of what you changed and why behaviour is the same.',
+    '',
+    ...REFUSAL,
   ].join('\n');
 }
 
@@ -714,6 +729,20 @@ const SECOND_OPINION = [
   '  prove that reason wrong. Look for an input for which the two versions behave differently, through every option and',
   '  every caller, and write the test that shows it. Only when there is no such input, call the bug harmless again,',
   '  and give your own reason. Do not repeat the earlier one.',
+];
+
+const REFUSAL = [
+  'You may refuse, but only when every way to meet the SonarQube rule would break one of the rules above: because it',
+  'needs something that the oldest supported version of Node does not have, or because it changes the behaviour or the',
+  'public interface. Look for another way first. There often is one that an old Node understands.',
+  'To refuse, leave every file as it was before your first try, which means that you take back every change of your own.',
+  'Then end your answer with one JSON block like this one, and nothing after it:',
+  '',
+  '```json',
+  '{ "cannot": "in one or two sentences, what stands in the way, and what a human would have to decide" }',
+  '```',
+  '',
+  'When you did change something, leave the block out.',
 ];
 
 const HOUSE_RULES = [
