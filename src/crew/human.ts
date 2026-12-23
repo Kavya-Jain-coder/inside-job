@@ -37,16 +37,18 @@ export async function mayBegin(
   if (!canHaveNightForHuman(dirname(resolve(runDir)), repo)) return true;
   const github = new GitHub(repo, gh === undefined ? {} : { gh });
   const giveUpAt = endOfShift(new Date(), config);
-  for (let tries = 0; !signal.aborted; tries += 1) {
+  let waitMs = firstWaitMs;
+  while (!signal.aborted) {
     const answer = await askFor(github);
     if (typeof answer !== 'string') {
       if (answer !== undefined) say(`No new night begins before you merge or close pull request ${answer.number}, the one of an earlier night: ${answer.url}`);
       return answer === undefined;
     }
-    const nextTry = Date.now() + Math.min(firstWaitMs * 2 ** tries, LONGEST_WAIT_MS);
+    const nextTry = Date.now() + Math.min(waitMs, LONGEST_WAIT_MS);
     if (nextTry >= giveUpAt) throw new ConfigError(`The night cannot begin: ${answer}`);
     say(`Cannot ask GitHub yet whether an earlier night still waits for you: ${answer}`);
     await sleepUntil(nextTry, signal);
+    waitMs *= 2;
   }
   return false;
 }
