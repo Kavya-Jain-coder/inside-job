@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { commentOn } from '../../src/crew/last-word.ts';
+import type { LastWord } from '../../src/crew/last-word.ts';
+import { GitHub } from '../../src/inspector/github.ts';
 import type { Job, LedgerEvent } from '../../src/ledger.ts';
 import { dataOf, inShort, isIdle, isPlanned, ofKind, onNight, test, workShift, workUntilKilled } from './shift-tools.ts';
 import { buildTown } from './town.ts';
@@ -44,6 +48,19 @@ test('an issue that survives its repair gets one more, and a killed crew asks an
   const tasks = town.launches().filter(({ role }) => role === 'renovator').map(({ task }) => task);
   assert.deepEqual(tasks.map((task) => task.includes('A first repair of this issue is merged already')), [false, true]);
   assert.match(tasks[1] ?? '', /Complexity from 18 to the 15 allowed/);
+});
+
+test('a comment with signs that GitHub would link is plain text, and is known again', async (t) => {
+  const town = await buildTown(t);
+  const url = `https://github.com/${town.repo}/pull/1`;
+  town.setGitHub({ pulls: [{ number: 1, url, branch: 'main', title: 'Fix isSmall()', body: '', state: 'MERGED', mergeCommit: null, comments: [] }] });
+  const current = { key: 'issue-1', rule: RULE, severity: 'MAJOR', message: 'Ask @octocat | @() about #12.', file: 'lib/rules.js', line: 3 };
+  const word: LastWord = { renovation: 'job-1', number: 1, url, gone: false, current, analysed: 'abcdef0123' };
+  const github = new GitHub(town.repo, { gh: join(town.bin, 'gh') });
+  await github.comment(1, commentOn(word));
+  await github.comment(1, commentOn(word));
+  const said = 'After the merge, SonarQube still reports the issue on the default branch (its analysis of abcdef012): ';
+  assert.deepEqual(commentsIn(town), [[`${said}Ask \`@octocat\` \\| @() about \`#12\`.`]]);
 });
 
 test('an issue that survives two repairs is left to the human, tonight and on later nights', async (t) => {
