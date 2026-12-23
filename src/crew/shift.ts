@@ -41,6 +41,8 @@ import { NightPull, nightBranchIn, nightBranchName } from './night-pull.ts';
 import type { NightBranch } from './night-pull.ts';
 import { Heartbeat, breakerOf, dataOf, endOfShift, lookMs, sleepUntil, slowestJobMs } from './pace.ts';
 import type { Breaker } from './pace.ts';
+import { limitReached } from './limit.ts';
+import type { LimitReached } from './limit.ts';
 import { readPast } from './past.ts';
 import type { Past } from './past.ts';
 import {
@@ -470,7 +472,8 @@ class Shift {
       const begun = this.#jobUnderWay();
       if (begun !== undefined) await this.#runJob(begun);
       else if (this.#isLookDue()) await this.#takeLastLook();
-      else if (!(await this.#rest())) await this.#goOn();
+      // Without a next job there is nothing to rest for.
+      else if (this.#limitReached() !== undefined || !(await this.#rest())) await this.#goOn();
     }
   }
 
@@ -480,6 +483,8 @@ class Shift {
     if (!(await this.#askAgain())) return;
     const lastLook = this.#lastLook();
     if (lastLook !== 'taken') await this.#followUp();
+    const reached = this.#limitReached();
+    if (reached !== undefined) return this.#takeNoMoreJobs(reached, lastLook);
     const job = this.#nextJob();
     if (job !== undefined && this.#hasTimeForAJob()) return this.#runJob(job);
     if (lastLook === 'taken') return this.#idle(job);
@@ -491,10 +496,31 @@ class Shift {
   }
 
   async #idle(job: Job | undefined): Promise<void> {
-    const why = job === undefined ? 'every job has ended and no file is left to survey' : 'no job that is left would end in time';
+    await this.#watch(job === undefined ? 'every job has ended and no file is left to survey' : 'no job that is left would end in time');
+  }
+
+  async #watch(why: string): Promise<void> {
     this.#pulse.doing = `watching: ${why}`;
     this.#log('crew', this.#pulse.doing, { kind: 'watching', why });
     await sleepUntil(this.#endsAt, this.#stop.signal);
+  }
+
+  // The spending limit
+
+  #limitReached(): LimitReached | undefined {
+    return limitReached(this.#ledger.events(), this.#config.maxCostUsd);
+  }
+
+  /** Goes on as if no job were left. More files are not surveyed, because the Scout's plan for them needs a model. */
+  async #takeNoMoreJobs(reached: LimitReached, lastLook: LastLook): Promise<void> {
+    // An earlier boot can have said it. A human can start the night again with another limit.
+    if (!this.#eventsOf('spending-limit').some((event) => dataOf(event)['maxCostUsd'] === reached.maxCostUsd)) {
+      const jobsLeft = this.#plannedJobs().filter(({ state, outcome }) => outcome === null && state !== 'replaced').length;
+      const message = `takes no new job: ${reached.why}; ${count(jobsLeft, 'job')} left`;
+      this.#log('crew', message, { kind: 'spending-limit', ...reached, jobsLeft });
+    }
+    if (lastLook === 'ahead') return this.#takeLastLook();
+    return this.#watch('the spending limit lets no new job begin');
   }
 
   // SonarQube's last word

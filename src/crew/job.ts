@@ -1200,14 +1200,25 @@ function inCode(code: string): string {
   return `${fence}${space}${code.replaceAll('|', String.raw`\|`)}${space}${fence}`;
 }
 
-/** Text from a model or from SonarQube, which must not become markup, a mention or a link to another issue. */
+/** What GitHub links: `@octocat` and `@octocat/team`, `#12` also after the name of a repository, and `GH-12`. */
+const LINKED = [/(?<![a-z\d])@[a-z\d]/i, /#\d+(?![a-z\d])/i, /(?<![a-z\d])gh-\d+(?![a-z\d])/i];
+const ENTITIES: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;' };
+
+/**
+ * Text from a model or from SonarQube, which must not become markup, a mention or a link to another issue. What GitHub
+ * would link goes into a code span. An entity does not help, because GitHub decodes it before it looks for links.
+ */
 export function inText(text: string): string {
-  return onOneLine(text)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll(/[\\`*_[\]|~]/g, String.raw`\$&`)
-    .replaceAll('@', '&#64;')
-    .replaceAll(/#(?=\d)/g, '&#35;');
+  // The words here have every character that a link can have, so no two code spans touch.
+  return onOneLine(text).replaceAll(/[\w./:@#-]+|[^\w./:@#-]+/g, (part) => {
+    if (!LINKED.some((link) => link.test(part))) return withoutMarkup(part);
+    const word = withoutEnding(part, /[.:]/);
+    return inCode(word) + part.slice(word.length);
+  });
+}
+
+function withoutMarkup(text: string): string {
+  return text.replaceAll(/[&<\\`*_[\]|~]/g, (sign) => ENTITIES[sign] ?? `\\${sign}`);
 }
 
 function onOneLine(text: string): string {

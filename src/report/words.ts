@@ -247,6 +247,7 @@ export function corrections(facts: NightFacts, desk: Readonly<{ cut: number; edi
     ...processTroubles(facts, clock),
     ...restLines(facts.rests, clock),
     ...jobTroubles(facts),
+    limitLine(facts),
     survivorLine(survived(facts)),
     ...reviewTroubles(facts),
     ...planningTroubles(facts),
@@ -333,6 +334,11 @@ function jobTroubles(facts: NightFacts): string[] {
     said(sessions.failed, (n) => `Tirion failed ${times(n)}.`),
     said(sessions.stoppedShort, (n) => `Tirion stopped short ${times(n)}.`),
   ];
+}
+
+function limitLine({ spendingLimit, jobsNeverStarted }: NightFacts): string {
+  if (spendingLimit === null) return '';
+  return said(jobsNeverStarted, (n) => `The spending limit left ${count(n, 'job')} undone: ${spendingLimit.why}.`);
 }
 
 function survivorLine(jobs: readonly JobFacts[]): string {
@@ -436,12 +442,20 @@ export function shiftNotes(facts: NightFacts, clock: Clock): Note[] {
     { name: 'Tirion sessions', value: figure(sessions.count) },
     ...(sessions.hung === 0 ? [] : [{ name: 'Tirion hung', value: `${times(sessions.hung)}, ended by the crew` }]),
     { name: 'At list prices', value: sessions.costUsd.known ? dollars(sessions.costUsd.value) : `Left out. ${sessions.costUsd.why}` },
+    ...limitNote(facts, clock),
     { name: 'Jobs never started', value: figure(facts.jobsNeverStarted) },
     ...earlierNote(facts),
     { name: 'Bugs that hung the tests', value: `${figure(bugs.timedOut)}${bugs.timedOut === 0 ? '' : ', counted as caught'}` },
     ...(bugs.plantedAgain === 0 ? [] : [{ name: 'Planted again to check', value: figure(bugs.plantedAgain) }]),
     ...(bugs.wiredLater === 0 ? [] : [{ name: 'Alarms for holes found later', value: figure(bugs.wiredLater) }]),
   ];
+}
+
+function limitNote({ spendingLimit }: NightFacts, clock: Clock): Note[] {
+  if (spendingLimit === null) return [];
+  const { at, maxCostUsd, costUsd } = spendingLimit;
+  const what = costUsd === null ? 'could not be kept without a price, so no new job began after' : 'reached at';
+  return [{ name: 'Spending limit', value: `${dollars(maxCostUsd)}, ${what} ${clock.time(at)}` }];
 }
 
 function earlierNote({ jobs }: NightFacts): Note[] {

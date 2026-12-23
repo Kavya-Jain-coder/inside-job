@@ -46,6 +46,8 @@ export type Config = Readonly<{
   secondModel: string | undefined;
   /** The most holes that one job gets. */
   holesPerJob: number;
+  /** What the coding sessions of a night may cost at list prices, in US dollars. Undefined means no limit. */
+  maxCostUsd: number | undefined;
   /** The only GitHub repository the crew may touch, as owner/name. */
   repo: string | undefined;
   gateWaitMinutes: number;
@@ -148,6 +150,11 @@ const SETTINGS = {
     flag: 'holes-per-job',
     accepts: 'a whole number from 1 to 10',
   },
+  maxCost: {
+    variable: 'INSIDE_JOB_MAX_COST',
+    flag: 'max-cost',
+    accepts: 'an amount in US dollars from 0.01 to 999999.99, without a currency sign, such as 20 or 7.50',
+  },
   repo: {
     variable: 'INSIDE_JOB_REPO',
     flag: 'repo',
@@ -228,6 +235,7 @@ export function loadConfig(args: readonly string[], env: Environment): Config {
     }),
     secondModel: read(SETTINGS.secondModel, modelId),
     holesPerJob: Number(read(SETTINGS.holesPerJob, matching(/^(?:[1-9]|10)$/)) ?? DEFAULT_HOLES_PER_JOB),
+    maxCostUsd: read(SETTINGS.maxCost, dollarAmount),
     repo: read(SETTINGS.repo, matching(/^[A-Za-z\d][A-Za-z\d-]*\/(?!\.{1,2}$)[\w.-]+$/)),
     gateWaitMinutes: read(SETTINGS.gateWaitMinutes, numberUpTo(120)) ?? 15,
     merge: read(SETTINGS.merge, (text) => MERGES.find((merge) => merge === text)),
@@ -276,6 +284,11 @@ function numberUpTo(limit: number): (text: string) => number | undefined {
     const value = Number(text);
     return value > 0 && value <= limit ? value : undefined;
   };
+}
+
+function dollarAmount(text: string): number | undefined {
+  const value = /^\d{1,6}(?:\.\d{1,2})?$/.test(text) ? Number(text) : 0;
+  return value > 0 ? value : undefined;
 }
 
 /**

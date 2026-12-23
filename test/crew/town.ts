@@ -106,6 +106,8 @@ export type Script = Readonly<{
   openIssues?: readonly OpenIssue[];
   /** The Scout turns the order around and adds a job that does not exist. Without it, the model gives no answer at all. */
   scout?: 'backwards';
+  /** What Tirion says that each session cost. Without it, Tirion gives no price. */
+  costUsd?: number;
   /** The merge of this pull request also loses this file, as a careless resolution of a conflict would. */
   loses?: Readonly<{ pull: number; file: string }>;
   /** SonarQube has not analysed any pull request yet. */
@@ -155,7 +157,8 @@ if (play === 'quota') {
 }
 if (play === 'offline') process.exit(75);
 
-const answerWith = (text) => fs.writeFileSync(flag('--result-file'), JSON.stringify({ exit_classification: 'success', final_text: text }));
+const price = script.costUsd === undefined ? {} : { usage: { session: { estimated_usd_micros: Math.round(script.costUsd * 1e6) } } };
+const answerWith = (text) => fs.writeFileSync(flag('--result-file'), JSON.stringify({ exit_classification: 'success', final_text: text, ...price }));
 const source = 'lib/rules.js';
 const edit = (from, to) => fs.writeFileSync(source, fs.readFileSync(source, 'utf8').replace(from, to));
 if (role === 'renovator') {
