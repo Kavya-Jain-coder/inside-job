@@ -151,19 +151,26 @@ function callsIn(directory: string): Array<{ what: string; number: number; at: n
   });
 }
 
-/** Runs the audit as a program, because its exit code and its lines are what people use. */
-function audit(directory: string, env: NodeJS.ProcessEnv): Promise<{ code: number; lines: string[]; stderr: string }> {
+type Printed = Readonly<{ code: number; asks: string | undefined; lines: string[]; stderr: string }>;
+
+/**
+ * Runs the audit as a program, because its exit code and its lines are what people use. `asks` is the first line, and
+ * `lines` are the others.
+ */
+function audit(directory: string, env: NodeJS.ProcessEnv): Promise<Printed> {
   return new Promise((resolve) => {
     execFile(process.execPath, [AUDIT, directory], { env }, (error, stdout, stderr) => {
-      resolve({ code: Number(error?.code ?? 0), lines: stdout.trimEnd().split('\n'), stderr });
+      const [asks, ...lines] = stdout.trimEnd().split('\n');
+      resolve({ code: Number(error?.code ?? 0), asks, lines, stderr });
     });
   });
 }
 
 test('a true log is confirmed', async (t) => {
   const { directory, env, asked } = await night(t, [OPENED, GATE, MERGED]);
-  const { code, lines, stderr } = await audit(directory, env);
+  const { code, asks, lines, stderr } = await audit(directory, env);
   assert.equal(code, 0, stderr);
+  assert.equal(asks, `Asks GitHub about ${REPO} and SonarQube about someone_picomatch.`);
   assert.deepEqual(lines, [
     `confirmed     2026-12-23T01:00:02Z pull request 7 opened with commit ${HEAD}`,
     `confirmed     2026-12-23T01:16:00Z gate of pull request 7 was "passed" for commit ${HEAD}`,
@@ -378,8 +385,72 @@ test('without SonarQube settings the gates cannot be checked, and the rest is', 
   const { directory, env } = await night(t, [GATE, MERGED]);
   const { code, lines } = await audit(directory, { ...env, SONAR_PROJECT: '' });
   assert.equal(code, 0);
-  assert.match(lines[0] ?? '', /^cannot check .*SONAR_PROJECT is not set$/);
+  assert.match(lines[0] ?? '', /^cannot check .*: the log does not name SonarQube's project, and SONAR_PROJECT is not set$/);
   assert.match(lines[1] ?? '', /^confirmed /);
+});
+
+/** Adds GitHub's checks to the log, as the crew notes them, with one link for each. */
+function addChecks(events: string, links: readonly string[]): void {
+  const checks = links.map((link) => ({ name: 'SonarCloud Code Analysis', result: 'passed', link }));
+  const event = { time: '2026-12-23T01:16:30Z', kind: 'checks', data: { number: 7, head: HEAD, status: 'passed', checks } };
+  appendFileSync(events, `${JSON.stringify(event)}\n`);
+}
+
+const clockInFor = (project: string): Entry => ['00:59:30', 'clock-in', { project }];
+
+test('the project comes from the log before the settings, and from clock-in before the links', async (t) => {
+  const cases: ReadonlyArray<readonly [entries: readonly Entry[], linked: readonly string[], setting: string, asked: string]> = [
+    [[clockInFor('from:clock-in')], [], '', 'from:clock-in'],
+    [[clockInFor('from:clock-in')], ['from_link'], 'from_settings', 'from:clock-in'],
+    [[], ['from_link', 'from_link'], '', 'from_link'],
+    [[], ['from_link'], 'from_settings', 'from_link'],
+    [[], [], 'from_settings', 'from_settings'],
+  ];
+  for (const [entries, linked, setting, project] of cases) {
+    const { directory, env, asked, events } = await night(t, [...entries, GATE]);
+    addChecks(events, linked.map((id) => `${env.SONAR_HOST_URL}/dashboard?id=${id}&pullRequest=7`));
+    const { asks, lines } = await audit(directory, { ...env, SONAR_PROJECT: setting });
+    assert.equal(asks, `Asks GitHub about ${REPO} and SonarQube about ${project}.`);
+    assert.match(lines[0] ?? '', /^confirmed /);
+    const query = new URLSearchParams({ project });
+    assert.deepEqual(asked, [`/api/project_pull_requests/list?${query}`, `Bearer ${TOKEN}`]);
+  }
+});
+
+test('a project that the log does not name for certain is not guessed', async (t) => {
+  const several = 'the log names more than one SonarQube project';
+  const impossible = 'what the log names cannot be the key of a project';
+  const nothing = "the log does not name SonarQube's project";
+  const cases: ReadonlyArray<readonly [entries: readonly Entry[], linksTo: (host: string) => readonly string[], problem: string]> = [
+    [[], (host) => [`${host}/dashboard?id=one`, `${host}/dashboard?id=two`], several],
+    [[], (host) => [`${host}/dashboard?id=one&id=two`], several],
+    [[], (host) => [`${host}/dashboard?id=123`], impossible],
+    [[], (host) => [`${host}/dashboard?id=a%20b`], impossible],
+    [[], (host) => [`${host}/dashboard?id=`], impossible],
+    [[clockInFor('a/b')], (host) => [`${host}/dashboard?id=one`], impossible],
+    [[], () => ['https://sonarcloud.example/dashboard?id=one'], nothing],
+    [[], (host) => [`${host}@sonarcloud.example/dashboard?id=one`, `https://sonarcloud.example/?at=${host}/dashboard?id=one`], nothing],
+    [[], (host) => [`${host}/dashboard`, `${host}/elsewhere?id=one`, 'no link', ''], nothing],
+  ];
+  for (const [entries, linksTo, problem] of cases) {
+    const { directory, env, asked, events } = await night(t, [...entries, GATE]);
+    addChecks(events, linksTo(env.SONAR_HOST_URL));
+    const without = await audit(directory, { ...env, SONAR_PROJECT: '' });
+    assert.equal(without.asks, `Asks GitHub about ${REPO} and SonarQube about no project.`);
+    assert.ok(without.lines[0]?.endsWith(`: ${problem}, and SONAR_PROJECT is not set`), without.lines[0]);
+    assert.equal(asked.length, 0);
+    const { asks, lines } = await audit(directory, env);
+    assert.equal(asks, `Asks GitHub about ${REPO} and SonarQube about someone_picomatch.`);
+    assert.match(lines[0] ?? '', /^confirmed /);
+  }
+});
+
+test('without any settings, links to sonarcloud.io name the project', async (t) => {
+  // The log claims nothing about a gate, so nobody asks the real SonarQube.
+  const { directory, env, events } = await night(t, [MERGED]);
+  addChecks(events, ['https://sonarcloud.io/dashboard?id=someone_else&pullRequest=7', 'https://github.com/someone/picomatch/actions/runs/1']);
+  const { asks } = await audit(directory, { PATH: env.PATH });
+  assert.equal(asks, `Asks GitHub about ${REPO} and SonarQube about someone_else.`);
 });
 
 test('every confirmed fix is asked about again, and an answer that was no confirmation claims nothing', async (t) => {
