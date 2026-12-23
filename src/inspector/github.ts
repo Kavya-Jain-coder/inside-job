@@ -338,8 +338,11 @@ export class GitHub {
 
   /** Closes the pull request with the reason as a comment. One that is already closed is left as it is. */
   async closeWithReason(pullRequest: number, reason: string): Promise<void> {
-    await this.#checkRepository();
-    const { state, comments } = await this.#view(pullRequest);
+    const defaultBranch = await this.#checkRepository();
+    const { state, comments, baseRefName } = await this.#view(pullRequest);
+    if (this.#nightBranch !== undefined && baseRefName === defaultBranch) {
+      throw new GitHubError(`Refused to close pull request ${pullRequest}: it goes into ${defaultBranch}, where only a human decides.`);
+    }
     if (state === 'MERGED') throw new GitHubError(`Refused to close pull request ${pullRequest}: it is merged.`);
     if (state === 'CLOSED') return;
     // gh comments first and closes second, so an interrupted close may have left the comment behind.

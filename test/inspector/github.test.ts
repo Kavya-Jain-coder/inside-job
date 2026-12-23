@@ -259,7 +259,8 @@ test('for a human, only the branch of the night takes merges, and the default br
   github.workInto('inside-job/night-1');
   const refused = { name: 'GitHubError', message: /it goes into master, where only a human merges/ };
   await assert.rejects(github.mergeWhenPassed(PASSED), refused);
-  assert.equal(count('pr merge'), 0);
+  await assert.rejects(github.closeWithReason(1, 'No.'), { message: /where only a human decides/ });
+  assert.deepEqual([count('pr merge'), count('pr close')], [0, 0]);
   const second = { pullRequest: 2, headCommit: HEAD_COMMIT, gate: gateFor(HEAD_COMMIT, 'passed', 2), checks: checksFor(HEAD_COMMIT, 'passed', 2) };
   assert.equal(await github.mergeWhenPassed(second), MERGE_COMMIT);
   assert.equal((await github.ensurePullRequest({ branch: 'inside-job/two', title: 'T', body: 'B' })).number, 3);
