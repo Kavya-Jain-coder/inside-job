@@ -18,6 +18,9 @@ export type CoderConfig = Readonly<{
   effort: string | undefined;
 }>;
 
+/** Who merges into the default branch. */
+export type Merge = 'crew' | 'human';
+
 export type Config = Readonly<{
   /** The checkout to break into. */
   target: string | undefined;
@@ -46,6 +49,8 @@ export type Config = Readonly<{
   /** The only GitHub repository the crew may touch, as owner/name. */
   repo: string | undefined;
   gateWaitMinutes: number;
+  /** Undefined lets the crew merge, unless the default branch wants an approval. */
+  merge: Merge | undefined;
   /** Works as if no other night had been there. */
   fresh: boolean;
   sonar: SonarConfig;
@@ -153,6 +158,11 @@ const SETTINGS = {
     flag: 'gate-wait-minutes',
     accepts: 'a number above 0 and up to 120',
   },
+  merge: {
+    variable: 'INSIDE_JOB_MERGE',
+    flag: 'merge',
+    accepts: 'crew or human',
+  },
   sonarHostUrl: {
     variable: 'SONAR_HOST_URL',
     accepts: 'an https URL without a user name or password (http only for localhost)',
@@ -173,6 +183,7 @@ export const CONFIG_VARIABLES: readonly string[] = Object.values(SETTINGS).map((
 /** A flag without a value. It has no variable, because one that stays set would make the crew forget every night. */
 const FRESH = 'fresh';
 
+const MERGES: readonly Merge[] = ['crew', 'human'];
 const DEFAULT_HOURS = 8;
 const DEFAULT_HOLES_PER_JOB = 4;
 
@@ -219,6 +230,7 @@ export function loadConfig(args: readonly string[], env: Environment): Config {
     holesPerJob: Number(read(SETTINGS.holesPerJob, matching(/^(?:[1-9]|10)$/)) ?? DEFAULT_HOLES_PER_JOB),
     repo: read(SETTINGS.repo, matching(/^[A-Za-z\d][A-Za-z\d-]*\/(?!\.{1,2}$)[\w.-]+$/)),
     gateWaitMinutes: read(SETTINGS.gateWaitMinutes, numberUpTo(120)) ?? 15,
+    merge: read(SETTINGS.merge, (text) => MERGES.find((merge) => merge === text)),
     fresh,
     sonar: sonarConfig(
       read(SETTINGS.sonarHostUrl, serviceUrl) ?? 'https://sonarcloud.io',

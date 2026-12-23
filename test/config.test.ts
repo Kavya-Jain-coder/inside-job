@@ -81,6 +81,12 @@ test('the second opinion and the size of a job can be set by variable or flag', 
   assert.deepEqual([fromFlags.secondModel, fromFlags.holesPerJob], ['strong-2', 1]);
 });
 
+test('who merges can be set by variable or flag, and is open without either', () => {
+  assert.equal(loadConfig([], {}).merge, undefined);
+  assert.equal(loadConfig([], { INSIDE_JOB_MERGE: 'human' }).merge, 'human');
+  assert.equal(loadConfig(['--merge', 'crew'], { INSIDE_JOB_MERGE: 'human' }).merge, 'crew');
+});
+
 const INVALID: ReadonlyArray<readonly [variable: string, values: readonly string[], accepts: RegExp]> = [
   ['INSIDE_JOB_TARGET', ['/no/such/directory'], /existing directory/],
   ['INSIDE_JOB_FILES', ['../secret.js', '/etc/hosts', 'a.js,,b.js'], /inside the target/],
@@ -97,6 +103,7 @@ const INVALID: ReadonlyArray<readonly [variable: string, values: readonly string
   ['INSIDE_JOB_MODEL', ['gpt', ':model'], /vendor:model/],
   ['INSIDE_JOB_REPO', ['picomatch', 'https://github.com/a/b', 'a/..'], /owner\/name/],
   ['INSIDE_JOB_GATE_WAIT_MINUTES', ['0', '121'], /up to 120/],
+  ['INSIDE_JOB_MERGE', ['me', 'Crew', 'crew,human'], /crew or human/],
   ['SONAR_HOST_URL', ['sonarcloud.io', 'http://sonar.example', 'https://me:pw@sonar.example'], /https URL/],
   ['SONAR_PROJECT', ['has space', '123'], /project key/],
   ['SONAR_TOKEN', ['two words'], /token/],
