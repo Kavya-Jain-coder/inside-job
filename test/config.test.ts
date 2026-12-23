@@ -64,6 +64,13 @@ test('the full check is the test command unless it is set', () => {
   assert.deepEqual(config.testCommand, ['npx', 'mocha']);
 });
 
+test('a night has no spending limit unless it is set by variable or flag', () => {
+  const env = { INSIDE_JOB_MAX_COST: '7.50' };
+  assert.equal(loadConfig([], {}).maxCostUsd, undefined);
+  assert.equal(loadConfig([], env).maxCostUsd, 7.5);
+  assert.equal(loadConfig(['--max-cost', '20'], env).maxCostUsd, 20);
+});
+
 test('who does the work can be set by variable or flag', () => {
   const config = loadConfig(['--coder-effort', 'xhigh'], {
     INSIDE_JOB_CODER_PROFILE: 'claude-plan',
@@ -79,13 +86,6 @@ test('the second opinion and the size of a job can be set by variable or flag', 
   assert.deepEqual([fromVariables.secondModel, fromVariables.holesPerJob], ['strong-1', 10]);
   const fromFlags = loadConfig(['--second-model', 'strong-2', '--holes-per-job', '1'], env);
   assert.deepEqual([fromFlags.secondModel, fromFlags.holesPerJob], ['strong-2', 1]);
-});
-
-test('a night has no spending limit unless it is set by variable or flag', () => {
-  const env = { INSIDE_JOB_MAX_COST: '7.50' };
-  assert.equal(loadConfig([], {}).maxCostUsd, undefined);
-  assert.equal(loadConfig([], env).maxCostUsd, 7.5);
-  assert.equal(loadConfig(['--max-cost', '20'], env).maxCostUsd, 20);
 });
 
 const INVALID: ReadonlyArray<readonly [variable: string, values: readonly string[], accepts: RegExp]> = [

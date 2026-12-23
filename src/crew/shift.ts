@@ -34,10 +34,10 @@ import type { JobPayload, JobTools, WaitReason } from './job.ts';
 import { askSonar, commentOn, lastWords, logLastWord, noAnswer, openQuestions } from './last-word.ts';
 import type { LastWord, Question } from './last-word.ts';
 import { JobLease, enqueue, lockOut } from './lease.ts';
-import { limitReached } from './limit.ts';
-import type { LimitReached } from './limit.ts';
 import { Heartbeat, breakerOf, dataOf, endOfShift, lookMs, sleepUntil, slowestJobMs } from './pace.ts';
 import type { Breaker } from './pace.ts';
+import { limitReached } from './limit.ts';
+import type { LimitReached } from './limit.ts';
 import { readPast } from './past.ts';
 import type { Past } from './past.ts';
 import {
