@@ -10,13 +10,15 @@ permissions:
 
 jobs:
   check:
-    name: Node.js ${{ matrix.node }}
+    name: Node.js ${{ matrix.node }}, part ${{ matrix.part }} of 3
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         node: ['22.18.0', '26']
+        # Together they run every test once.
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,5 +27,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm ci --ignore-scripts
-      - run: npm run check
+      - run: npm run typecheck
+      - run: node --test --test-shard=${{ matrix.part }}/3 "test/**/*.test.ts"
       - run: npm run plug-test
+        if: matrix.part == 1
