@@ -31,6 +31,18 @@ test('a job with an open pull request is finished after clock-out time, and no o
   assert.equal(dataOf(ofKind(events, 'clock-out')[0])['reason'], 'time');
 });
 
+test('a pull request that is being opened when the time runs out gets the same line, once', async (t) => {
+  const town = await buildTown(t, { createsAfter: Date.now() + HOURS * 3_600_000 + 5000 });
+  const { code, events, jobs, boots } = await workShift(town, () => false, {}, UNTIL_THE_TIME_IS_UP);
+  assert.equal(code, 0);
+  const [opened] = ofKind(events, 'pull-request');
+  assert.ok(timeOf(opened) >= Date.parse(boots[0]?.startedAt ?? '') + HOURS * 3_600_000, 'it was opened too early for this test');
+  const [told, ...others] = events.filter(isTimeUp);
+  assert.deepEqual([told?.message, others], ['the time is up; the job with the open pull request may finish, for up to 10 min', []]);
+  assert.ok((told?.id ?? Infinity) < (events.find((event) => event.kind === 'gate')?.id ?? 0), 'it is said before the wait for the gate ends');
+  assert.deepEqual(inShort(jobs, events), ['wire isSmall in lib/rules.js: merged']);
+});
+
 test('the overtime has an end, also for a job that waits for quota', async (t) => {
   const town = await buildTown(t, { verdicts: [{ gate: 'ERROR' }], locksmith: ['good', 'quota'] });
   const options = { firstWaitMs: 500, overtimeMs: 3000 };
@@ -54,6 +66,7 @@ test('a crew that is killed in the overtime comes back and finishes the pull req
   assert.equal(code, 0);
   assert.deepEqual(jobs.map(({ outcome }) => outcome), ['merged', null]);
   assert.equal(ofKind(events, 'merged').length, 1);
+  assert.equal(events.filter(isTimeUp).length, 1);
   assert.equal(dataOf(ofKind(events, 'restart')[0])['step'], 'gate');
   assert.equal(dataOf(ofKind(events, 'clock-out')[0])['reason'], 'time');
 });

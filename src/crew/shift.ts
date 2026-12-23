@@ -86,6 +86,8 @@ const OVERTIME_MS = 10 * 60_000;
 /** More than a small library has: picomatch has 1,933. More files are surveyed once these are dealt with. */
 const BUGS_PER_BATCH = 3000;
 
+const TIME_IS_UP = 'the time is up';
+
 /** What the events of a survey are called when it looks at one function only. */
 const LOOK_KINDS: Readonly<Record<string, string>> = { 'survey-started': 'look-started', 'survey-finished': 'look-finished' };
 
@@ -175,6 +177,7 @@ class Shift {
   readonly #tools: JobTools;
   readonly #past: Past;
   #endReason: EndReason = 'time';
+  #toldOvertime = false;
   #nothingLeft = false;
   #isLooking = false;
 
@@ -257,13 +260,23 @@ class Shift {
     const endsInARest = reason === 'time' && this.#breaker().restsUntil >= this.#endsAt;
     this.#endReason = endsInARest ? 'breaker' : reason;
     this.#stop.abort(new ShiftOver());
-    if (reason !== 'time' || !this.#hasOpenPullRequest()) return;
+    this.#tellOvertime();
+  }
+
+  /** Says once that a job goes on. Its pull request can also be opened at the very moment in which the time runs out. */
+  #tellOvertime(): void {
     const minutes = Math.ceil((this.#overtimeEndsAt - Date.now()) / 60_000);
-    this.#log('crew', `the time is up; the job with the open pull request may finish, for up to ${minutes} min`, {});
+    const isDue = this.#endReason !== 'stopped' && !this.#signal.aborted && minutes > 0;
+    if (this.#toldOvertime || !isDue || !this.#hasOpenPullRequest()) return;
+    this.#toldOvertime = true;
+    // An earlier boot can have said it.
+    if (this.#ledger.events().some(({ message }) => message.startsWith(TIME_IS_UP))) return;
+    this.#log('crew', `${TIME_IS_UP}; the job with the open pull request may finish, for up to ${minutes} min`, {});
   }
 
   #timeIsUp(): void {
     this.#end('time');
+    this.#tellOvertime();
     if (Date.now() >= this.#overtimeEndsAt) this.#cutOff.abort();
   }
 
@@ -276,6 +289,7 @@ class Shift {
     if (Date.now() >= this.#endsAt) this.#end('time');
     if (!this.#stop.signal.aborted) return false;
     if (this.#signal.aborted || !this.#hasOpenPullRequest()) return true;
+    this.#tellOvertime();
     return !hasPassed && Date.now() >= this.#overtimeEndsAt;
   }
 
