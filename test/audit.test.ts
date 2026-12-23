@@ -7,6 +7,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { auditNight } from '../src/audit.ts';
 import { Ledger } from '../src/ledger.ts';
 import { EVENTS_FILE, openLog } from '../src/log.ts';
 import type { LogData } from '../src/log.ts';
@@ -20,9 +21,19 @@ const HEAD = 'b'.repeat(40);
 const MERGE_COMMIT = 'd'.repeat(40);
 const URL_7 = `https://github.com/${REPO}/pull/7`;
 
-/** A stand-in for gh that knows the pull requests in the file next to it. */
+/** Each test that runs many programs ends by then, also on a slow machine. */
+const TEST_LIMIT_MS = 120_000;
+/** The file in which the stand-in for gh notes when it was asked for which pull request. */
+const CALLS_FILE = 'calls.log';
+
+/**
+ * A stand-in for gh that knows the pull requests in the file next to it. With `fails` it does not answer the first
+ * `times` questions about a pull request, and says `message` instead.
+ */
 const STAND_IN_GH = `#!${process.execPath}
-const pulls = JSON.parse(require('node:fs').readFileSync(__dirname + '/pulls.json', 'utf8'));
+const fs = require('node:fs');
+const pulls = JSON.parse(fs.readFileSync(__dirname + '/pulls.json', 'utf8'));
+const calls = __dirname + '/${CALLS_FILE}';
 const [group, action, number, repo] = process.argv.slice(2);
 const fail = (message) => { console.error(message); process.exit(1); };
 if (group + action === 'repoview' && number === 'github.com/${REPO}') {
@@ -31,7 +42,9 @@ if (group + action === 'repoview' && number === 'github.com/${REPO}') {
 }
 if (group + action !== 'prview' || repo !== '--repo=github.com/${REPO}') fail('stand-in gh: wrong call');
 if ('SONAR_TOKEN' in process.env) fail('stand-in gh: saw the SonarQube token');
-if (pulls.down) fail('error connecting to api.github.com');
+fs.appendFileSync(calls, 'start ' + number + ' ' + Date.now() + '\\n');
+const asked = fs.readFileSync(calls, 'utf8').split('\\n').filter((line) => line.startsWith('start ' + number + ' ')).length;
+if (pulls.fails && asked <= pulls.fails.times) fail(pulls.fails.message);
 if (!pulls[number]) fail('GraphQL: Could not resolve to a PullRequest with the number of ' + number + '.');
 console.log(JSON.stringify(pulls[number]));
 `;
@@ -61,7 +74,14 @@ const MERGED: Entry = ['01:20:03', 'merged', { number: 7, head: HEAD, commit: ME
 
 const FIXED: Entry = ['01:21:00', 'last-word', { number: 7, issue: 'issue-1', gone: true }];
 
-type Outside = Readonly<{ pulls?: object; analyses?: object[]; sonarStatus?: number; openIssues?: object }>;
+type Outside = Readonly<{
+  pulls?: object;
+  analyses?: object[];
+  sonarStatus?: number;
+  /** What SonarQube does with its first questions, before it answers as usual. */
+  sonarFirst?: ReadonlyArray<number | 'hang up' | 'hang up half way'>;
+  openIssues?: object;
+}>;
 
 /** Writes a log, and answers for GitHub and SonarQube with stand-ins. */
 async function night(t: TestContext, entries: readonly Entry[], outside: Outside = {}) {
@@ -78,9 +98,20 @@ async function night(t: TestContext, entries: readonly Entry[], outside: Outside
   writeFileSync(join(directory, 'pulls.json'), JSON.stringify(outside.pulls ?? { 7: PULL }));
 
   const asked: Array<string | undefined> = [];
+  const first = [...(outside.sonarFirst ?? [])];
   const server = createServer((request, response) => {
     asked.push(request.url, request.headers.authorization);
-    response.writeHead(outside.sonarStatus ?? 200, { 'x-stand-in': 'sonar' });
+    const trouble = first.shift();
+    if (trouble === 'hang up') {
+      response.destroy();
+      return;
+    }
+    if (trouble === 'hang up half way') {
+      response.writeHead(200, { 'content-length': 1000 });
+      response.write('{', () => response.destroy());
+      return;
+    }
+    response.writeHead(trouble ?? outside.sonarStatus ?? 200, { 'x-stand-in': 'sonar' });
     const isAboutIssues = request.url?.startsWith('/api/issues/search?') === true;
     const issues = outside.openIssues ?? { paging: { total: 0 }, issues: [] };
     response.end(JSON.stringify(isAboutIssues ? issues : { pullRequests: outside.analyses ?? [ANALYSIS] }));
@@ -94,6 +125,20 @@ async function night(t: TestContext, entries: readonly Entry[], outside: Outside
     SONAR_TOKEN: TOKEN,
   };
   return { directory, env, asked, events: join(directory, EVENTS_FILE) };
+}
+
+/** Audits without the program around it, so that a test does not have to sit through the real pauses. */
+function auditHere({ directory, env }: Awaited<ReturnType<typeof night>>, retryDelayMs = 1) {
+  const sonar = { hostUrl: env.SONAR_HOST_URL, project: env.SONAR_PROJECT, token: env.SONAR_TOKEN };
+  return auditNight(directory, { repo: REPO, sonar }, { gh: join(directory, 'gh'), retryDelayMs });
+}
+
+/** What the stand-in for gh noted, oldest first. */
+function callsIn(directory: string): Array<{ what: string; number: number; at: number }> {
+  return readFileSync(join(directory, CALLS_FILE), 'utf8').trimEnd().split('\n').map((line) => {
+    const [what = '', number, at] = line.split(' ');
+    return { what, number: Number(number), at: Number(at) };
+  });
 }
 
 /** Runs the audit as a program, because its exit code and its lines are what people use. */
@@ -155,7 +200,7 @@ test('what the outside world no longer says cannot be checked, and is no error',
     [GATE, /only has its gate for commit a{40}$/, { analyses: [{ ...ANALYSIS, commit: { sha: FIRST_HEAD } }] }],
     [GATE, /SonarQube answered 401$/, { sonarStatus: 401 }],
     [['01:16:00', 'gate', { ...GATE[2], status: 'none' }], /no gate was seen in time$/],
-    [MERGED, /gh pr view failed: error connecting to api\.github\.com$/, { pulls: { down: true } }],
+    [MERGED, /gh pr view failed: error connecting to api\.github\.com$/, { pulls: { fails: { message: 'error connecting to api.github.com', times: 3 } } }],
     [['01:20:03', 'merged', {}], /the entry names no pull request$/],
   ];
   for (const [entry, reason, outside] of cases) {
@@ -165,6 +210,81 @@ test('what the outside world no longer says cannot be checked, and is no error',
     assert.match(lines[0] ?? '', reason);
     assert.equal(code, 0);
   }
+});
+
+const HICCUPS = [
+  'Post "https://api.github.com/graphql": net/http: TLS handshake timeout',
+  'error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com',
+  'HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)',
+  'GraphQL: API rate limit exceeded for user ID 1.',
+];
+
+test('GitHub is asked three times when there is a hiccup, with a pause that grows', { timeout: TEST_LIMIT_MS }, async (t) => {
+  const pauseMs = 50;
+  for (const message of HICCUPS) {
+    const made = await night(t, [MERGED], { pulls: { 7: PULL, fails: { message, times: 2 } } });
+    const { findings } = await auditHere(made, pauseMs);
+    assert.deepEqual(findings.map(({ result }) => result), ['confirmed'], message);
+    const [first, second, third, ...more] = callsIn(made.directory).map(({ at }) => at);
+    assert.ok(first !== undefined && second !== undefined && third !== undefined);
+    assert.equal(more.length, 0);
+    assert.ok(second - first >= pauseMs, `The first pause took ${second - first} ms.`);
+    assert.ok(third - second >= pauseMs * 2, `The second pause took ${third - second} ms.`);
+  }
+});
+
+test('after three tries the entry cannot be checked, for the last reason', { timeout: TEST_LIMIT_MS }, async (t) => {
+  for (const message of HICCUPS) {
+    const made = await night(t, [MERGED], { pulls: { 7: PULL, fails: { message, times: 3 } } });
+    const { findings } = await auditHere(made);
+    assert.equal(findings[0]?.result, 'cannot check');
+    assert.equal(findings[0]?.reason, `gh pr view failed: ${message.split('\n')[0]}`);
+    assert.equal(callsIn(made.directory).length, 3);
+  }
+});
+
+test('GitHub is not asked again when it says no', { timeout: TEST_LIMIT_MS }, async (t) => {
+  const cases = [
+    ['GraphQL: Could not resolve to a PullRequest with the number of 7. (repository.pullRequest)', 'differs'],
+    ['GraphQL: Resource not accessible by personal access token (repository.pullRequest)', 'cannot check'],
+    ['HTTP 401: Bad credentials (https://api.github.com/graphql)', 'cannot check'],
+    ['To get started with GitHub CLI, please run:  gh auth login', 'cannot check'],
+  ] as const;
+  for (const [message, result] of cases) {
+    const made = await night(t, [MERGED], { pulls: { 7: PULL, fails: { message, times: 1 } } });
+    const { findings } = await auditHere(made);
+    assert.deepEqual(findings.map((finding) => finding.result), [result], message);
+    assert.equal(callsIn(made.directory).length, 1, message);
+  }
+});
+
+test('SonarQube is asked again after a hiccup, and not when it says no', async (t) => {
+  const cases: ReadonlyArray<readonly [Outside, reason: string | undefined, questions: number]> = [
+    [{ sonarFirst: ['hang up', 'hang up half way'] }, undefined, 3],
+    [{ sonarFirst: [429, 503] }, undefined, 3],
+    [{ sonarFirst: [500, 'hang up', 503] }, 'SonarQube answered 503', 3],
+    [{ sonarFirst: [503, 503, 'hang up'] }, 'SonarQube could not be reached', 3],
+    [{ sonarFirst: [401] }, 'SonarQube answered 401', 1],
+    [{ sonarFirst: [403] }, 'SonarQube answered 403', 1],
+    [{ sonarFirst: [404] }, 'SonarQube answered 404', 1],
+  ];
+  for (const entry of [GATE, FIXED]) {
+    for (const [outside, reason, questions] of cases) {
+      const made = await night(t, [entry], outside);
+      const { findings } = await auditHere(made);
+      assert.equal(findings[0]?.result, reason === undefined ? 'confirmed' : 'cannot check');
+      assert.equal(findings[0]?.reason, reason);
+      assert.equal(made.asked.length / 2, questions);
+    }
+  }
+});
+
+test('a token that cannot be sent is no hiccup, and is not in the reason', { timeout: TEST_LIMIT_MS }, async (t) => {
+  const made = await night(t, [GATE]);
+  // A pause this long would run into the time limit.
+  const { findings } = await auditHere({ ...made, env: { ...made.env, SONAR_TOKEN: 'not\u0001real' } }, TEST_LIMIT_MS);
+  assert.equal(findings[0]?.reason, 'SonarQube could not be reached');
+  assert.equal(made.asked.length, 0);
 });
 
 test('a late entry is fine after a crash, and so is a second try on the same pull request', async (t) => {
@@ -233,7 +353,7 @@ test('every confirmed fix is asked about again, and an answer that was no confir
     [{ openIssues: listed(1, 'issue-0') }, /^confirmed /, 0],
     [{ openIssues: listed(900, 'issue-0') }, /^cannot check .*did not list every open issue$/, 0],
     [{ openIssues: {} }, /^cannot check .*does not understand$/, 0],
-    [{ sonarStatus: 503 }, /^cannot check .*SonarQube answered 503$/, 0],
+    [{ sonarStatus: 403 }, /^cannot check .*SonarQube answered 403$/, 0],
   ];
   for (const [outside, line, expected] of cases) {
     const { directory, env, asked } = await night(t, [FIXED, ...others], outside);
