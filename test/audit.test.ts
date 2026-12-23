@@ -54,7 +54,9 @@ const OPENED: Entry = ['01:00:02', 'pull-request', { number: 7, url: URL_7, bran
 const GATE: Entry = ['01:16:00', 'gate', { number: 7, head: HEAD, status: 'passed' }];
 const MERGED: Entry = ['01:20:03', 'merged', { number: 7, head: HEAD, commit: MERGE_COMMIT }];
 
-type Outside = Readonly<{ pulls?: object; analyses?: object[]; sonarStatus?: number }>;
+const FIXED: Entry = ['01:21:00', 'last-word', { number: 7, issue: 'issue-1', gone: true }];
+
+type Outside = Readonly<{ pulls?: object; analyses?: object[]; sonarStatus?: number; openIssues?: object }>;
 
 /** Writes a log, and answers for GitHub and SonarQube with stand-ins. */
 async function night(t: TestContext, entries: readonly Entry[], outside: Outside = {}) {
@@ -74,7 +76,9 @@ async function night(t: TestContext, entries: readonly Entry[], outside: Outside
   const server = createServer((request, response) => {
     asked.push(request.url, request.headers.authorization);
     response.writeHead(outside.sonarStatus ?? 200, { 'x-stand-in': 'sonar' });
-    response.end(JSON.stringify({ pullRequests: outside.analyses ?? [ANALYSIS] }));
+    const isAboutIssues = request.url?.startsWith('/api/issues/search?') === true;
+    const issues = outside.openIssues ?? { paging: { total: 0 }, issues: [] };
+    response.end(JSON.stringify(isAboutIssues ? issues : { pullRequests: outside.analyses ?? [ANALYSIS] }));
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
@@ -184,6 +188,26 @@ test('without SonarQube settings the gates cannot be checked, and the rest is', 
   assert.equal(code, 0);
   assert.match(lines[0] ?? '', /^cannot check .*SONAR_PROJECT is not set$/);
   assert.match(lines[1] ?? '', /^confirmed /);
+});
+
+test('every confirmed fix is asked about again, and an answer that was no confirmation claims nothing', async (t) => {
+  const others = [false, null].map((gone): Entry => ['01:22:00', 'last-word', { ...FIXED[2], gone }]);
+  const listed = (total: number, ...keys: string[]) => ({ paging: { total }, issues: keys.map((key) => ({ key, message: 'Refactor this.' })) });
+  const cases: ReadonlyArray<readonly [Outside, RegExp, number]> = [
+    [{}, /^confirmed {5}\S+ SonarQube no longer reported issue issue-1 after pull request 7$/, 0],
+    [{ openIssues: listed(2, 'issue-0', 'issue-1') }, /^differs .*: SonarQube says it is open: Refactor this\.$/, 1],
+    [{ openIssues: listed(1, 'issue-0') }, /^confirmed /, 0],
+    [{ openIssues: listed(900, 'issue-0') }, /^cannot check .*did not list every open issue$/, 0],
+    [{ openIssues: {} }, /^cannot check .*does not understand$/, 0],
+    [{ sonarStatus: 503 }, /^cannot check .*SonarQube answered 503$/, 0],
+  ];
+  for (const [outside, line, expected] of cases) {
+    const { directory, env, asked } = await night(t, [FIXED, ...others], outside);
+    const { code, lines } = await audit(directory, env);
+    assert.match(lines[0] ?? '', line);
+    assert.deepEqual([code, lines.length], [expected, 2]);
+    assert.deepEqual(asked, ['/api/issues/search?componentKeys=someone_picomatch&issues=issue-1&resolved=false&ps=500', `Bearer ${TOKEN}`]);
+  }
 });
 
 test('a line cut short by a crash is reported, and the others are still checked', async (t) => {

@@ -19,6 +19,7 @@ const HEAD_COMMIT = 'b'.repeat(40);
 const ISSUES = '/api/issues/search';
 const GATE = '/api/qualitygates/project_status';
 const PULL_REQUESTS = '/api/project_pull_requests/list';
+const BRANCHES = '/api/project_branches/list';
 
 /** `hangUp` closes the connection without an answer. */
 type Reply = { status?: number; body?: unknown; hangUp?: boolean };
@@ -227,6 +228,57 @@ test('a SonarQube that stays unreachable gives none at the limit, but a request 
   assert.equal(gate.status, 'none');
   const unsendable = unreachable(`${TOKEN}\u0001`).waitForGate(PROJECT, 7, HEAD_COMMIT, { limitMinutes: 1 });
   await assert.rejects(unsendable, { name: 'SonarError', unreachable: false });
+});
+
+const mainAt = (sha: string | undefined, analysisDate = '2026-12-23T03:15:00+0200'): Reply => ({
+  body: {
+    branches: [
+      { name: 'side', isMain: false, commit: { sha: HEAD_COMMIT }, analysisDate },
+      { name: 'main', isMain: true, ...(sha === undefined ? {} : { commit: { sha } }), analysisDate },
+    ],
+  },
+});
+
+const isHead = (commit: string): Promise<boolean> => Promise.resolve(commit === HEAD_COMMIT);
+
+test('the issues of the main branch are read once a commit that is new enough was analysed', async (t) => {
+  const { client, requests } = await standInSonar(t, {
+    [BRANCHES]: (_query, call) => [mainAt(undefined), { status: 503 }, mainAt(OLD_COMMIT), mainAt(OLD_COMMIT)][call - 1] ?? mainAt(HEAD_COMMIT),
+    [ISSUES]: () => issuesAre('one'),
+  });
+  const asked: string[] = [];
+  const isEnough = (commit: string): Promise<boolean> => {
+    asked.push(commit);
+    return isHead(commit);
+  };
+  const { signal } = new AbortController();
+  const found = await client.waitForBranch(PROJECT, isEnough, { limitMinutes: 1, pollMs: 1, signal });
+  assert.deepEqual([found?.commit, found?.analysedAt], [HEAD_COMMIT, '2026-12-23T03:15:00+0200']);
+  assert.deepEqual(found?.issues.map(({ key }) => key), ['one']);
+  assert.deepEqual(asked, [OLD_COMMIT, HEAD_COMMIT], 'nobody is asked twice about the same commit');
+  assert.equal(requests.find(({ path }) => path === ISSUES)?.query.has('pullRequest'), false);
+});
+
+test('issues that another analysis of the main branch may have replaced are not accepted', async (t) => {
+  const { client } = await standInSonar(t, {
+    [BRANCHES]: (_query, call) => mainAt(HEAD_COMMIT, call === 1 ? 'first' : 'second'),
+    [ISSUES]: (_query, call) => issuesAre(call === 1 ? 'old' : 'current'),
+  });
+  const { signal } = new AbortController();
+  const found = await client.waitForBranch(PROJECT, isHead, { limitMinutes: 1, pollMs: 1, signal });
+  assert.deepEqual([found?.analysedAt, found?.issues.map(({ key }) => key)], ['second', ['current']]);
+});
+
+test('the wait for the main branch ends with its limit and with the signal, and a refusal is reported', async (t) => {
+  const { client } = await standInSonar(t, {
+    [BRANCHES]: (query) => (query.get('project') === PROJECT ? mainAt(OLD_COMMIT) : { status: 403 }),
+  });
+  const { signal } = new AbortController();
+  assert.equal(await client.waitForBranch(PROJECT, isHead, { limitMinutes: 0.003, pollMs: 1, signal }), undefined);
+  const stopped = AbortSignal.abort(new Error('The shift is over.'));
+  assert.equal(await client.waitForBranch(PROJECT, isHead, { limitMinutes: 1, pollMs: 1, signal: stopped }), undefined);
+  const refused = client.waitForBranch('private', isHead, { limitMinutes: 1, pollMs: 1, signal });
+  await assert.rejects(refused, { name: 'SonarError', status: 403 });
 });
 
 test('429 and 5xx are tried again, a limited number of times', async (t) => {

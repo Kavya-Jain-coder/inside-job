@@ -56,8 +56,8 @@ export type WorkOrder = Readonly<{
   task: string;
   /** Another model than the usual one, for this task only. */
   model?: string;
-  /** Writes one line in the night's log, in plain words. */
-  note: (line: string) => void;
+  /** Writes one line in the night's log, in plain words. `hung` marks one about a Tirion that hung. */
+  note: (line: string, kind?: 'hung') => void;
   /** How long the target's full check took the last time, when it is known. Tirion may run it too. */
   checkMs?: number | undefined;
   signal?: AbortSignal;
@@ -145,11 +145,11 @@ export class Coder {
     const first = await this.#openSession(order);
     if (!first.hung || order.signal?.aborted === true) return first.result;
     const silence = inWords(this.#patienceMs(order));
-    order.note(`Tirion hung: nothing but waiting for ${silence}. Its run was ended, and the same session goes on with the task`);
+    order.note(`Tirion hung: nothing but waiting for ${silence}. Its run was ended, and the same session goes on with the task`, 'hung');
     const { result, hung } = await this.#openSession({ ...order, task: afterHang(order.task) });
     const durationMs = first.result.durationMs + result.durationMs;
     if (!hung) return { ...result, durationMs };
-    order.note(`Tirion hung again on the same try, after another ${silence} of waiting. Its run was ended, and the try counts as stopped short`);
+    order.note(`Tirion hung again on the same try, after another ${silence} of waiting. Its run was ended, and the try counts as stopped short`, 'hung');
     return { ...result, durationMs, outcome: 'stopped-short', reason: 'Tirion hung twice while it waited for a command.' };
   }
 
@@ -588,6 +588,8 @@ export type SonarIssue = Readonly<{
   message: string;
   file: string;
   line?: number | undefined;
+  /** The pull request of a first repair that is merged and was not enough. A night makes no third one. */
+  repaired?: Readonly<{ number: number; url: string }>;
 }>;
 
 export type RenovationEvidence = Readonly<{
@@ -670,11 +672,19 @@ export function renovatorTask(issue: SonarIssue, evidence: RenovationEvidence): 
     '- Change only the source file named in the issue. Do not touch any test, package.json, lockfile or config file.',
     '- Fix the cause. Do not silence the rule with a comment or a setting, and add no new issue.',
     '- Keep the change as small as the fix allows.',
+    ...lowerComplexity(issue),
     '- Run the whole test suite before you finish. It must pass.',
     nodeRule(evidence.node),
     ...HOUSE_RULES,
     '',
     ...nodeVersions(evidence.node),
+    ...(issue.repaired === undefined
+      ? []
+      : [
+          'A first repair of this issue is merged already, and it was not enough: SonarQube has looked at the code below',
+          'and still reports the issue, in the words below. Go further this time, within the same rules.',
+          '',
+        ]),
     'The issue:',
     dataBlock(describeIssue(issue)),
     '',
@@ -684,6 +694,19 @@ export function renovatorTask(issue: SonarIssue, evidence: RenovationEvidence): 
     ...(findings === undefined ? [] : ['An earlier try had this problem:', dataBlock(findings), '']),
     'Finish with a short summary of what you changed and why behaviour is the same.',
   ].join('\n');
+}
+
+/** `Refactor this function to reduce its Cognitive Complexity from 26 to the 15 allowed.` */
+const COMPLEXITY_LIMIT = /complexity from \d+ to the (\d+) allowed/i;
+
+/** Tirion can only estimate the complexity, so a repair that aims at the limit itself often misses it. */
+function lowerComplexity({ message }: SonarIssue): string[] {
+  const limit = COMPLEXITY_LIMIT.exec(message)?.[1];
+  if (limit === undefined) return [];
+  return [
+    `- Get clearly below the limit of ${limit}: aim for ${Math.floor((Number(limit) * 2) / 3)} or less by your own count. SonarQube measures the`,
+    '  complexity after your work, and nothing in this sandbox can.',
+  ];
 }
 
 const SECOND_OPINION = [

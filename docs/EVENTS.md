@@ -4,7 +4,7 @@ The contract between the crew, which writes events, and the report and the audit
 
 | Kind | Role | Data |
 | --- | --- | --- |
-| `clock-in` | crew | `night`, `hours`, `until`, `repo`, `baseCommit`, `openIssues`: SonarQube's total on the default branch, or null |
+| `clock-in` | crew | `night`, `hours`, `until`, `repo`, `baseCommit`, `openIssues`: SonarQube's total on the default branch, or null. `confirmsFixes: true` says that this crew asks SonarQube again after each merged renovation, so that one without a `last-word` is unconfirmed. Older ledgers do not have it |
 | `earlier-nights` | crew | `nights` (names, newest first), `unreadable` (nights whose ledger could not be used), `fresh`, `totals` of those nights: `closed` (bugs that no longer get past the tests), `fixes` (SonarQube fixes) and `merged` (pull requests). Logged once, after the pull requests of earlier nights and before the first survey. A crew that is killed later reads the same nights again |
 | `waiting` | crew | `waitsFor` (the job's id in the earlier night), `night`, `jobKind`, `title`, `file`, `function`, `reason`, `since`, and `number` and `url` when it had a pull request: a job of an earlier night that is left to the human and not tried again. `open: true` when its pull request is open and the crew leaves it alone. After the survey of its file it is logged again with `holes`, the keys its bugs have tonight. `settled: true` when nobody has to do anything any more. The last entry of a job counts |
 | `harmless-before` | scout | `file`, `bugs`: a list of `key`, `reason`, `since`, `opinion`. The tests missed them tonight, and an earlier night called them harmless in a function that is still the same |
@@ -15,6 +15,7 @@ The contract between the crew, which writes events, and the report and the audit
 | `survey-finished` | burglar | `planted`, `caught`, `gotAway`, `timedOut`, `missed` (the keys of all bugs that got away, those known before included), `ms` |
 | `look-started` | burglar | `file`, `function`, `renovation` (the job), `waysIn`, `alreadyKnown`, `tests`, `breakInsBefore` (how many break-ins the ledger held): a look at one function after its renovation was merged |
 | `look-finished` | burglar | `file`, `function`, `renovation`, `replaces` (keys of the function's holes from before the renovation), and the counts, `missed` and `ms` of `survey-finished`. It replaces what was known about that function, and nothing else |
+| `last-word` | inspector | `renovation` (the job), `number`, `url`, `issue` (its key), `rule`, `file`, `function`, `gone`: whether SonarQube no longer reports the issue of a merged renovation, or null when it had not analysed the merge in time. `analysed` is the commit of the analysis that says so. `current` is the issue as it is now when it is still there, perhaps with another key, and with `repaired`, the pull request of the first repair, when this was the second. Logged once for each merged renovation |
 | `last-look` | scout | `jobs` for the holes it found, or `skipped`: why there was none. Its survey logs `survey-started` and `survey-finished` like the first one, with `last: true` and `breakInsBefore`, unless nothing has changed since the first |
 | `plan` | scout | `jobs`, `source` (`model` or `fallback`) |
 | `job-started` | crew | `jobKind` (`wire` or `renovate`), `title`, `file`, `function`, `holes` (a list of break-in keys), `issue` when there is one, `opinion: 2` for a second opinion on bugs that were called harmless. For a pull request that an earlier night opened and this one merged, `night` names that night, `closes` is how many holes its proof closed, and there are no steps |
@@ -23,6 +24,7 @@ The contract between the crew, which writes events, and the report and the audit
 | `step-finished` | the step's role | `step`, `number`, `of`, `ms` |
 | `handoff` | the sender | `from`, `to`, `note`, `delivery` (the Omega mailbox delivery) |
 | `tirion` | locksmith or renovator | `session`, `result`, `ms`, `costUsd` or null (the running total of the session), `attempt` |
+| `hung` | locksmith or renovator | `attempt`: the crew ended a Tirion that had done nothing but wait for minutes. In an older ledger this is a `note` that begins with "Tirion hung" |
 | `rejected` | crew | `why`, `paths`: a change outside the allowed paths, thrown away |
 | `proof` | burglar | `green`, `caught` (keys), `stillOpen` (keys), `caughtBy` (for each caught key, the name of the test, when Tirion gave it), `attempt`. The keys are always those of the survey, also when the bug was found again in a changed file |
 | `harmless` | locksmith | `key`, `reason`: Tirion says this bug changes nothing, and a human should confirm. `opinion: 2` when it says so again after the task to prove the first reason wrong |
@@ -30,7 +32,7 @@ The contract between the crew, which writes events, and the report and the audit
 | `gate` | inspector | `number`, `head`, `status` (`passed`, `failed`, `none`), `conditions`, `issues` |
 | `checks` | inspector | `number`, `head`, `status` (`passed`, `failed`, `none`), `checks`: GitHub's own test runs |
 | `merged` | inspector | `number`, `head`, `commit` |
-| `job-finished` | crew | `outcome` (`merged`, `needs-human`, `harmless`), `reason` |
+| `job-finished` | crew | `outcome` (`merged`, `needs-human`, `harmless`), `reason`. A `harmless` job without a `harmless` event of its own had nothing left to do. The report calls it "already caught" when it has a `caught-by-now`, and "no longer needed" otherwise |
 | `wait` | crew | `why` (`quota` or `connection`), `ms`: logged when the wait begins |
 | `breaker` | crew | `failures`, `ms`: that many jobs in a row failed, so the crew rests that long before the next one. Logged when the rest begins. Every further failure brings a rest twice as long, and a job that ends as `merged` or `harmless` starts the count again |
 | `watching` | crew | `why`: nothing to do right now; at least one line every ten minutes |

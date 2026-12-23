@@ -4,7 +4,18 @@ import type { Hole } from './facts.ts';
 import { plain } from './html.ts';
 import type { PageParts } from './page.ts';
 import { clip, count, duration, figure, list } from './phrases.ts';
-import { bestBreakIns, corrections, laterLookNote, placeOf, renovations, shiftNotes, waitingSince, weather } from './words.ts';
+import {
+  bestBreakIns,
+  corrections,
+  laterLookNote,
+  noFixes,
+  placeOf,
+  renovations,
+  shiftNotes,
+  unconfirmedNote,
+  waitingSince,
+  weather,
+} from './words.ts';
 
 /** Discord refuses a longer message, so each line only gives a taste. */
 const LONGEST_NOTICE = 2_000;
@@ -41,7 +52,7 @@ function notice(parts: PageParts, shown: number): string {
     `**${safe(copy.headline)}.** ${safe(copy.sentences.join(' '))}`,
     ...decisionLines(parts, shown),
     `- **Police blotter:** ${blotterLine(parts)}`,
-    `- **Renovations:** ${someOf(renovations(facts).map((job) => job.title), 'None merged')}`,
+    `- **Renovations:** ${someOf(renovations(facts).map((job) => job.title), noFixes(facts))}`,
     `- **Corrections:** ${correctionLine(parts)}`,
     `- **Weather:** ${safe(`${forecast.outlook}. ${forecast.gate} ${forecast.issues}`)}`,
     `- **Shift notes:** ${notesLine(parts)}.`,
@@ -139,7 +150,8 @@ function mergesSpoken(facts: PageParts['facts']): string {
   const merged = facts.jobs.filter((job) => job.outcome === 'merged').length;
   const fixes = renovations(facts).length;
   if (merged === 0) return 'No pull request was merged.';
-  return `${count(merged, 'pull request')} merged, with ${count(fixes, 'SonarQube fix', 'SonarQube fixes')} among them.`;
+  const among = `${count(merged, 'pull request')} merged, with ${count(fixes, 'SonarQube fix', 'SonarQube fixes')} among them.`;
+  return `${among} ${unconfirmedNote(facts)}`.trim();
 }
 
 function correctionsSpoken([first = '', ...others]: readonly string[]): string {

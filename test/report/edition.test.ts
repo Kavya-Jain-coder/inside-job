@@ -371,6 +371,62 @@ test('what a later look planted is in the shift notes and nowhere else', async (
   assert.doesNotMatch(text + markdown + bulletin, /\b(?:77|132)\b/);
 });
 
+test('the paper counts the fixes that SonarQube confirmed, and says what became of the others', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00', { confirmsFixes: true });
+  for (const [index, gone] of [true, false, null].entries()) {
+    const id = `r${index + 1}`;
+    startJob(night, `22:${index + 1}0`, { id, jobKind: 'renovate', title: `Repair number ${id}` });
+    mergeJob(night, `22:${index + 1}5`, id, index + 1, []);
+    night.at(`22:${index + 1}6`, 'inspector', 'asked', { kind: 'last-word', renovation: id, number: index + 1, gone });
+  }
+  night.at('22:50', 'locksmith', 'Tirion hung', { kind: 'hung', job: 'r3' });
+  let told: EditorFacts = {};
+  const { html, markdown, bulletin } = await print(night, (facts) => {
+    told = facts;
+    return Promise.reject(new Error('no copy'));
+  });
+  const unconfirmed = '1 more repair is merged but unconfirmed: SonarQube had not looked at it again in time.';
+  const news = section(html, 'renovations');
+  assert.match(news, /Repair number r1\./);
+  assert.doesNotMatch(news, /number r[23]/);
+  for (const text of [news, section(html, 'weather'), markdown, bulletin]) assert.ok(text.includes(unconfirmed), text);
+  assert.match(section(html, 'weather'), /1 SonarQube fix merged\./);
+  assert.match(section(html, 'corrections'), /1 merged repair was not enough: SonarQube still reported the issue after pull request #2\./);
+  assert.match(bulletin, /3 pull requests merged, with 1 SonarQube fix among them\./);
+  assert.match(section(html, 'notes'), /Tirion hungonce, ended by the crew/);
+  assert.deepEqual(
+    ['SonarQube fixes merged', 'merged repairs that SonarQube has not confirmed', 'merged repairs that did not solve their SonarQube issue'].map((name) => told[name]),
+    [1, 1, 1],
+  );
+});
+
+test('a night whose only repair was not enough shows no fix', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00', { confirmsFixes: true });
+  startJob(night, '22:10', { id: 'r', jobKind: 'renovate' });
+  mergeJob(night, '22:15', 'r', 1, []);
+  night.at('22:16', 'inspector', 'asked', { kind: 'last-word', renovation: 'r', number: 1, gone: false });
+  const { html, markdown } = await print(night);
+  assert.match(section(html, 'renovations'), /None confirmed\./);
+  assert.match(markdown, /\*\*Renovations:\*\* None confirmed\./);
+  assert.match(section(html, 'weather'), /No SonarQube fix was merged\./);
+});
+
+test('jobs with nothing left to do have their own names in the strip', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  startJob(night, '22:10', { id: 'a' });
+  night.at('22:11', 'burglar', 'caught', { kind: 'caught-by-now', job: 'a', key: 'a' });
+  finishJob(night, '22:12', 'a', 'harmless');
+  startJob(night, '22:20', { id: 'b', jobKind: 'renovate' });
+  finishJob(night, '22:22', 'b', 'harmless');
+  const { html } = await print(night);
+  assert.match(stripText(html), /^2 jobs ran: 1 already caught and 1 no longer needed\./);
+  assert.match(section(html, 'glance'), /1 job already caught 1 job no longer needed/);
+  assert.doesNotMatch(html, /called harmless/i);
+});
+
 test('the page says when the later looks were', async (t) => {
   const night = openNight(t);
   clockIn(night, '22:00');

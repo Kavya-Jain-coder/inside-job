@@ -5,7 +5,7 @@ import type { FunctionPlace, WayIn } from '../burglar/breakin.ts';
 import { findAgain, functionsIn } from '../burglar/mutate.ts';
 import { Ledger } from '../ledger.ts';
 import type { Job, LedgerEvent } from '../ledger.ts';
-import { nightFacts, totalsOf } from '../report/facts.ts';
+import { nightFacts, pullRequestOf, totalsOf } from '../report/facts.ts';
 import type { Totals } from '../report/facts.ts';
 import { asData, dataOf, numberIn, textIn, textsIn } from '../report/read.ts';
 import type { Data } from '../report/read.ts';
@@ -28,7 +28,7 @@ export type LeftJob = Readonly<{
   payload: JobPayload;
   reason: string;
   since: string;
-  /** The last pull request of the job, and the commit that the crew pushed to it. */
+  /** The last pull request of the job, and the commit that the crew pushed to it. Empty when the job only points to one. */
   pullRequest: Readonly<{ number: number; url: string; head: string }> | null;
   /** True when the job has no ending, so that its pull request may only lack the merge. */
   isOpen: boolean;
@@ -213,10 +213,10 @@ function rememberNight(name: string, events: readonly LedgerEvent[], jobs: reado
 }
 
 function leftJob(night: string, job: Job, payload: JobPayload, own: readonly LedgerEvent[], clockedOut: boolean): LeftJob | undefined {
-  const opened = dataOf(own.findLast(({ kind }) => kind === 'pull-request'));
-  const [number, url, head] = [numberIn(opened, 'number'), textIn(opened, 'url'), textIn(opened, 'head')];
-  const pullRequest = number === null || url === null || head === null ? null : { number, url, head };
-  const isOpen = job.outcome === null && pullRequest !== null;
+  const head = textIn(dataOf(own.findLast(({ kind }) => kind === 'pull-request')), 'head');
+  const { number = null, url = null } = pullRequestOf(own, job) ?? {};
+  const pullRequest = number === null || url === null ? null : { number, url, head: head ?? '' };
+  const isOpen = job.outcome === null && head !== null && pullRequest !== null;
   if (job.outcome !== 'needs-human' && !isOpen) return undefined;
   return {
     id: job.id,

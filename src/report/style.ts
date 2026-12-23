@@ -79,6 +79,8 @@ figure { padding: 0.25rem 1.1rem 0; }
 .strip .merged { fill: var(--ink); }
 .strip .needs-human { fill: var(--red); }
 .strip .harmless { fill: var(--soft); }
+.strip .caught { fill: var(--rule); }
+.strip .moot { fill: var(--paper); stroke: var(--soft); stroke-dasharray: 3 2; }
 .strip .unfinished, .strip.crowded .unfinished { fill: var(--paper); stroke: var(--ink); stroke-width: 1px; }
 .strip .wait { fill: var(--band); }
 figcaption { margin-top: 0.5rem; color: var(--soft); font-size: 0.9rem; }
@@ -87,6 +89,8 @@ figcaption { margin-top: 0.5rem; color: var(--soft); font-size: 0.9rem; }
 .swatch.merged { background: var(--ink); }
 .swatch.needs-human { height: 0.45em; background: var(--red); }
 .swatch.harmless { background: var(--soft); }
+.swatch.caught { background: var(--rule); }
+.swatch.moot { border: 1px dashed var(--soft); }
 .swatch.unfinished { border-color: var(--ink); }
 .swatch.wait { background: var(--band); }
 .more { margin-top: 0.6rem; }

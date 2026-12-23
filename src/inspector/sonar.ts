@@ -35,6 +35,14 @@ export type CommitGate = Gate & {
   issues: Issue[];
 };
 
+/** The newest analysis of the main branch, and the issues that were open in it. */
+export type BranchAnalysis = Readonly<{
+  commit: string;
+  /** As SonarQube writes it, such as `2026-12-23T03:15:00+0200`. */
+  analysedAt: string;
+  issues: readonly Issue[];
+}>;
+
 export type WaitOptions = Readonly<{
   /** Pass `gateWaitMinutes` from the config. */
   limitMinutes: number;
@@ -88,6 +96,7 @@ type ProjectStatus = {
 };
 
 type PullRequests = { pullRequests?: Array<{ key: string; commit?: { sha?: string } }> };
+type Branches = { branches?: Array<{ isMain?: boolean; commit?: { sha?: string }; analysisDate?: string }> };
 
 const PAGE_SIZE = 500;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -135,6 +144,60 @@ export class SonarClient {
       if (!limit.aborted || error instanceof SonarError) throw error;
       return { status: 'none', conditions: [], issues: [], pullRequest, commit: headCommit };
     }
+  }
+
+  /**
+   * Waits, through any outage, until the newest analysis of the main branch is of a commit for which `isEnough`
+   * holds, and returns the issues that were open in it. Undefined when the limit passes or `signal` fires first.
+   */
+  async waitForBranch(
+    project: string,
+    isEnough: (commit: string) => Promise<boolean>,
+    options: WaitOptions & Readonly<{ signal: AbortSignal }>,
+  ): Promise<BranchAnalysis | undefined> {
+    const time = AbortSignal.timeout(Math.round(options.limitMinutes * 60_000));
+    const limit = AbortSignal.any([time, options.signal]);
+    try {
+      return await this.#pollBranch(project, isEnough, options.pollMs ?? 10_000, limit);
+    } catch (error) {
+      if (!limit.aborted || error instanceof SonarError) throw error;
+      return undefined;
+    }
+  }
+
+  async #pollBranch(
+    project: string,
+    isEnough: (commit: string) => Promise<boolean>,
+    pollMs: number,
+    limit: AbortSignal,
+  ): Promise<BranchAnalysis> {
+    const persistence = { attempts: Infinity, limit };
+    let tooOld: string | undefined;
+    for (;;) {
+      const { commit, analysedAt } = await this.#newestAnalysis(project, persistence);
+      if (commit !== undefined && commit !== tooOld) {
+        if (await isEnough(commit)) {
+          const issues = await this.#openIssues(project, undefined, persistence);
+          const after = await this.#newestAnalysis(project, persistence);
+          // The issues do not name their commit, so make sure no other analysis replaced it in between.
+          if (after.commit === commit && after.analysedAt === analysedAt) return { commit, analysedAt, issues };
+        } else {
+          tooOld = commit;
+        }
+      }
+      await sleep(pollMs, undefined, { signal: limit });
+    }
+  }
+
+  async #newestAnalysis(
+    project: string,
+    persistence: Persistence,
+  ): Promise<Readonly<{ commit: string | undefined; analysedAt: string }>> {
+    const path = '/api/project_branches/list';
+    const body = (await this.#get(path, { project }, persistence)) as Branches;
+    if (!Array.isArray(body.branches)) throw unexpectedAnswer(path);
+    const main = body.branches.find(({ isMain }) => isMain === true);
+    return { commit: main?.commit?.sha, analysedAt: main?.analysisDate ?? '' };
   }
 
   async #pollGate(

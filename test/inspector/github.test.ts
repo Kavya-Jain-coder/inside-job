@@ -52,6 +52,10 @@ const steps = {
     Object.assign(pull(), { state: 'MERGED', mergeCommit: { oid: '${MERGE_COMMIT}' } });
     return '';
   },
+  'pr comment': () => {
+    pull().comments.push({ body: flag('body') });
+    return '';
+  },
   'pr close': () => {
     if (flag('comment') !== undefined) pull().comments.push({ body: flag('comment') });
     pull().state = 'CLOSED';
@@ -413,6 +417,14 @@ test('a close that was interrupted after its comment does not comment again', as
   await github.closeWithReason(1, 'Line one.\nLine two.\n');
   assert.equal(state().pulls[0]?.state, 'CLOSED');
   assert.deepEqual(state().pulls[0]?.comments, comments);
+});
+
+test('the same comment is made once, also on a merged pull request', async (t) => {
+  const { github, state, count } = standInGitHub(t, { pulls: [openPull({ state: 'MERGED' })] });
+  await github.comment(1, 'It is gone.\n');
+  await github.comment(1, 'It is gone.');
+  assert.equal(count('pr comment'), 1);
+  assert.deepEqual(state().pulls[0]?.comments, [{ body: 'It is gone.\n' }]);
 });
 
 test('a merged pull request is not closed', async (t) => {

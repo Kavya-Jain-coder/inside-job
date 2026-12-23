@@ -13,10 +13,12 @@ import {
   corrections,
   escapeLine,
   laterLookNote,
+  noFixes,
   placeOf,
   renovations,
   shiftNotes,
   storySoFar,
+  unconfirmedNote,
   waitingSince,
   wasDoubted,
   weather,
@@ -253,11 +255,13 @@ function aftermath(hole: Hole, clock: Clock): Html {
 function renovationNews(facts: NightFacts): Html {
   const merged = renovations(facts);
   const more = merged.length - MOST_RENOVATIONS;
+  const note = unconfirmedNote(facts);
   return html`<section aria-labelledby="renovations">
 <h2 id="renovations">Renovations</h2>
-${merged.length === 0 ? html`<p>None merged.</p>` : html`<ul class="columns">
+${merged.length === 0 ? html`<p>${noFixes(facts)}.</p>` : html`<ul class="columns">
 ${merged.slice(0, MOST_RENOVATIONS).map(renovation)}</ul>`}
 ${more <= 0 ? null : html`<p class="more">and ${count(more, 'more fix', 'more fixes')}.</p>
+`}${note === '' ? null : html`<p class="more">${note}</p>
 `}</section>`;
 }
 

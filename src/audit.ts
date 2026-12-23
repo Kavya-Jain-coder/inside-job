@@ -38,10 +38,14 @@ type Analysis = Readonly<{
   commit?: { sha?: string };
 }>;
 
+type OpenIssues = Readonly<{ paging?: { total?: number }; issues?: ReadonlyArray<{ key: string; message?: string }> }>;
+
 type Outside = Readonly<{
   /** Undefined when GitHub says that there is no such pull request. */
   pullRequest(number: number): Promise<PullRecord | undefined>;
   analysis(number: number): Promise<Analysis | undefined>;
+  /** What SonarQube says about the issue when it is open on the default branch, and undefined when it is not. */
+  openIssue(key: string): Promise<string | undefined>;
 }>;
 
 /** The outside world has no answer, which says nothing about the log. */
@@ -55,6 +59,7 @@ const TOLERANCE_MS = 60_000;
 const DELAYS = ['restart', 'wait'];
 const REQUEST_TIMEOUT_MS = 30_000;
 const PULL_FIELDS = 'url,createdAt,mergedAt,mergeCommit,headRefOid,commits';
+const PAGE_SIZE = 500;
 const NO_SUCH_PULL_REQUEST = /Could not resolve to a PullRequest/i;
 const GATES: Readonly<Record<string, string>> = { OK: 'passed', ERROR: 'failed' };
 
@@ -66,7 +71,11 @@ export async function auditNight(
 ): Promise<Audit> {
   const { entries, unreadable } = readLog(join(directory, EVENTS_FILE));
   const repo = entries.map(({ kind, data }) => (kind === 'clock-in' ? data['repo'] : undefined)).find(isText) ?? config.repo;
-  const outside = { pullRequest: gitHubRecords(repo, options.gh ?? 'gh'), analysis: sonarRecords(config.sonar) };
+  const outside = {
+    pullRequest: gitHubRecords(repo, options.gh ?? 'gh'),
+    analysis: sonarRecords(config.sonar),
+    openIssue: (key: string) => findOpenIssue(config.sonar, key),
+  };
 
   const findings: Finding[] = unreadable.map((line) => ({
     result: 'cannot check',
@@ -75,7 +84,7 @@ export async function auditNight(
   }));
   for (const [index, entry] of entries.entries()) {
     const check = CHECKS[entry.kind];
-    if (check !== undefined) findings.push(await findingOf(check, entry, entries.slice(0, index), outside));
+    if (check !== undefined && check.isClaim?.(entry) !== false) findings.push(await findingOf(check, entry, entries.slice(0, index), outside));
   }
   return { findings, longestGap: longestGap(entries) };
 }
@@ -88,7 +97,12 @@ type Compare = (
   earlier: readonly LogEntry[],
 ) => Promise<ReadonlyArray<string | undefined>>;
 
-type Check = Readonly<{ claim(entry: LogEntry): string; compare: Compare }>;
+type Check = Readonly<{
+  claim(entry: LogEntry): string;
+  compare: Compare;
+  /** False for an entry of this kind that claims nothing. Without it, every entry does. */
+  isClaim?(entry: LogEntry): boolean;
+}>;
 
 const CHECKS: Readonly<Record<string, Check | undefined>> = {
   'pull-request': {
@@ -102,6 +116,11 @@ const CHECKS: Readonly<Record<string, Check | undefined>> = {
   gate: {
     claim: ({ data }) => `gate of pull request ${data['number']} was "${data['status']}" for commit ${data['head']}`,
     compare: compareGate,
+  },
+  'last-word': {
+    isClaim: ({ data }) => data['gone'] === true,
+    claim: ({ data }) => `SonarQube no longer reported issue ${data['issue']} after pull request ${data['number']}`,
+    compare: compareFix,
   },
 };
 
@@ -182,6 +201,14 @@ async function compareGate(
   ];
 }
 
+/** The issue must still be gone, however long ago the crew asked. */
+async function compareFix({ data }: LogEntry, _number: number, outside: Outside): Promise<Array<string | undefined>> {
+  const { issue } = data;
+  if (!isText(issue)) throw new CannotCheck('the entry names no issue');
+  const message = await outside.openIssue(issue);
+  return [message === undefined ? undefined : `SonarQube says it is open: ${message}`];
+}
+
 function timeDifference(
   entry: LogEntry,
   recorded: string,
@@ -230,23 +257,45 @@ function askGitHub(gh: string, repo: string, number: number): Promise<PullRecord
 function sonarRecords(sonar: SonarConfig): Outside['analysis'] {
   let analyses: Promise<readonly Analysis[]> | undefined;
   return async (number) => {
-    analyses ??= askSonar(sonar);
+    analyses ??= askForAnalyses(sonar);
     return (await analyses).find((analysis) => analysis.key === String(number));
   };
 }
 
-async function askSonar({ hostUrl, project, token }: SonarConfig): Promise<readonly Analysis[]> {
+async function askForAnalyses(sonar: SonarConfig): Promise<readonly Analysis[]> {
+  const body = await askSonar(sonar, '/api/project_pull_requests/list', (project) => ({ project }));
+  const { pullRequests } = (body ?? {}) as { pullRequests?: Analysis[] };
+  if (!Array.isArray(pullRequests)) throw notUnderstood();
+  return pullRequests;
+}
+
+async function findOpenIssue(sonar: SonarConfig, key: string): Promise<string | undefined> {
+  const query = (project: string) => ({ componentKeys: project, issues: key, resolved: 'false', ps: String(PAGE_SIZE) });
+  const { issues, paging } = ((await askSonar(sonar, '/api/issues/search', query)) ?? {}) as OpenIssues;
+  if (!Array.isArray(issues) || paging?.total === undefined) throw notUnderstood();
+  const found = (issues as NonNullable<OpenIssues['issues']>).find((issue) => issue.key === key);
+  if (found === undefined && paging.total > issues.length) throw new CannotCheck('SonarQube did not list every open issue');
+  return found === undefined ? undefined : (found.message ?? 'it gives no message');
+}
+
+function notUnderstood(): CannotCheck {
+  return new CannotCheck('SonarQube sent an answer the audit does not understand');
+}
+
+async function askSonar(
+  { hostUrl, project, token }: SonarConfig,
+  path: string,
+  queryFor: (project: string) => Record<string, string>,
+): Promise<unknown> {
   if (project === undefined) throw new CannotCheck('SONAR_PROJECT is not set');
-  const url = `${hostUrl}/api/project_pull_requests/list?${new URLSearchParams({ project })}`;
+  const url = `${hostUrl}${path}?${new URLSearchParams(queryFor(project))}`;
   const headers = token === undefined ? undefined : { authorization: `Bearer ${token}` };
   const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   // The reason is left out on purpose: fetch quotes a header it refuses, token included.
   const response = await fetch(url, { headers, signal, redirect: 'manual' }).catch(() => undefined);
   if (response === undefined) throw new CannotCheck('SonarQube could not be reached');
   if (response.status !== 200) throw new CannotCheck(`SonarQube answered ${response.status}`);
-  const body = (await response.json().catch(() => undefined)) as { pullRequests?: Analysis[] } | undefined;
-  if (!Array.isArray(body?.pullRequests)) throw new CannotCheck('SonarQube sent an answer the audit does not understand');
-  return body.pullRequests;
+  return response.json().catch(() => undefined);
 }
 
 /** SonarQube writes an offset as `+0200`, without the colon that the standard asks for. */
@@ -299,7 +348,7 @@ async function main([directory, ...flags]: readonly string[]): Promise<number> {
   try {
     const { findings, longestGap: gap } = await auditNight(directory, loadConfig(flags, process.env));
     for (const finding of findings) console.log(printed(finding));
-    if (findings.length === 0) console.log('The log claims no pull request, merge or gate.');
+    if (findings.length === 0) console.log('The log claims no pull request, merge, gate or fix.');
     console.log(`Longest gap between log lines: ${gap}.`);
     return findings.some((finding) => finding.result === 'differs') ? 1 : 0;
   } catch (error) {

@@ -136,6 +136,20 @@ export class House {
     if (existsSync(this.path)) await git(['worktree', 'prune'], this.path);
   }
 
+  /** Fetches the default branch. True when its commit `later` is `commit`, or was built on top of it. */
+  async holds(later: string, commit: string): Promise<boolean> {
+    const { commit: latest } = await this.#fetchDefaultBranch();
+    if (later === commit) return true;
+    const since = await git(['rev-list', '--ancestry-path', `${commit}..${latest}`], this.path);
+    return since.split('\n').includes(later);
+  }
+
+  /** The text of a file at a commit that the clone has. Empty when the file is not there. */
+  async textAt(commit: string, file: string): Promise<string> {
+    const listed = await git(['ls-tree', '--name-only', '-z', commit, '--', file], this.path);
+    return listed === '' ? '' : git(['cat-file', 'blob', `${commit}:${file}`], this.path);
+  }
+
   #pathOf(jobId: string): string {
     return join(this.#workbenches, jobId);
   }

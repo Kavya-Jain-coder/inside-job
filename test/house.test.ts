@@ -169,6 +169,25 @@ test('a new workbench starts from the latest default branch', async (t) => {
   assert.equal((await house.openWorkbench('job-2')).base, latest);
 });
 
+test('a later commit of the default branch holds an earlier one, and shows what a file was like', async (t) => {
+  const { target, house, first } = await openJob(t);
+  write(target, 'lib/new.js', 'export const one = 1;\n');
+  const second = save(target, 'Second');
+  git(target, 'checkout', '--quiet', '-b', 'side', first);
+  write(target, 'lib/side.js', '');
+  const side = save(target, 'Side');
+  git(target, 'checkout', '--quiet', 'main');
+  git(target, 'merge', '--quiet', '--no-ff', '-m', 'Merge', 'side');
+  const merge = git(target, 'rev-parse', 'HEAD');
+  // The side is on the default branch by now, but it was made without the second commit.
+  const pairs = [[second, second], [merge, second], [merge, side], [first, second], [side, second], ['0'.repeat(40), second]] as const;
+  const answers: boolean[] = [];
+  for (const [later, commit] of pairs) answers.push(await house.holds(later, commit));
+  assert.deepEqual(answers, [true, true, true, false, false, false]);
+  assert.equal(await house.textAt(second, 'lib/new.js'), 'export const one = 1;\n');
+  assert.equal(await house.textAt(first, 'lib/new.js'), '');
+});
+
 test('a workbench whose creation was interrupted is made again', async (t) => {
   const { directory, house, workbench } = await openJob(t);
   // The state a killed process leaves: a worktree with files missing, and no record of it being ready.

@@ -8,6 +8,8 @@ export const OUTCOME_NAMES: Readonly<Record<JobOutcome, string>> = {
   merged: 'merged',
   'needs-human': 'left to you',
   harmless: 'called harmless',
+  caught: 'already caught',
+  moot: 'no longer needed',
   unfinished: 'not finished',
 };
 

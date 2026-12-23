@@ -1,9 +1,9 @@
 import { decisions } from './decisions.ts';
 import type { Decision } from './decisions.ts';
 import type { EditorFacts, Template } from './desk.ts';
-import { totalsOf } from './facts.ts';
+import { isFix, totalsOf } from './facts.ts';
 import type { Hole, JobFacts, LaterLook, NightFacts, Rest, Restart, Wait } from './facts.ts';
-import { clip, count, dollars, duration, figure, list, listSome, times } from './phrases.ts';
+import { clip, count, dollars, duration, figure, list, listSome, pullRequestName, times } from './phrases.ts';
 import type { Clock } from './phrases.ts';
 
 /** The template sentences. Every number in them comes from the facts. */
@@ -95,6 +95,8 @@ export function editorFacts(facts: NightFacts, clock: Clock): EditorFacts {
     ...(bugs.missedNow.known ? { 'bugs the tests still miss now': bugs.missedNow.value } : {}),
     'missed bugs that now set off an alarm': bugs.wired,
     'SonarQube fixes merged': renovations(facts).length,
+    ...(unconfirmed(facts).length === 0 ? {} : { 'merged repairs that SonarQube has not confirmed': unconfirmed(facts).length }),
+    ...(survived(facts).length === 0 ? {} : { 'merged repairs that did not solve their SonarQube issue': survived(facts).length }),
     'decisions waiting for a human': decisions(facts).length,
     'crashes the crew recovered from': crashes(facts).length,
     'planned kills': facts.drills.length,
@@ -105,8 +107,33 @@ function withOutcome(facts: NightFacts, outcome: JobFacts['outcome']): JobFacts[
   return facts.jobs.filter((job) => job.outcome === outcome);
 }
 
+/** The SonarQube fixes: merged, and SonarQube no longer reports the issue. */
 export function renovations(facts: NightFacts): JobFacts[] {
-  return withOutcome(facts, 'merged').filter((job) => job.kind === 'renovate');
+  return facts.jobs.filter(isFix);
+}
+
+/** Merged renovations that SonarQube had not looked at again in time. */
+function unconfirmed(facts: NightFacts): JobFacts[] {
+  return facts.jobs.filter(({ lastWord }) => lastWord === 'unknown');
+}
+
+/** Merged renovations after which SonarQube still reported the issue. */
+function survived(facts: NightFacts): JobFacts[] {
+  return facts.jobs.filter(({ lastWord }) => lastWord === 'open');
+}
+
+/** Said where there is no fix to show. */
+export function noFixes(facts: NightFacts): string {
+  return unconfirmed(facts).length + survived(facts).length === 0 ? 'None merged' : 'None confirmed';
+}
+
+/** Such as `1 more repair is merged but unconfirmed: SonarQube …`, or nothing. */
+export function unconfirmedNote(facts: NightFacts): string {
+  const more = renovations(facts).length === 0 ? '' : 'more ';
+  return said(
+    unconfirmed(facts).length,
+    (n) => `${count(n, `${more}repair is`, `${more}repairs are`)} merged but unconfirmed: SonarQube had not looked at ${n === 1 ? 'it' : 'them'} again in time.`,
+  );
 }
 
 export function placeOf({ file, line }: Pick<Hole, 'file' | 'line'>): string {
@@ -160,6 +187,7 @@ export function corrections(facts: NightFacts, desk: Readonly<{ cut: number; edi
     ...processTroubles(facts, clock),
     ...restLines(facts.rests, clock),
     ...jobTroubles(facts),
+    survivorLine(survived(facts)),
     ...reviewTroubles(facts),
     ...planningTroubles(facts),
     said(desk.cut, (n) => `The Night Editor wrote ${count(n, 'sentence')} with a number nobody could source. Cut.`),
@@ -247,6 +275,14 @@ function jobTroubles(facts: NightFacts): string[] {
   ];
 }
 
+function survivorLine(jobs: readonly JobFacts[]): string {
+  const names = jobs.map(({ pullRequest }) => pullRequestName(pullRequest ?? { number: null, url: null }));
+  return said(
+    jobs.length,
+    (n) => `${count(n, 'merged repair was', 'merged repairs were')} not enough: SonarQube still reported the issue after ${listSome(names, MOST_IN_A_SENTENCE)}.`,
+  );
+}
+
 function reviewTroubles({ gates, mishaps, openIssues }: NightFacts): string[] {
   const { before, after } = openIssues;
   const added = before === null || after === null ? 0 : Math.max(0, after - before);
@@ -281,7 +317,7 @@ export function weather(facts: NightFacts): Weather {
       total === 0
         ? `SonarQube's gate was not asked about any pull request.`
         : `Of ${count(total, 'pull request')}, SonarQube's gate ${list(verdicts.filter((verdict) => verdict !== ''))}.`,
-    issues: `${fixes} ${issuesChange(facts.openIssues)}`,
+    issues: [fixes, unconfirmedNote(facts), issuesChange(facts.openIssues)].filter((part) => part !== '').join(' '),
   };
 }
 
@@ -323,6 +359,7 @@ export function shiftNotes(facts: NightFacts, clock: Clock): Note[] {
     { name: 'Waits', value: waitNote(facts.waits) },
     ...(facts.rests.length === 0 ? [] : [{ name: 'Rests after failures', value: waitNote(facts.rests) }]),
     { name: 'Tirion sessions', value: figure(sessions.count) },
+    ...(sessions.hung === 0 ? [] : [{ name: 'Tirion hung', value: `${times(sessions.hung)}, ended by the crew` }]),
     { name: 'At list prices', value: sessions.costUsd.known ? dollars(sessions.costUsd.value) : `Left out. ${sessions.costUsd.why}` },
     { name: 'Jobs never started', value: figure(facts.jobsNeverStarted) },
     ...earlierNote(facts),

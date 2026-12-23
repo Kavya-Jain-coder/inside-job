@@ -241,6 +241,14 @@ export class GitHub {
     await this.#run(['pr', 'close', String(pullRequest), ...(said ? [] : [`--comment=${reason}`])]);
   }
 
+  /** Adds a comment, unless the pull request already has the same one. */
+  async comment(pullRequest: number, text: string): Promise<void> {
+    await this.#checkRepository();
+    const { comments } = await this.#view(pullRequest);
+    if (comments.some((comment) => normalised(comment.body) === normalised(text))) return;
+    await this.#run(['pr', 'comment', String(pullRequest), `--body=${text}`]);
+  }
+
   /**
    * Runs before every change, so a repository that was renamed, replaced or
    * closed to this account is noticed. Returns the default branch.

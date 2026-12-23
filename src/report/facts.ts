@@ -52,7 +52,14 @@ export type Hole = Readonly<{
   harmlessSince: string | null;
 }>;
 
-export type JobOutcome = 'merged' | 'needs-human' | 'harmless' | 'unfinished';
+/**
+ * `caught`: the tests caught the bugs of the job before it began, thanks to an earlier alarm. `moot`: what the job was
+ * for was gone. The crew logs both as `harmless`, but nobody called anything harmless there.
+ */
+export type JobOutcome = 'merged' | 'needs-human' | 'harmless' | 'caught' | 'moot' | 'unfinished';
+
+/** What SonarQube said about the issue after the merge. `unknown` when it had no answer in time. */
+export type LastWord = 'gone' | 'open' | 'unknown';
 
 export type SonarIssue = Readonly<{ key: string | null; rule: string | null; message: string | null }>;
 
@@ -65,6 +72,8 @@ export type JobFacts = Readonly<{
   /** The keys of the holes the job was given. */
   holes: readonly string[];
   issue: SonarIssue | null;
+  /** Only for a merged renovation. Null in a ledger from before the crew asked SonarQube again. */
+  lastWord: LastWord | null;
   outcome: JobOutcome;
   reason: string | null;
   startedAt: string;
@@ -95,7 +104,7 @@ export type Waiting = Readonly<{
 export type Totals = Readonly<{
   /** Bugs that no longer get past the tests. */
   closed: number;
-  /** SonarQube fixes that were merged. */
+  /** Merged renovations after which SonarQube no longer reports the issue. */
   fixes: number;
   /** Pull requests that were merged. */
   merged: number;
@@ -198,7 +207,8 @@ export type NightFacts = Readonly<{
     /** Every verdict of the night. */
     all: Readonly<Record<GateVerdict, number>>;
   }>;
-  sessions: Readonly<{ count: number; costUsd: Known<number>; failed: number; stoppedShort: number }>;
+  /** `hung` counts the times that the crew ended a Tirion that did nothing but wait. */
+  sessions: Readonly<{ count: number; costUsd: Known<number>; failed: number; stoppedShort: number; hung: number }>;
   mishaps: Readonly<{
     rejectedChanges: number;
     failedProofs: number;
@@ -267,9 +277,14 @@ export function totalsOf({ bugs, jobs }: NightFacts): Totals {
   const closedForEarlier = merged.reduce((sum, { earlier }) => sum + (earlier?.closes ?? 0), 0);
   return {
     closed: bugs.wired + bugs.wiredLater + closedForEarlier,
-    fixes: merged.filter(({ kind }) => kind === 'renovate').length,
+    fixes: jobs.filter(isFix).length,
     merged: merged.length,
   };
+}
+
+/** A merged renovation that SonarQube confirmed. An older ledger does not know, and there every merged one counts. */
+export function isFix({ kind, outcome, lastWord }: JobFacts): boolean {
+  return kind === 'renovate' && outcome === 'merged' && (lastWord === null || lastWord === 'gone');
 }
 
 function earlierNights(events: Events): EarlierNights | null {
@@ -348,7 +363,24 @@ function startedJobs(events: Events, rows: readonly Job[]): JobFacts[] {
   const rowOf = new Map(rows.map((row) => [row.id, row]));
   const eventsOf = Map.groupBy(events, (event) => event.job);
   const ids = new Set(ofKind(events, 'job-started').flatMap((event) => event.job ?? []));
-  return [...ids].map((id) => jobOf(id, eventsOf.get(id) ?? [], rowOf.get(id)));
+  const words = lastWordsOf(events);
+  return [...ids].map((id) => {
+    const job = jobOf(id, eventsOf.get(id) ?? [], rowOf.get(id));
+    const isRepair = job.kind === 'renovate' && job.outcome === 'merged';
+    return isRepair ? { ...job, lastWord: words(id) } : job;
+  });
+}
+
+/** By the id of the renovation. A crew that asks again and then dies for good can leave one without an answer. */
+function lastWordsOf(events: Events): (renovation: string) => LastWord | null {
+  const told = new Map(ofKind(events, 'last-word').map((event) => [textIn(dataOf(event), 'renovation'), dataOf(event)['gone']]));
+  const asks = dataOf(ofKind(events, 'clock-in')[0])['confirmsFixes'] === true;
+  return (renovation) => {
+    if (!told.has(renovation)) return asks ? 'unknown' : null;
+    const gone = told.get(renovation);
+    if (typeof gone !== 'boolean') return 'unknown';
+    return gone ? 'gone' : 'open';
+  };
 }
 
 function jobOf(id: string, own: Events, row: Job | undefined): JobFacts {
@@ -366,6 +398,7 @@ function jobOf(id: string, own: Events, row: Job | undefined): JobFacts {
     function: textIn(data, 'function'),
     holes: textsIn(data, 'holes'),
     issue: issueOf(data['issue']),
+    lastWord: null,
     outcome,
     reason: textIn(dataOf(finished), 'reason') ?? row?.reason ?? null,
     startedAt,
@@ -376,13 +409,16 @@ function jobOf(id: string, own: Events, row: Job | undefined): JobFacts {
   };
 }
 
+/** Those that the crew logs. */
 const OUTCOMES: readonly JobOutcome[] = ['merged', 'needs-human', 'harmless'];
 
 /** A merge counts even when the crew was killed before it could close the job. */
 function outcomeOf(own: Events, row: Job | undefined): JobOutcome {
   if (ofKind(own, 'merged').length > 0 || typeof row?.mergeCommit === 'string') return 'merged';
   const told = textIn(dataOf(ofKind(own, 'job-finished').at(-1)), 'outcome') ?? row?.outcome;
-  return OUTCOMES.find((outcome) => outcome === told) ?? 'unfinished';
+  const outcome = OUTCOMES.find((known) => known === told) ?? 'unfinished';
+  if (outcome !== 'harmless' || ofKind(own, 'harmless').length > 0) return outcome;
+  return own.some(isCaughtByNow) ? 'caught' : 'moot';
 }
 
 function mergeOf(own: Events): LedgerEvent | undefined {
@@ -396,7 +432,7 @@ function issueOf(value: unknown): SonarIssue | null {
   return Object.values(issue).every((part) => part === null) ? null : issue;
 }
 
-function pullRequestOf(own: Events, row: Job | undefined): PullRequest | null {
+export function pullRequestOf(own: Events, row: Job | undefined): PullRequest | null {
   const opened = ofKind(own, 'pull-request').at(-1);
   if (opened !== undefined) {
     const data = dataOf(opened);
@@ -825,7 +861,13 @@ function sessionsOf(events: Events): NightFacts['sessions'] {
     costUsd: totalCost([...costs.values()]),
     failed: results.filter((result) => result === 'failed').length,
     stoppedShort: results.filter((result) => result === 'stopped-short').length,
+    hung: events.filter(isHang).length,
   };
+}
+
+/** Before it had a kind of its own, it was a note. */
+function isHang({ kind, message }: LedgerEvent): boolean {
+  return kind === 'hung' || (kind === 'note' && message.startsWith('Tirion hung'));
 }
 
 function totalCost(costs: ReadonlyArray<number | null>): Known<number> {
