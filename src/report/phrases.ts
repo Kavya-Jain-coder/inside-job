@@ -34,6 +34,11 @@ export function list(parts: readonly string[]): string {
   return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 }
 
+/** What is on the branch of a night, one for each job: `14 alarms and 2 repairs`. */
+export function alarmsAndRepairs({ alarms, repairs }: Readonly<{ alarms: number; repairs: number }>): string {
+  return list([...(alarms === 0 ? [] : [count(alarms, 'alarm')]), ...(repairs === 0 ? [] : [count(repairs, 'repair')])]);
+}
+
 /** The first few parts, and how many were left out. */
 export function listSome(parts: readonly string[], most: number): string {
   const left = parts.length - most;
