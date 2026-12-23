@@ -78,6 +78,8 @@ const TOLERANCE_MS = 60_000;
 const DELAYS = ['restart', 'wait'];
 const REQUEST_TIMEOUT_MS = 30_000;
 const MOST_TRIES = 3;
+/** How many questions may be open at the same time, those that wait for another try included. */
+const MOST_AT_ONCE = 8;
 const RETRY_DELAY_MS = 1000;
 /** How `gh` words a lost connection, a busy GitHub and a rate limit. The crew's own list is in `inspector/github.ts`. */
 const OUTAGE = /\bHTTP (?:429|5\d\d)\b|error connecting to |\b(?:Get|Post) "https:|rate limit/i;
@@ -97,8 +99,10 @@ export async function auditNight(
   const { entries, unreadable } = readLog(join(directory, EVENTS_FILE));
   const repo = entries.map(({ kind, data }) => (kind === 'clock-in' ? data['repo'] : undefined)).find(isText) ?? config.repo;
   const retryDelayMs = options.retryDelayMs ?? RETRY_DELAY_MS;
-  const gitHub: AskGitHub = (args) => persistently(() => runGh(options.gh ?? 'gh', args), retryDelayMs);
-  const sonar: AskSonar = (path, queryFor) => persistently(() => askSonar(config.sonar, path, queryFor), retryDelayMs);
+  const inTurn = atMost(MOST_AT_ONCE);
+  const gitHub: AskGitHub = (args) => inTurn(() => persistently(() => runGh(options.gh ?? 'gh', args), retryDelayMs));
+  const sonar: AskSonar = (path, queryFor) =>
+    inTurn(() => persistently(() => askSonar(config.sonar, path, queryFor), retryDelayMs));
   const outside = {
     pullRequest: gitHubRecords(repo, gitHub),
     defaultBranch: () => askDefaultBranch(gitHub, repo),
@@ -106,16 +110,17 @@ export async function auditNight(
     openIssue: (key: string) => findOpenIssue(sonar, key),
   };
 
-  const findings: Finding[] = unreadable.map((line) => ({
+  const cutShort = unreadable.map((line): Finding => ({
     result: 'cannot check',
     claim: `line ${line} of ${EVENTS_FILE}`,
     reason: 'it is not a complete event',
   }));
-  for (const [index, entry] of entries.entries()) {
+  const checked = entries.flatMap((entry, index) => {
     const check = CHECKS[entry.kind];
-    if (check !== undefined && check.isClaim?.(entry) !== false) findings.push(await findingOf(check, entry, entries.slice(0, index), outside));
-  }
-  return { findings, longestGap: longestGap(entries) };
+    if (check === undefined || check.isClaim?.(entry) === false) return [];
+    return [findingOf(check, entry, entries.slice(0, index), outside)];
+  });
+  return { findings: [...cutShort, ...(await Promise.all(checked))], longestGap: longestGap(entries) };
 }
 
 /** Returns what differs. `earlier` holds the entries before this one. */
@@ -298,6 +303,24 @@ function longestGap(entries: readonly LogEntry[]): string {
   if (longest === undefined) return 'the log has fewer than two lines';
   const total = Math.round(longest.ms / 1000);
   return `${Math.floor(total / 60)} min ${total % 60} s, from ${seconds(longest.from)}`;
+}
+
+/** Returns a function that starts the work it is given at once, or as soon as fewer than `limit` others are running. */
+function atMost(limit: number): <T>(work: () => Promise<T>) => Promise<T> {
+  let running = 0;
+  const waiting: Array<() => void> = [];
+  return async (work) => {
+    // Work that ends hands its place to the first in line, so nothing can slip in between.
+    if (running >= limit) await new Promise<void>((resolve) => waiting.push(resolve));
+    else running += 1;
+    try {
+      return await work();
+    } finally {
+      const next = waiting.shift();
+      if (next === undefined) running -= 1;
+      else next();
+    }
+  };
 }
 
 /** Asks again after an outage, and never after an answer. Throws what the last try threw. */

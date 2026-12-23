@@ -28,7 +28,8 @@ const CALLS_FILE = 'calls.log';
 
 /**
  * A stand-in for gh that knows the pull requests in the file next to it. With `fails` it does not answer the first
- * `times` questions about a pull request, and says `message` instead.
+ * `times` questions about a pull request, and says `message` instead. With `together` it answers nobody before that
+ * many pull requests were asked about.
  */
 const STAND_IN_GH = `#!${process.execPath}
 const fs = require('node:fs');
@@ -46,7 +47,16 @@ fs.appendFileSync(calls, 'start ' + number + ' ' + Date.now() + '\\n');
 const asked = fs.readFileSync(calls, 'utf8').split('\\n').filter((line) => line.startsWith('start ' + number + ' ')).length;
 if (pulls.fails && asked <= pulls.fails.times) fail(pulls.fails.message);
 if (!pulls[number]) fail('GraphQL: Could not resolve to a PullRequest with the number of ' + number + '.');
-console.log(JSON.stringify(pulls[number]));
+const answer = () => {
+  if (fs.readFileSync(calls, 'utf8').split('start ').length <= (pulls.together ?? 0)) {
+    setTimeout(answer, 10);
+    return;
+  }
+  console.log(JSON.stringify(pulls[number]));
+  fs.appendFileSync(calls, 'end ' + number + ' ' + Date.now() + '\\n');
+};
+// One that was started too many gets the time to show itself.
+setTimeout(answer, pulls.together ? 100 : 0);
 `;
 
 const PULL = {
@@ -225,7 +235,8 @@ test('GitHub is asked three times when there is a hiccup, with a pause that grow
     const made = await night(t, [MERGED], { pulls: { 7: PULL, fails: { message, times: 2 } } });
     const { findings } = await auditHere(made, pauseMs);
     assert.deepEqual(findings.map(({ result }) => result), ['confirmed'], message);
-    const [first, second, third, ...more] = callsIn(made.directory).map(({ at }) => at);
+    const starts = callsIn(made.directory).filter(({ what }) => what === 'start');
+    const [first, second, third, ...more] = starts.map(({ at }) => at);
     assert.ok(first !== undefined && second !== undefined && third !== undefined);
     assert.equal(more.length, 0);
     assert.ok(second - first >= pauseMs, `The first pause took ${second - first} ms.`);
@@ -256,6 +267,32 @@ test('GitHub is not asked again when it says no', { timeout: TEST_LIMIT_MS }, as
     assert.deepEqual(findings.map((finding) => finding.result), [result], message);
     assert.equal(callsIn(made.directory).length, 1, message);
   }
+});
+
+test('GitHub is asked about eight pull requests at once, once about each, and the log keeps its order', { timeout: TEST_LIMIT_MS }, async (t) => {
+  const numbers = Array.from({ length: 20 }, (_, index) => 20 - index);
+  const urlOf = (number: number) => `https://github.com/${REPO}/pull/${number}`;
+  const pulls = Object.fromEntries(numbers.map((number) => [number, { ...PULL, url: urlOf(number) }]));
+  const entries = [OPENED, MERGED].flatMap(([time, kind, data]) =>
+    numbers.map((number): Entry => [time, kind, { ...data, number, url: urlOf(number) }]),
+  );
+  const made = await night(t, entries, { pulls: { ...pulls, together: 8 } });
+  const { findings } = await auditHere(made);
+
+  assert.deepEqual(findings.map(({ result, claim }) => `${result} ${claim.split(' ').slice(1, 5).join(' ')}`), [
+    ...numbers.map((number) => `confirmed pull request ${number} opened`),
+    ...numbers.map((number) => `confirmed pull request ${number} merged`),
+  ]);
+  const calls = callsIn(made.directory);
+  const started = calls.filter(({ what }) => what === 'start').map(({ number }) => number);
+  assert.deepEqual(started.toSorted((one, other) => other - one), numbers);
+  let running = 0;
+  let most = 0;
+  for (const { what } of calls) {
+    running += what === 'start' ? 1 : -1;
+    most = Math.max(most, running);
+  }
+  assert.equal(most, 8);
 });
 
 test('SonarQube is asked again after a hiccup, and not when it says no', async (t) => {
