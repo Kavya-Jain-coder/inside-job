@@ -12,7 +12,10 @@ export type Result = 'confirmed' | 'differs' | 'cannot check';
 /** What came of one claim in the log. */
 export type Finding = Readonly<{ result: Result; claim: string; reason?: string }>;
 
-export type Audit = Readonly<{ findings: readonly Finding[]; longestGap: string }>;
+/** Whom the audit asks. Undefined when neither the log nor the settings name it. */
+export type Asked = Readonly<{ repo: string | undefined; project: string | undefined }>;
+
+export type Audit = Readonly<{ asked: Asked; findings: readonly Finding[]; longestGap: string }>;
 
 export type AuditOptions = Readonly<{
   /** The `gh` program to run. */
@@ -57,6 +60,9 @@ type Outside = Readonly<{
 /** Asks GitHub. Undefined when GitHub says that there is no such pull request. */
 type AskGitHub = (args: readonly string[]) => Promise<unknown>;
 
+/** SonarQube's project, or why nobody can tell which one it is. */
+type Project = Readonly<{ key: string; problem?: never } | { key?: never; problem: string }>;
+
 /** Asks SonarQube about the project. */
 type AskSonar = (path: string, queryFor: (project: string) => Record<string, string>) => Promise<unknown>;
 
@@ -88,6 +94,8 @@ const PULL_FIELDS = 'url,createdAt,mergedAt,mergeCommit,headRefOid,baseRefName,c
 const MOST_COMMITS = 100;
 const PAGE_SIZE = 500;
 const NO_SUCH_PULL_REQUEST = /Could not resolve to a PullRequest/i;
+/** The keys that SonarQube allows, as in `SONAR_PROJECT`. */
+const PROJECT_KEY = /^(?=.*\D)[\w.:-]+$/;
 const GATES: Readonly<Record<string, string>> = { OK: 'passed', ERROR: 'failed' };
 
 /** Compares the log in `directory` with what GitHub and SonarQube recorded. */
@@ -98,11 +106,12 @@ export async function auditNight(
 ): Promise<Audit> {
   const { entries, unreadable } = readLog(join(directory, EVENTS_FILE));
   const repo = entries.map(({ kind, data }) => (kind === 'clock-in' ? data['repo'] : undefined)).find(isText) ?? config.repo;
+  const project = findProject(entries, config.sonar);
   const retryDelayMs = options.retryDelayMs ?? RETRY_DELAY_MS;
   const inTurn = atMost(MOST_AT_ONCE);
   const gitHub: AskGitHub = (args) => inTurn(() => persistently(() => runGh(options.gh ?? 'gh', args), retryDelayMs));
   const sonar: AskSonar = (path, queryFor) =>
-    inTurn(() => persistently(() => askSonar(config.sonar, path, queryFor), retryDelayMs));
+    inTurn(() => persistently(() => askSonar(config.sonar, project, path, queryFor), retryDelayMs));
   const outside = {
     pullRequest: gitHubRecords(repo, gitHub),
     defaultBranch: () => askDefaultBranch(gitHub, repo),
@@ -120,7 +129,37 @@ export async function auditNight(
     if (check === undefined || check.isClaim?.(entry) === false) return [];
     return [findingOf(check, entry, entries.slice(0, index), outside)];
   });
-  return { findings: [...cutShort, ...(await Promise.all(checked))], longestGap: longestGap(entries) };
+  return {
+    asked: { repo, project: project.key },
+    findings: [...cutShort, ...(await Promise.all(checked))],
+    longestGap: longestGap(entries),
+  };
+}
+
+/** The log comes before the settings, but only when it names exactly one project. */
+function findProject(entries: readonly LogEntry[], { hostUrl, project }: SonarConfig): Project {
+  const atClockIn = entries.map(({ kind, data }) => (kind === 'clock-in' ? data['project'] : undefined)).filter(isText);
+  const named = new Set(atClockIn.length > 0 ? atClockIn : linkedProjects(entries, new URL(hostUrl)));
+  const [key] = named;
+  if (named.size === 1 && key !== undefined && PROJECT_KEY.test(key)) return { key };
+  return project === undefined ? { problem: `${whyUnnamed(named)}, and SONAR_PROJECT is not set` } : { key: project };
+}
+
+function whyUnnamed({ size }: ReadonlySet<string>): string {
+  if (size === 0) return "the log does not name SonarQube's project";
+  return size === 1 ? 'what the log names cannot be the key of a project' : 'the log names more than one SonarQube project';
+}
+
+/** The projects in the links of GitHub's checks. Links to any other SonarQube than ours do not count. */
+function linkedProjects(entries: readonly LogEntry[], host: URL): string[] {
+  const dashboard = `${host.pathname.replace(/\/$/, '')}/dashboard`;
+  const checks = entries.flatMap(({ kind, data }) => (kind === 'checks' && Array.isArray(data['checks']) ? (data['checks'] as unknown[]) : []));
+  return checks.flatMap((check) => {
+    const link = (check as { link?: unknown } | null)?.link;
+    if (!isText(link) || !URL.canParse(link)) return [];
+    const { origin, pathname, searchParams } = new URL(link);
+    return origin === host.origin && pathname === dashboard ? searchParams.getAll('id') : [];
+  });
 }
 
 /** Returns what differs. `earlier` holds the entries before this one. */
@@ -409,12 +448,13 @@ function notUnderstood(): CannotCheck {
 }
 
 async function askSonar(
-  { hostUrl, project, token }: SonarConfig,
+  { hostUrl, token }: SonarConfig,
+  project: Project,
   path: string,
   queryFor: (project: string) => Record<string, string>,
 ): Promise<unknown> {
-  if (project === undefined) throw new CannotCheck('SONAR_PROJECT is not set');
-  const url = `${hostUrl}${path}?${new URLSearchParams(queryFor(project))}`;
+  if (project.key === undefined) throw new CannotCheck(project.problem);
+  const url = `${hostUrl}${path}?${new URLSearchParams(queryFor(project.key))}`;
   const headers = token === undefined ? undefined : { authorization: `Bearer ${token}` };
   const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   try {
@@ -492,11 +532,18 @@ function summary(findings: readonly Finding[]): string {
   ].join(', ');
 }
 
-/** Keeps every claim on its own line, whatever the log holds. */
 function printed({ result, claim, reason }: Finding): string {
   const why = reason === undefined ? '' : `: ${reason}`;
-  const line = `${result.padEnd('cannot check'.length)}  ${claim}${why}`;
-  return line.replaceAll(/[\p{Cc}\u2028\u2029]+/gu, ' ');
+  return onOneLine(`${result.padEnd('cannot check'.length)}  ${claim}${why}`);
+}
+
+function whomItAsks({ repo = 'no repository', project = 'no project' }: Asked): string {
+  return onOneLine(`Asks GitHub about ${repo} and SonarQube about ${project}.`);
+}
+
+/** Keeps every claim on its own line, whatever the log holds. */
+function onOneLine(text: string): string {
+  return text.replaceAll(/[\p{Cc}\u2028\u2029]+/gu, ' ');
 }
 
 async function main([directory, ...flags]: readonly string[]): Promise<number> {
@@ -505,7 +552,8 @@ async function main([directory, ...flags]: readonly string[]): Promise<number> {
     return 2;
   }
   try {
-    const { findings, longestGap: gap } = await auditNight(directory, loadConfig(flags, process.env));
+    const { asked, findings, longestGap: gap } = await auditNight(directory, loadConfig(flags, process.env));
+    console.log(whomItAsks(asked));
     for (const finding of findings) console.log(printed(finding));
     console.log(findings.length === 0 ? 'The log claims no pull request, merge, gate or fix.' : summary(findings));
     console.log(`Longest gap between log lines: ${gap}.`);
