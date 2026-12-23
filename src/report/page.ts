@@ -1,7 +1,7 @@
 import { changeInWords } from '../burglar/words.ts';
 import type { Copy } from './desk.ts';
-import { HARMLESS_SECTION, decisions, harmlessByFunction } from './decisions.ts';
-import type { Decision, HarmlessGroup } from './decisions.ts';
+import { HARMLESS_SECTION, REFUSED_SECTION, decisions, harmlessByFunction, refusals } from './decisions.ts';
+import type { Decision, HarmlessGroup, Refusal } from './decisions.ts';
 import type { Hole, JobFacts, Known, NightFacts, PullRequest } from './facts.ts';
 import { Html, html } from './html.ts';
 import { clip, count, duration, figure, pullRequestName, webAddress } from './phrases.ts';
@@ -29,6 +29,8 @@ const MOST_DECISIONS = 5;
 const MOST_RENOVATIONS = 6;
 const LONGEST_CODE = 60;
 const LONGEST_TEXT = 200;
+/** One or two sentences, with what a human would have to decide at the end. */
+const LONGEST_REFUSAL = 500;
 
 export type PageParts = Readonly<{
   facts: NightFacts;
@@ -69,7 +71,7 @@ ${correctionNotes(facts, copy, clock)}
 ${weatherReport(facts)}
 ${notes(facts, clock)}
 </div>
-${moreNeedsYou(facts, clock)}${harmlessList(facts, clock)}</main>
+${moreNeedsYou(facts, clock)}${harmlessList(facts, clock)}${refusedList(facts, clock)}</main>
 <footer><p>Check this page against GitHub and SonarQube: <code>${auditCommand}</code></p></footer>
 </body>
 </html>
@@ -169,6 +171,33 @@ function harmlessEntry({ line, harmless, opinions, harmlessSince, ...change }: H
   const since = harmlessSince === null ? '' : ` Known since ${clock.date(harmlessSince)}.`;
   return html`<li>Line ${line}: ${changeOf(change)}. ${twice}${clip(harmless ?? '', LONGEST_TEXT)}${since}</li>
 `;
+}
+
+function refusedList(facts: NightFacts, clock: Clock): Html | null {
+  const refused = refusals(facts);
+  if (refused.length === 0) return null;
+  const [these, them] = refused.length === 1 ? ['this SonarQube issue', 'it'] : ['these SonarQube issues', 'them'];
+  return html`<section aria-labelledby="${REFUSED_SECTION}">
+<h2 id="${REFUSED_SECTION}">Cannot be fixed here</h2>
+<p>Tirion says it cannot fix ${these} within the rules of its task, so it changed nothing. The crew does not try ${them} again until the code there changes.</p>
+<details>
+<summary>${count(refused.length, 'issue')}</summary>
+<ul>
+${refused.map((refusal) => refusedEntry(refusal, clock))}</ul>
+</details>
+</section>
+`;
+}
+
+function refusedEntry({ place, rule, reason, since }: Refusal, clock: Clock): Html {
+  const known = since === null ? '' : ` Known since ${clock.date(since)}.`;
+  const why = clip(reason ?? 'The ledger does not give the reason.', LONGEST_REFUSAL);
+  return html`<li>${place}. ${brokenRule(rule)} ${why}${known}</li>
+`;
+}
+
+function brokenRule(rule: string | null): Html {
+  return rule === null ? html`The ledger does not name the rule.` : html`Rule <code>${rule}</code>.`;
 }
 
 type Change = Pick<Hole, 'original' | 'replacement'>;
@@ -281,9 +310,8 @@ function renovation({ title, file, issue, pullRequest }: JobFacts): Html {
   // The title already holds SonarQube's sentence, unless it was too long for one or the night is an older one.
   const message = said !== null && title.includes(said.replace(/\.$/, '')) ? null : said;
   const where = file === null ? '' : `${file}. `;
-  const broken = rule === null ? 'The ledger does not name the rule.' : html`Rule <code>${rule}</code>.`;
   const complaint = message === null ? '' : html`SonarQube had said: <q>${clip(message, LONGEST_TEXT)}</q> `;
-  return html`<li><strong>${title}.</strong> ${where}${broken} ${complaint}Merged in ${linkTo(pullRequest)}.</li>
+  return html`<li><strong>${title}.</strong> ${where}${brokenRule(rule)} ${complaint}Merged in ${linkTo(pullRequest)}.</li>
 `;
 }
 

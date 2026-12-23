@@ -333,7 +333,7 @@ function jobTroubles(facts: NightFacts): string[] {
   const { mishaps, sessions } = facts;
   return [
     said(mishaps.breaker ?? 0, (n) => `${count(n, 'job')} in a row failed, so the crew stopped taking new work.`),
-    said(withOutcome(facts, 'needs-human').length, (n) => `The crew gave up on ${count(n, 'job')} and left ${n === 1 ? 'it' : 'them'} to you.`),
+    said(withOutcome(facts, 'needs-human').filter(({ refused }) => !refused).length, (n) => `The crew gave up on ${count(n, 'job')} and left ${n === 1 ? 'it' : 'them'} to you.`),
     said(withOutcome(facts, 'unfinished').length, (n) => `${count(n, 'job')} ${n === 1 ? 'was' : 'were'} not finished when the shift ended.`),
     said(mishaps.rejectedChanges, (n) => `${count(n, 'change')} went outside the allowed files and ${n === 1 ? 'was' : 'were'} thrown away.`),
     said(mishaps.failedProofs, (n) => `${count(n, 'proof')} failed: a test was red on the real code, or missed a planted bug.`),

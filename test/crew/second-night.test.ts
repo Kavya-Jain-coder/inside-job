@@ -91,6 +91,25 @@ test('a job for the human is not repeated, unless the night starts afresh', asyn
   assert.deepEqual(last.facts.earlier?.totals, { closed: 2, fixes: 1, merged: 2 });
 });
 
+test('a refused issue is not asked about again until its function changes', async (t) => {
+  const town = await buildTown(t, { openIssues: [NAMING], renovator: ['refuses'] }, { tested: true });
+  const asked = (): number => town.launches().filter(({ role }) => role === 'renovator').length;
+  const first = await workShift(town, isIdle);
+  assert.deepEqual([asked(), first.facts.jobs.filter(({ refused }) => refused).length], [1, 1]);
+  assert.match(pageOf(town), /Decide about 1 SonarQube issue that Tirion says it cannot fix here/);
+
+  const second = onNight(town, '2026-12-23-1');
+  const { facts } = await workShift(second, isIdle);
+  assert.equal(asked(), 1);
+  assert.deepEqual(facts.waiting.map(({ refused, issue }) => [refused, issue?.rule]), [[true, NAMING.rule]]);
+  assert.match(pageOf(second), /Decide about 1 SonarQube issue .+ It is known from an earlier night\./);
+  assert.match(pageOf(second), /isSmall\(\) in lib\/rules\.js\. Rule <code>javascript:S117<\/code>\. It needs &lt;at\(\)&gt;, .+ Known since /);
+
+  editRules(town, '  return n < 10;', '  // Ten is not small.\n  return n < 10;');
+  const changed = await workShift(onNight(town, '2026-12-23-2'), isIdle);
+  assert.deepEqual([asked(), changed.facts.waiting], [2, []]);
+});
+
 test('a job whose bugs somebody has wired by day no longer waits', async (t) => {
   const town = await buildTown(t, { locksmith: ['lazy'] });
   await workShift(town, isIdle, { restMs: 1 });

@@ -22,6 +22,7 @@ function eventsOf(...entries: Entry[]): LedgerEvent[] {
 }
 
 const failed = (job: string) => ['job-finished', job, { outcome: 'needs-human' }] as const;
+const refused = (job: string) => ['job-finished', job, { outcome: 'needs-human', refused: true }] as const;
 const merged = (job: string) => ['job-finished', job, { outcome: 'merged' }] as const;
 const rested = (ms: number) => ['breaker', null, { failures: 3, ms }] as const;
 
@@ -81,6 +82,11 @@ test('the breaker is due after three failures in a row, then after each one, unt
   assert.deepEqual(state(...three, rested(5), failed('d'), rested(10), failed('e')), [5, 2, true]);
   assert.deepEqual(state(...three, rested(5), merged('d')), [0, 0, false]);
   assert.deepEqual(state(...three, rested(5), merged('d'), ...three), [3, 0, true]);
+  // A refusal is no failure and no success.
+  assert.deepEqual(state(refused('a'), refused('b'), refused('c'), refused('d')), [0, 0, false]);
+  assert.deepEqual(state(failed('a'), failed('b'), refused('c')), [2, 0, false]);
+  assert.deepEqual(state(failed('a'), failed('b'), refused('c'), failed('d')), [3, 0, true]);
+  assert.deepEqual(state(...three, rested(5), refused('d')), [3, 1, false]);
 });
 
 test('a rest lasts until its time or the end of the next job', () => {

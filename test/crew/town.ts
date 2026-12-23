@@ -79,6 +79,12 @@ export type Play =
   | 'grows'
   /** The Renovator puts braces around what the line above returns. */
   | 'braces'
+  /** The Renovator changes nothing and says why the issue cannot be fixed here. */
+  | 'refuses'
+  /** As `refuses`, but it takes back first what it changed in `isSmall` on an earlier try. */
+  | 'takes-back'
+  /** As `good`, but the Renovator says next to its change that the issue cannot be fixed. */
+  | 'doubts'
   | 'nothing'
   | 'quota'
   | 'offline';
@@ -162,11 +168,14 @@ const answerWith = (text) => fs.writeFileSync(flag('--result-file'), JSON.string
 const source = 'lib/rules.js';
 const edit = (from, to) => fs.writeFileSync(source, fs.readFileSync(source, 'utf8').replace(from, to));
 if (role === 'renovator') {
-  if (play === 'good') edit(/isSmall\\((\\w+)\\) {\\n  return \\1 </, 'isSmall(number) {\\n  return number <');
+  if (play === 'good' || play === 'doubts') edit(/isSmall\\((\\w+)\\) {\\n  return \\1 </, 'isSmall(number) {\\n  return number <');
   if (play === 'grows') edit(/isSmall\\(n\\) {\\n  return n </, 'isSmall(number) {\\n  if (number > 1000) return false;\\n  return number <');
   if (play === 'braces') edit('return false;', '{ return false; }');
   if (play === 'breaks') edit('< 10', '<= 10');
-  answerWith('stand-in tirion: renovated');
+  if (play === 'takes-back') edit(/isSmall\\((\\w+)\\) {\\n  return \\1 <=? 10/, 'isSmall(n) {\\n  return n < 10');
+  const cannot = 'It needs <at()>,\\nwhich Node 12 does not have. A human would have to drop Node 12.';
+  const refusal = '\\n\\n\`\`\`json\\n' + JSON.stringify({ cannot }) + '\\n\`\`\`\\n';
+  answerWith('stand-in tirion: renovated' + (['refuses', 'takes-back', 'doubts'].includes(play) ? refusal : ''));
   process.exit(0);
 }
 

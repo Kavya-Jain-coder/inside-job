@@ -18,6 +18,7 @@ export type Decision = Readonly<{
 }>;
 
 export const HARMLESS_SECTION = 'harmless';
+export const REFUSED_SECTION = 'refused';
 
 const LONGEST_TITLE = 110;
 const LONGEST_REASON = 170;
@@ -30,6 +31,7 @@ const SHORT_COMMIT = 9;
  */
 export function decisions(facts: NightFacts): Decision[] {
   const waiting = facts.jobs
+    .filter(({ refused }) => !refused)
     .filter((job) => job.outcome === 'needs-human' || (job.outcome === 'unfinished' && job.pullRequest !== null))
     .map((job) => ({ job, holdsUp: holdsUpRenovations(job, facts.holes) }))
     .toSorted((a, b) => urgency(b) - urgency(a));
@@ -37,7 +39,8 @@ export function decisions(facts: NightFacts): Decision[] {
     ...branchDecision(facts),
     ...waiting.map(({ job, holdsUp }) => jobDecision(job, holdsUp)),
     ...harmlessDecision(facts),
-    ...facts.waiting.map((left) => oldDecision(left, holdsUpRenovations(left, facts.holes))),
+    ...refusedDecision(facts),
+    ...facts.waiting.filter(({ refused }) => !refused).map((left) => oldDecision(left, holdsUpRenovations(left, facts.holes))),
   ];
 }
 
@@ -148,6 +151,47 @@ function harmlessDecision(facts: NightFacts): Decision[] {
       since: null,
     },
   ];
+}
+
+function refusedDecision(facts: NightFacts): Decision[] {
+  const refused = refusals(facts);
+  const total = refused.length;
+  if (total === 0) return [];
+  const old = refused.filter(({ since }) => since !== null).length;
+  const them = total === 1 ? 'the issue' : 'the issues';
+  return [
+    {
+      title: `Decide about ${count(total, 'SonarQube issue')} that Tirion says it cannot fix here`,
+      why: `A human can lift what stands in the way, or accept ${them} in SonarQube.${knownBefore(old, total)}`,
+      holdsUp: null,
+      url: null,
+      link: 'The list is in the paper',
+      section: REFUSED_SECTION,
+      since: null,
+    },
+  ];
+}
+
+export type Refusal = Readonly<{
+  /** Such as `openDoor() in lib/door.js`. */
+  place: string;
+  rule: string | null;
+  reason: string | null;
+  /** When an earlier night was told. Null when it was this one. */
+  since: string | null;
+}>;
+
+/** The issues that Tirion says it cannot fix here: those of this night, and then those that still wait from earlier ones. */
+export function refusals({ jobs, waiting }: NightFacts): Refusal[] {
+  const all = [...jobs.map((job) => ({ ...job, since: null })), ...waiting];
+  return all
+    .filter(({ refused }) => refused)
+    .map(({ file, issue, reason, since, ...job }) => ({
+      place: `${functionName(job)} in ${file ?? 'a file that the ledger does not name'}`,
+      rule: issue?.rule ?? null,
+      reason,
+      since,
+    }));
 }
 
 function knownBefore(old: number, claimed: number): string {

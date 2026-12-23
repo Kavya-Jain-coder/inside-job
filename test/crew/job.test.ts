@@ -472,6 +472,57 @@ for (const [name, payload, steps] of [
   });
 }
 
+const REASON = 'It needs <at()>, which Node 12 does not have. A human would have to drop Node 12.';
+const REFUSED = { outcome: 'needs-human', reason: REASON, refused: true } as const;
+
+test('a refusal without a change ends the job at once, in the words of Tirion', async (t) => {
+  const { town, of, run } = await openJob(t, RENOVATE, { openIssues: [REPORTED], renovator: ['refuses'] });
+  assert.deepEqual(await run(), REFUSED);
+  assert.deepEqual(of('job-finished'), [REFUSED]);
+  assert.deepEqual([town.launches().length, of('tirion').length, town.github().pulls], [1, 1, []]);
+  assert.deepEqual(of('proof').length, 1, 'only the one from before the renovation');
+});
+
+test('next to a change a refusal means nothing, and no change without one is a failed try', async (t) => {
+  const beside = await openJob(t, RENOVATE, { openIssues: [REPORTED], renovator: ['doubts'] });
+  assert.equal((await beside.run())?.outcome, 'merged');
+  assert.ok(!('refused' in (beside.of('job-finished')[0] ?? {})));
+
+  const empty = await openJob(t, RENOVATE, { openIssues: [REPORTED], renovator: ['nothing'] });
+  const ending = await empty.run();
+  assert.match(ending?.reason ?? '', /^Stopped after 3 tries: No file was changed\./);
+  assert.deepEqual([ending?.refused, empty.town.launches().length], [undefined, 3]);
+});
+
+test('a refusal counts on the second try, once the change of the first one is taken back', async (t) => {
+  const { town, of, run } = await openJob(t, RENOVATE, { openIssues: [REPORTED], renovator: ['breaks', 'takes-back'] });
+  assert.deepEqual(await run(), REFUSED);
+  assert.deepEqual([of('tirion').length, town.github().pulls], [2, []]);
+});
+
+test('a refusal after a failed gate counts only when the commit is taken back, and closes the pull request', async (t) => {
+  const verdicts = [{ gate: 'ERROR' }, {}] as const;
+  const back = await openJob(t, RENOVATE, { openIssues: [REPORTED], renovator: ['good', 'takes-back'], verdicts });
+  assert.deepEqual(await back.run(), REFUSED);
+  const { pulls } = back.town.github();
+  assert.deepEqual(pulls.map(({ state }) => state), ['CLOSED']);
+  assert.match(pulls[0]?.comments[0]?.body ?? '', /^It needs &lt;at\(\)>, which Node 12/);
+
+  const kept = await openJob(t, RENOVATE, { openIssues: [REPORTED], renovator: ['good', 'refuses'], verdicts });
+  await kept.run();
+  assert.ok(!('refused' in (kept.of('job-finished')[0] ?? {})), 'the commit of the first try is still a change');
+});
+
+test('a crew that is killed between a refusal and the end of the job asks nobody twice', async (t) => {
+  const town = await buildTown(t, { openIssues: [REPORTED], renovator: ['refuses'] }, { tested: true });
+  await new House(town.nightDir).prepare(town.target);
+  const { kills, events } = runUntilDone(town, RENOVATE);
+  const steps = ['case', 'fit', 'prove', 'renovate', 'close'];
+  assert.deepEqual([kills, finishedSteps(events)], [steps.length, steps]);
+  assert.deepEqual(events.filter(({ kind }) => kind === 'job-finished').map(({ data }) => data), [REFUSED]);
+  assert.equal(town.launches().length, 1);
+});
+
 test('only trouble that can pass is waited for', () => {
   const passing = [
     new GitHubError('gh pr view failed', true),

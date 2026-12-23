@@ -28,6 +28,8 @@ export type LeftJob = Readonly<{
   title: string;
   payload: JobPayload;
   reason: string;
+  /** True when Tirion said that the issue cannot be fixed here. */
+  isRefused: boolean;
   since: string;
   /** The last pull request of the job, and the commit that the crew pushed to it. Empty when the job only points to one. */
   pullRequest: Readonly<{ number: number; url: string; head: string }> | null;
@@ -258,6 +260,7 @@ function leftJob(night: string, job: Job, payload: JobPayload, own: readonly Led
     title: job.title,
     payload,
     reason: job.reason ?? 'The shift ended before this job did.',
+    isRefused: dataOf(own.findLast(({ kind }) => kind === 'job-finished'))['refused'] === true,
     since: own.at(-1)?.time ?? '',
     pullRequest,
     isOpen,
