@@ -22,7 +22,7 @@ const LONGEST_NOTICE = 2_000;
 const MOST_DECISIONS = 3;
 const MOST_IN_A_LINE = 2;
 const MOST_CORRECTIONS = 3;
-const BRIEF_NOTES = new Set(['Restarts', 'Finished steps that ran twice', 'Waits', 'Rests after failures', 'Tirion sessions', 'At list prices']);
+const BRIEF_NOTES = new Set(['Restarts', 'Finished steps that ran twice', 'Waits', 'Rests after failures', 'Tirion sessions', 'At list prices', 'Spending limit']);
 const LONGEST_CODE = 40;
 
 /** The paper in under 15 lines, for Slack or Discord. It names fewer decisions when three would make it too long. */

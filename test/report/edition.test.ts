@@ -467,6 +467,30 @@ test('a night where nothing happened', async (t) => {
   assert.match(bulletin, /Nothing needs you\./);
 });
 
+test('a spending limit is in the shift notes and the chat message, and in the corrections when jobs were left', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  const why = 'the night has cost $5.10, and its limit is $5.00';
+  night.at('02:14', 'crew', 'takes no new job', { kind: 'spending-limit', maxCostUsd: 5, costUsd: 5.1, why, jobsLeft: 1 });
+  const nothingLeft = await print(night);
+  assert.match(section(nothingLeft.html, 'notes'), /Spending limit\$5\.00, reached at 02:14/);
+  assert.match(nothingLeft.markdown, /Shift notes:.*Spending limit: \$5\.00, reached at 02:14/);
+  assert.match(section(nothingLeft.html, 'corrections'), /Nothing went wrong/);
+
+  night.ledger.addJob({ id: 'a', kind: 'wire', title: 'Never begun', payload: {} });
+  const { html, markdown } = await print(night);
+  assert.match(section(html, 'corrections'), /The spending limit left 1 job undone: the night has cost \$5\.10, and its limit is \$5\.00\./);
+  assert.match(markdown, /Corrections:.*The spending limit left 1 job undone/);
+});
+
+test('a limit that could not be kept without a price says so', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  night.at('02:14', 'crew', 'takes no new job', { kind: 'spending-limit', maxCostUsd: 5, costUsd: null, why: 'no price', jobsLeft: 0 });
+  const { html } = await print(night);
+  assert.match(section(html, 'notes'), /Spending limit\$5\.00, could not be kept without a price, so no new job began after 02:14/);
+});
+
 test('an empty ledger still makes a paper', async (t) => {
   const { html } = await print(openNight(t));
   assert.match(html, /Date not recorded/);

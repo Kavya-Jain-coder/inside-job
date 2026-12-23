@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { nightFacts, totalsOf } from '../../src/report/facts.ts';
+import { nightFacts, sessionCosts, totalsOf } from '../../src/report/facts.ts';
 import { temporaryDirectory } from '../helpers.ts';
 import {
   clockIn,
@@ -267,6 +267,13 @@ test('a session is priced once, and a missing price leaves the total unknown', (
   const { count, costUsd } = nightFacts(night.ledger).sessions;
   assert.equal(count, 2);
   assert.deepEqual(costUsd, { known: false, why: '1 of 2 sessions reported no price.' });
+});
+
+test('prices add up to the cent', (t) => {
+  const night = openNight(t);
+  tirion(night, '22:10', { job: 'a', costUsd: 0.7 });
+  tirion(night, '22:20', { job: 'b', costUsd: 0.1 });
+  assert.deepEqual(sessionCosts(night.ledger.events()), { count: 2, costUsd: { known: true, value: 0.8 } });
 });
 
 test('a wait ends with the restart or the shift that cuts it short', (t) => {

@@ -209,6 +209,8 @@ export type NightFacts = Readonly<{
   }>;
   /** `hung` counts the times that the crew ended a Tirion that did nothing but wait. */
   sessions: Readonly<{ count: number; costUsd: Known<number>; failed: number; stoppedShort: number; hung: number }>;
+  /** Set when the limit let no new job begin. `costUsd` is null when a session had no price. */
+  spendingLimit: Readonly<{ at: string; maxCostUsd: number; costUsd: number | null; why: string }> | null;
   mishaps: Readonly<{
     rejectedChanges: number;
     failedProofs: number;
@@ -263,6 +265,7 @@ export function nightFacts(ledger: NightRecord): NightFacts {
     rests: restsOf(events, jobs, shift.endedAt),
     gates: gatesOf(events),
     sessions: sessionsOf(events),
+    spendingLimit: spendingLimitOf(events),
     mishaps: mishapsOf(events),
   };
 }
@@ -851,18 +854,32 @@ function tally(verdicts: readonly GateVerdict[]): Record<GateVerdict, number> {
   return { passed: count('passed'), failed: count('failed'), none: count('none') };
 }
 
-/** Tirion reports the cost of a whole session so far, so the last figure of each session is its cost. */
-function sessionsOf(events: Events): NightFacts['sessions'] {
+/**
+ * What the coding sessions of the night cost at list prices. The paper prints it, and the crew holds it against its
+ * limit. Tirion reports the cost of a whole session so far, so the last figure of each session is its cost.
+ */
+export function sessionCosts(events: Events): Pick<NightFacts['sessions'], 'count' | 'costUsd'> {
   const runs = ofKind(events, 'tirion').map(dataOf);
   const costs = new Map(runs.map((run) => [textIn(run, 'session'), numberIn(run, 'costUsd')]));
-  const results = runs.map((run) => textIn(run, 'result'));
+  return { count: costs.size, costUsd: totalCost([...costs.values()]) };
+}
+
+function sessionsOf(events: Events): NightFacts['sessions'] {
+  const results = ofKind(events, 'tirion').map((event) => textIn(dataOf(event), 'result'));
   return {
-    count: costs.size,
-    costUsd: totalCost([...costs.values()]),
+    ...sessionCosts(events),
     failed: results.filter((result) => result === 'failed').length,
     stoppedShort: results.filter((result) => result === 'stopped-short').length,
     hung: events.filter(isHang).length,
   };
+}
+
+function spendingLimitOf(events: Events): NightFacts['spendingLimit'] {
+  const event = ofKind(events, 'spending-limit').at(-1);
+  const data = dataOf(event);
+  const maxCostUsd = numberIn(data, 'maxCostUsd');
+  if (event === undefined || maxCostUsd === null) return null;
+  return { at: event.time, maxCostUsd, costUsd: numberIn(data, 'costUsd'), why: textIn(data, 'why') ?? 'the limit was reached' };
 }
 
 /** Before it had a kind of its own, it was a note. */
@@ -876,7 +893,8 @@ function totalCost(costs: ReadonlyArray<number | null>): Known<number> {
   if (priced.length < costs.length) {
     return unknown(`${costs.length - priced.length} of ${costs.length} sessions reported no price.`);
   }
-  return known(priced.reduce((sum, cost) => sum + cost, 0));
+  // Tirion counts in millionths of a dollar. Without rounding, 0.7 and 0.1 stay just below a limit of 0.8.
+  return known(Math.round(priced.reduce((sum, cost) => sum + cost, 0) * 1e6) / 1e6);
 }
 
 function mishapsOf(events: Events): NightFacts['mishaps'] {
