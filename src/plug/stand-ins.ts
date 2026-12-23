@@ -208,5 +208,10 @@ export function gitSettings(repo: string, remote: string): string {
 export async function startSonar(bin: string): Promise<Readonly<{ url: string; stop(): void }>> {
   const sonar = spawn(join(bin, 'sonar'), { stdio: ['pipe', 'pipe', 'inherit'] });
   const [port] = (await once(sonar.stdout, 'data')) as [Buffer];
-  return { url: `http://127.0.0.1:${port.toString().trim()}`, stop: () => void sonar.kill('SIGKILL') };
+  return {
+    url: `http://127.0.0.1:${port.toString().trim()}`,
+    stop() {
+      sonar.kill('SIGKILL');
+    },
+  };
 }
