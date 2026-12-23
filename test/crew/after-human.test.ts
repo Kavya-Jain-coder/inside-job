@@ -41,7 +41,8 @@ test('while the pull request of a night is open, no new night begins and none le
 
   // The command that a human types says the same, and its watchman leaves nothing either.
   const env = { ...process.env, PATH: `${town.bin}:${process.env['PATH']}`, SONAR_HOST_URL: town.sonarUrl, SONAR_PROJECT: PROJECT };
-  const night = spawnSync(process.execPath, [CLI, 'night', ...flagsOf(town)], { cwd: town.directory, env, encoding: 'utf8', timeout: 60_000 });
+  // Node 22 says on stderr that SQLite is experimental. Anything else there is a mistake of the command.
+  const night = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, 'night', ...flagsOf(town)], { cwd: town.directory, env, encoding: 'utf8', timeout: 60_000 });
   assert.deepEqual([night.status, night.stderr], [0, '']);
   assert.match(night.stdout, /^No new night begins before .+\n$/);
   assert.deepEqual(runs(), ['2026-12-22-7']);
