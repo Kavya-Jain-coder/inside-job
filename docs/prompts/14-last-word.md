@@ -1,0 +1,23 @@
+# SonarQube has the last word on a repair
+
+The first long shift is running. The second one, a few hours later, will mostly repair SonarQube issues, and there the crew claims something it has not checked. It merges a renovation when the gate has passed on the exact commit without a new issue. Whether the issue it was sent for is gone, nobody asks. "Refactor this function to reduce its Cognitive Complexity from 26 to the 15 allowed" can be merged at 18, and the pull request and the newspaper call it a fix.
+
+SonarQube Cloud cannot say which issues a pull request fixes: `fixedInPullRequest` is ignored there, and the measure `pull_request_fixed_issues` does not exist (checked today). But it analyses the default branch within seconds of a merge.
+
+## The last word
+1. **Ask after the merge.** The follow-up of a merged renovation begins with a question to SonarQube. Wait until its newest analysis of the default branch is of the merge commit or of a later commit that contains it: `GET /api/project_branches/list?project=KEY` has `branches[]` with `isMain`, `commit.sha` and `analysisDate`. Wait as patiently as for the gate, but not past the end of the shift. Then read the open issues. The issue is still there when its key is open, or when an issue of the same rule is open in the same function as it is now, because a rewrite can give it a new key. The answer goes into the log once, as an event with a kind of its own: yes, no, or not known in time. A crew that was killed in between asks again, and one that has the answer does not.
+2. **One more try.** When the issue is still there, it gets one more renovation right away: after the alarms for holes in the new code, and before the next issue of that function. Tirion is told that a first repair is merged and was not enough, with SonarQube's message as it is now. If the issue survives that too, it is left to the human, with both pull requests. Never a third one in a night. A later night treats it like every job that was left to a human.
+3. **Count only what SonarQube confirms.** A "SonarQube fix" in the newspaper, the bulletin, the terminal's last lines and the totals of all nights is a renovation after which SonarQube no longer reports the issue. A merged one that it still reports stands in the corrections, and one without an answer is called unconfirmed. Older ledgers have no such event; for them everything stays as it is.
+4. **Say it where people look.** Before the merge the pull request can only say what it is meant to repair. After the answer, the crew adds one comment to it: SonarQube no longer reports the issue on the default branch, or it still does, with its message. Never two of them.
+5. **The audit checks it.** For every confirmed fix, `npm run audit` asks SonarQube about that issue again and reports one that is open.
+6. **Aim lower.** For a complexity issue, the Renovator's task says to get clearly below the limit, because Tirion cannot measure it in its sandbox.
+
+## What the newspaper leaves out
+7. **Not everything is harmless.** So far 5 of 11 jobs that the strip shows as "called harmless" were about bugs that an earlier alarm already caught ("Nothing is left to wire: 3 caught by now"). Nobody called those harmless. Give them their own name in the strip and in every sentence that counts jobs, such as "already caught".
+8. **Tirion hung.** It has happened three times so far today, each time ended after 5 minutes of silence and continued in the same session. The shift notes say how often, when it happened at all. Give the event a kind of its own. In a ledger from before that, it is a note that begins with "Tirion hung".
+9. **The line that was missing.** When the time runs out at the very moment in which a pull request is being opened, the crew rightly goes on, but never says "the time is up; the job with the open pull request may finish". Say it once, as soon as it goes on. A stand-in `gh` that takes longer for `pr create` than the shift has left shows it.
+
+## How to work
+A real shift is running on this computer, in `/Users/kavyajain/inside-job-work/night`, on the clone `/Users/kavyajain/inside-job-work/picomatch`. Never write in either, never start a crew outside your tests, and end no process that you did not start. `/Users/kavyajain/inside-job-work/notes/build/ledger-1223.db` is a copy of its ledger that you may read, and `/Users/kavyajain/inside-job-work/night/runs/2026-12-22-1/ledger.db` is an older night with one merged renovation.
+
+Run single test files while you work. Run `nice -n 15 npm run check` and then `nice -n 15 npm run plug-test` once, at the end. Commit each part on its own.
