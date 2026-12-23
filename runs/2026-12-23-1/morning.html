@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>The Morning After: Burglar plants 1942 bugs in picomatch; 381 that once slipped past now trip an alarm</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper: #f7f2e6;
+  --ink: #1d1a16;
+  --soft: #5f574a;
+  --rule: #b9ae98;
+  --band: #e4dac3;
+  --red: #8f1d1d;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #191713; --ink: #ebe4d4; --soft: #b0a693; --rule: #574f42; --band: #3a3429; --red: #e0776c; }
+}
+* { box-sizing: border-box; }
+body {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 1.25rem 1.25rem 2rem;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1.0625rem/1.5 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+  overflow-wrap: break-word;
+}
+h1, h2, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; }
+h1, h2 { font-weight: 700; line-height: 1.1; text-wrap: balance; }
+a { color: inherit; text-underline-offset: 0.15em; white-space: nowrap; }
+code { font: 0.88em ui-monospace, Menlo, Consolas, monospace; }
+.sample { margin-bottom: 1rem; padding: 0.4rem; border: 1px solid var(--ink); text-align: center; font-weight: 700; }
+h1 {
+  padding-bottom: 0.75rem;
+  text-align: center;
+  font-family: "Bodoni 72", Didot, "Bodoni MT", "Iowan Old Style", Georgia, serif;
+  font-size: clamp(2.5rem, 10vw, 6.25rem);
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+.dateline {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 1.5rem;
+  padding: 0.35rem 0;
+  border-top: 3px double var(--ink);
+  border-bottom: 1px solid var(--ink);
+  font-size: 0.9rem;
+  list-style: none;
+}
+.front { display: grid; margin-bottom: 1.5rem; }
+.lead { padding: 1.25rem 0; }
+.lead h2 { font-size: clamp(1.9rem, 5.2vw, 3.4rem); }
+.lead > p { max-width: 38em; margin-top: 0.75rem; font-size: 1.15rem; }
+.numbers { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 1.25rem; }
+.numbers > div { display: flex; flex-direction: column; padding: 0 0.75rem; border-left: 1px solid var(--rule); }
+.numbers > div:first-child { padding-left: 0; border-left: 0; }
+.numbers dt { order: 2; color: var(--soft); font-size: 0.95rem; line-height: 1.25; }
+.numbers dd { font-size: clamp(2.5rem, 8vw, 4.5rem); font-variant-numeric: lining-nums; line-height: 1; }
+.numbers dd.unknown { padding-bottom: 0.5rem; font-size: 0.95rem; line-height: 1.35; }
+.lead > .later { font-size: 0.95rem; color: var(--soft); }
+.needs-you { padding: 1.25rem 0 1.4rem; border-top: 3px solid var(--red); }
+.needs-you h2, .needs-you a, .needs-you li::marker { color: var(--red); }
+.needs-you h2 { font-size: 1.6rem; }
+.needs-you ol { padding-left: 1.2em; }
+.needs-you li, .needs-you p { margin-top: 0.6rem; }
+section { padding: 0.9rem 0 1.4rem; border-top: 1px solid var(--ink); }
+section > h2 { margin-bottom: 0.5rem; font-size: 1.35rem; }
+section p + p { margin-top: 0.5rem; }
+.columns { columns: 19rem; column-gap: 2.5rem; column-rule: 1px solid var(--rule); list-style: none; }
+.columns li { margin-bottom: 0.8rem; break-inside: avoid; }
+figure { padding: 0.25rem 1.1rem 0; }
+.strip { display: block; overflow: visible; }
+.strip text { fill: var(--ink); font-size: 12px; }
+.strip .late { text-anchor: end; }
+.strip .hour { fill: var(--soft); text-anchor: middle; }
+.strip .axis, .strip .mark { stroke: var(--ink); }
+.strip .mark { stroke-dasharray: 3 2; }
+.strip rect { stroke: var(--paper); }
+.strip.crowded rect { stroke-width: 0.5px; }
+.strip .merged { fill: var(--ink); }
+.strip .needs-human { fill: var(--red); }
+.strip .harmless { fill: var(--soft); }
+.strip .unfinished, .strip.crowded .unfinished { fill: var(--paper); stroke: var(--ink); stroke-width: 1px; }
+.strip .wait { fill: var(--band); }
+figcaption { margin-top: 0.5rem; color: var(--soft); font-size: 0.9rem; }
+.key { display: inline-block; margin-right: 1.25rem; }
+.swatch { display: inline-block; width: 1.1em; height: 0.8em; margin-right: 0.4em; border: 1px solid transparent; }
+.swatch.merged { background: var(--ink); }
+.swatch.needs-human { height: 0.45em; background: var(--red); }
+.swatch.harmless { background: var(--soft); }
+.swatch.unfinished { border-color: var(--ink); }
+.swatch.wait { background: var(--band); }
+.more { margin-top: 0.6rem; }
+.more-needs-you ol { padding-left: 1.6em; }
+.more-needs-you li { margin-top: 0.5rem; }
+summary { cursor: pointer; }
+details h3 { margin: 0.9rem 0 0.2rem; font-size: 1rem; break-after: avoid; }
+details ul { padding-left: 1.2em; }
+.back { display: grid; }
+table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+th, td { padding: 0.2rem 0; border-bottom: 1px solid var(--rule); font-weight: 400; text-align: left; vertical-align: top; }
+td { padding-left: 1rem; text-align: right; }
+footer { padding-top: 0.6rem; border-top: 3px double var(--ink); font-size: 0.9rem; }
+@media (min-width: 52rem) {
+  /* Needs you is the tallest part after a busy night, so the strip fills the space under the lead. */
+  .front { grid-template: auto 1fr / minmax(0, 2fr) minmax(0, 1fr); }
+  .needs-you { grid-area: 1 / 2 / span 2; }
+  .glance { margin-right: 2rem; }
+  .lead { padding-right: 2rem; }
+  .needs-you { margin-top: 1.25rem; padding: 0.6rem 0 0 1.5rem; border-top: 0; border-left: 3px solid var(--red); }
+  .back { grid-template-columns: repeat(3, 1fr); }
+  .back section { padding-right: 1.5rem; padding-left: 1.5rem; border-left: 1px solid var(--rule); }
+  .back section:first-child { padding-left: 0; border-left: 0; }
+  .back section:last-child { padding-right: 0; }
+}
+@media print {
+  :root { color-scheme: light; --paper: #fff; --ink: #000; --soft: #444; --rule: #999; --band: #ddd; --red: #8f1d1d; }
+  @page { margin: 14mm; }
+  body { max-width: none; padding: 0; font-size: 10pt; }
+  .swatch { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  h2 { break-after: avoid; }
+  figure, table { break-inside: avoid; }
+  /* Paper cannot be unfolded. */
+  details::details-content { display: block; height: auto; content-visibility: visible; }
+}
+</style>
+</head>
+<body>
+<header>
+<h1>The Morning After</h1>
+<ul class="dateline">
+<li>Wednesday 23 December 2026</li>
+<li>No. 1</li>
+<li>The crew worked alone for 6 h 59 min</li>
+<li>Price: one coffee</li>
+</ul>
+</header>
+<main>
+<div class="front">
+<article class="lead">
+<h2>Burglar plants 1942 bugs in picomatch; 381 that once slipped past now trip an alarm</h2>
+<p>On Wednesday 23 December 2026, the crew worked alone in Kavya-Jain-coder/picomatch for 6 h 59 min. The night began with 2042 passing tests, which sounded like plenty. The burglar planted 1942 bugs. The tests caught 1514 and slept through 428.</p>
+<dl class="numbers">
+<div><dt>Bugs planted</dt><dd>1,942</dd></div>
+<div><dt>Missed before the night</dt><dd>428</dd></div>
+<div><dt>Missed now</dt><dd>47</dd></div>
+</dl>
+<p class="later">“Missed now” comes from the last look at every file, which ended at 14:08.</p>
+<p class="later">The story so far, after 4 nights: 457 bugs no longer get past the tests, 1 SonarQube fix is in, and 147 pull requests are merged.</p>
+</article>
+<section class="needs-you" aria-labelledby="needs-you">
+<h2 id="needs-you">Needs you</h2>
+<ol>
+<li><strong>Check 47 bugs that Tirion calls harmless</strong> It says they change nothing, and only a human can confirm that. Asked for a second opinion, it called all of them harmless again. <a href="#harmless">The list is below</a>.</li>
+</ol>
+</section>
+<section class="glance" aria-labelledby="glance">
+<h2 id="glance">The night at a glance</h2>
+<figure>
+<svg class="strip crowded" width="100%" height="84" role="img" aria-labelledby="strip-title strip-words">
+<title id="strip-title">The night from 09:32 to 16:32</title>
+<desc id="strip-words">175 jobs ran: 123 merged and 52 called harmless. Drill at 11:30.</desc>
+<rect class="merged" x="0.04%" y="24" width="0.5%" height="36"><title>09:32 Catch 4 bugs the tests missed in makeRe() near line 312: merged</title></rect>
+<rect class="merged" x="0.96%" y="24" width="0.5%" height="36"><title>09:36 Catch 1 bug the tests missed in splitTopLevel() near line 83: merged</title></rect>
+<rect class="merged" x="1.34%" y="24" width="0.5%" height="36"><title>09:38 Catch 3 bugs the tests missed in isPlainBranch() near line 101: merged</title></rect>
+<rect class="merged" x="1.7%" y="24" width="0.5%" height="36"><title>09:39 Catch 3 bugs the tests missed in isPlainBranch() near line 105: merged</title></rect>
+<rect class="harmless" x="2.01%" y="24" width="0.5%" height="36"><title>09:40 Catch 3 bugs the tests missed in isPlainBranch() near line 109: called harmless</title></rect>
+<rect class="harmless" x="2.02%" y="24" width="0.5%" height="36"><title>09:40 Catch 3 bugs the tests missed in isPlainBranch() near line 111: called harmless</title></rect>
+<rect class="merged" x="2.1%" y="24" width="0.5%" height="36"><title>09:41 Catch 3 bugs the tests missed in normalizeSimpleBranch() near line 124: merged</title></rect>
+<rect class="harmless" x="2.46%" y="24" width="0.5%" height="36"><title>09:42 Catch 3 bugs the tests missed in normalizeSimpleBranch() near line 130: called harmless</title></rect>
+<rect class="harmless" x="2.53%" y="24" width="0.5%" height="36"><title>09:43 Catch 2 bugs the tests missed in normalizeSimpleBranch() near line 131: called harmless</title></rect>
+<rect class="merged" x="2.6%" y="24" width="0.5%" height="36"><title>09:43 Catch 3 bugs the tests missed in hasRepeatedCharPrefixOverlap() near line 145: merged</title></rect>
+<rect class="merged" x="2.92%" y="24" width="0.5%" height="36"><title>09:44 Catch 2 bugs the tests missed in hasRepeatedCharPrefixOverlap() near line 155: merged</title></rect>
+<rect class="merged" x="3.23%" y="24" width="0.5%" height="36"><title>09:45 Catch 3 bugs the tests missed in parseRepeatedExtglob() near line 174: merged</title></rect>
+<rect class="merged" x="3.65%" y="24" width="0.5%" height="36"><title>09:47 Catch 3 bugs the tests missed in parseRepeatedExtglob() near line 179: merged</title></rect>
+<rect class="merged" x="3.98%" y="24" width="0.5%" height="36"><title>09:49 Catch 3 bugs the tests missed in parseRepeatedExtglob() near line 184: merged</title></rect>
+<rect class="merged" x="4.33%" y="24" width="0.5%" height="36"><title>09:50 Catch 3 bugs the tests missed in parseRepeatedExtglob() near line 197: merged</title></rect>
+<rect class="merged" x="4.66%" y="24" width="0.5%" height="36"><title>09:51 Catch 3 bugs the tests missed in parseRepeatedExtglob() near line 201: merged</title></rect>
+<rect class="harmless" x="4.99%" y="24" width="0.5%" height="36"><title>09:53 Catch 3 bugs the tests missed in parseRepeatedExtglob() near line 202: called harmless</title></rect>
+<rect class="harmless" x="5.06%" y="24" width="0.5%" height="36"><title>09:53 Catch 3 bugs the tests missed in parseRepeatedExtglob() near line 206: called harmless</title></rect>
+<rect class="merged" x="5.14%" y="24" width="0.54%" height="36"><title>09:53 Catch 3 bugs the tests missed in getStarExtglobSequenceChars() near line 254: merged</title></rect>
+<rect class="merged" x="5.68%" y="24" width="0.5%" height="36"><title>09:56 Catch 3 bugs the tests missed in analyzeRepeatedExtglob() near line 333: merged</title></rect>
+<rect class="merged" x="6%" y="24" width="0.5%" height="36"><title>09:57 Catch 3 bugs the tests missed in parse() near line 361: merged</title></rect>
+<rect class="merged" x="6.36%" y="24" width="0.5%" height="36"><title>09:59 Catch 3 bugs the tests missed in parse() near line 416: merged</title></rect>
+<rect class="merged" x="6.69%" y="24" width="0.5%" height="36"><title>10:00 Catch 3 bugs the tests missed in parse() near line 607: merged</title></rect>
+<rect class="merged" x="7.09%" y="24" width="0.5%" height="36"><title>10:02 Catch 3 bugs the tests missed in parse() near line 648: merged</title></rect>
+<rect class="harmless" x="7.51%" y="24" width="0.5%" height="36"><title>10:03 Catch 3 bugs the tests missed in parse() near line 648: called harmless</title></rect>
+<rect class="merged" x="7.52%" y="24" width="0.5%" height="36"><title>10:03 Catch 3 bugs the tests missed in parse() near line 665: merged</title></rect>
+<rect class="merged" x="7.91%" y="24" width="0.5%" height="36"><title>10:05 Catch 3 bugs the tests missed in parse() near line 676: merged</title></rect>
+<rect class="merged" x="8.29%" y="24" width="0.5%" height="36"><title>10:07 Catch 3 bugs the tests missed in parse() near line 684: merged</title></rect>
+<rect class="merged" x="8.61%" y="24" width="0.5%" height="36"><title>10:08 Catch 3 bugs the tests missed in parse() near line 686: merged</title></rect>
+<rect class="merged" x="8.94%" y="24" width="0.5%" height="36"><title>10:09 Catch 3 bugs the tests missed in parse() near line 694: merged</title></rect>
+<rect class="merged" x="9.26%" y="24" width="0.5%" height="36"><title>10:11 Catch 3 bugs the tests missed in parse() near line 771: merged</title></rect>
+<rect class="merged" x="9.6%" y="24" width="0.5%" height="36"><title>10:12 Catch 3 bugs the tests missed in parse() near line 834: merged</title></rect>
+<rect class="merged" x="9.97%" y="24" width="0.5%" height="36"><title>10:14 Catch 3 bugs the tests missed in parse() near line 871: merged</title></rect>
+<rect class="merged" x="10.33%" y="24" width="2.42%" height="36"><title>10:15 Catch 3 bugs the tests missed in parse() near line 904: merged</title></rect>
+<rect class="merged" x="12.76%" y="24" width="2.5%" height="36"><title>10:25 Catch 3 bugs the tests missed in parse() near line 915: merged</title></rect>
+<rect class="harmless" x="15.26%" y="24" width="0.5%" height="36"><title>10:36 Catch 3 bugs the tests missed in parse() near line 933: called harmless</title></rect>
+<rect class="harmless" x="15.27%" y="24" width="0.5%" height="36"><title>10:36 Catch 3 bugs the tests missed in parse() near line 936: called harmless</title></rect>
+<rect class="merged" x="15.28%" y="24" width="0.5%" height="36"><title>10:36 Catch 3 bugs the tests missed in parse() near line 942: merged</title></rect>
+<rect class="merged" x="15.66%" y="24" width="0.5%" height="36"><title>10:38 Catch 3 bugs the tests missed in parse() near line 952: merged</title></rect>
+<rect class="merged" x="16.08%" y="24" width="0.5%" height="36"><title>10:39 Catch 3 bugs the tests missed in parse() near line 984: merged</title></rect>
+<rect class="merged" x="16.44%" y="24" width="0.5%" height="36"><title>10:41 Catch 3 bugs the tests missed in parse() near line 985: merged</title></rect>
+<rect class="merged" x="16.81%" y="24" width="0.5%" height="36"><title>10:42 Catch 3 bugs the tests missed in parse() near line 987: merged</title></rect>
+<rect class="harmless" x="17.23%" y="24" width="1.99%" height="36"><title>10:44 Catch 3 bugs the tests missed in parse() near line 990: called harmless</title></rect>
+<rect class="merged" x="19.22%" y="24" width="0.5%" height="36"><title>10:53 Catch 3 bugs the tests missed in parse() near line 1006: merged</title></rect>
+<rect class="merged" x="19.62%" y="24" width="0.5%" height="36"><title>10:54 Catch 3 bugs the tests missed in parse() near line 1007: merged</title></rect>
+<rect class="merged" x="20.03%" y="24" width="0.5%" height="36"><title>10:56 Catch 3 bugs the tests missed in parse() near line 1083: merged</title></rect>
+<rect class="merged" x="20.49%" y="24" width="0.5%" height="36"><title>10:58 Catch 3 bugs the tests missed in parse() near line 1101: merged</title></rect>
+<rect class="merged" x="20.91%" y="24" width="0.5%" height="36"><title>11:00 Catch 3 bugs the tests missed in parse() near line 1132: merged</title></rect>
+<rect class="merged" x="21.39%" y="24" width="0.5%" height="36"><title>11:02 Catch 3 bugs the tests missed in parse() near line 1134: merged</title></rect>
+<rect class="harmless" x="21.7%" y="24" width="0.5%" height="36"><title>11:03 Catch 3 bugs the tests missed in parse() near line 1136: called harmless</title></rect>
+<rect class="merged" x="21.71%" y="24" width="0.5%" height="36"><title>11:03 Catch 3 bugs the tests missed in parse() near line 1138: merged</title></rect>
+<rect class="merged" x="22.04%" y="24" width="0.5%" height="36"><title>11:04 Catch 3 bugs the tests missed in parse() near line 1140: merged</title></rect>
+<rect class="merged" x="22.39%" y="24" width="0.5%" height="36"><title>11:06 Catch 3 bugs the tests missed in parse() near line 1160: merged</title></rect>
+<rect class="merged" x="22.82%" y="24" width="0.5%" height="36"><title>11:08 Catch 3 bugs the tests missed in parse() near line 1162: merged</title></rect>
+<rect class="merged" x="23.3%" y="24" width="0.5%" height="36"><title>11:10 Catch 3 bugs the tests missed in parse() near line 1165: merged</title></rect>
+<rect class="merged" x="23.77%" y="24" width="0.5%" height="36"><title>11:12 Catch 3 bugs the tests missed in parse() near line 1166: merged</title></rect>
+<rect class="merged" x="24.18%" y="24" width="0.5%" height="36"><title>11:13 Catch 3 bugs the tests missed in parse() near line 1176: merged</title></rect>
+<rect class="merged" x="24.63%" y="24" width="0.5%" height="36"><title>11:15 Catch 3 bugs the tests missed in parse() near line 1193: merged</title></rect>
+<rect class="merged" x="24.96%" y="24" width="0.5%" height="36"><title>11:17 Catch 3 bugs the tests missed in parse() near line 1195: merged</title></rect>
+<rect class="merged" x="25.28%" y="24" width="0.5%" height="36"><title>11:18 Catch 3 bugs the tests missed in parse() near line 1197: merged</title></rect>
+<rect class="merged" x="25.6%" y="24" width="0.5%" height="36"><title>11:19 Catch 3 bugs the tests missed in parse() near line 1207: merged</title></rect>
+<rect class="merged" x="25.93%" y="24" width="0.5%" height="36"><title>11:21 Catch 3 bugs the tests missed in parse() near line 1208: merged</title></rect>
+<rect class="merged" x="26.3%" y="24" width="0.5%" height="36"><title>11:22 Catch 3 bugs the tests missed in parse() near line 1215: merged</title></rect>
+<rect class="merged" x="26.62%" y="24" width="0.5%" height="36"><title>11:24 Catch 3 bugs the tests missed in parse() near line 1222: merged</title></rect>
+<rect class="merged" x="26.98%" y="24" width="0.5%" height="36"><title>11:25 Catch 3 bugs the tests missed in parse() near line 1225: merged</title></rect>
+<rect class="merged" x="27.35%" y="24" width="0.5%" height="36"><title>11:27 Catch 3 bugs the tests missed in parse() near line 1235: merged</title></rect>
+<rect class="merged" x="27.67%" y="24" width="0.5%" height="36"><title>11:28 Catch 3 bugs the tests missed in parse() near line 1245: merged</title></rect>
+<rect class="merged" x="28.03%" y="24" width="0.5%" height="36"><title>11:30 Catch 3 bugs the tests missed in parse() near line 1254: merged</title></rect>
+<rect class="merged" x="28.37%" y="24" width="0.5%" height="36"><title>11:31 Catch 3 bugs the tests missed in parse() near line 1270: merged</title></rect>
+<rect class="merged" x="28.83%" y="24" width="0.5%" height="36"><title>11:33 Catch 3 bugs the tests missed in parse() near line 1292: merged</title></rect>
+<rect class="merged" x="29.2%" y="24" width="0.54%" height="36"><title>11:34 Catch 3 bugs the tests missed in parse() near line 1301: merged</title></rect>
+<rect class="merged" x="29.74%" y="24" width="2.04%" height="36"><title>11:37 Catch 3 bugs the tests missed in parse() near line 1312: merged</title></rect>
+<rect class="harmless" x="31.78%" y="24" width="0.5%" height="36"><title>11:45 Catch 2 bugs the tests missed in parse() near line 1329: called harmless</title></rect>
+<rect class="harmless" x="31.92%" y="24" width="0.5%" height="36"><title>11:46 Catch 2 bugs the tests missed in consume() near line 448: called harmless</title></rect>
+<rect class="harmless" x="31.93%" y="24" width="0.5%" height="36"><title>11:46 Catch 1 bug the tests missed in append() near line 454: called harmless</title></rect>
+<rect class="merged" x="31.94%" y="24" width="0.5%" height="36"><title>11:46 Catch 3 bugs the tests missed in negate() near line 460: merged</title></rect>
+<rect class="harmless" x="32.33%" y="24" width="0.5%" height="36"><title>11:48 Catch 3 bugs the tests missed in negate() near line 462: called harmless</title></rect>
+<rect class="harmless" x="32.46%" y="24" width="0.5%" height="36"><title>11:48 Catch 2 bugs the tests missed in negate() near line 472: called harmless</title></rect>
+<rect class="merged" x="32.59%" y="24" width="0.5%" height="36"><title>11:49 Catch 3 bugs the tests missed in push() near line 495: merged</title></rect>
+<rect class="merged" x="33.04%" y="24" width="0.5%" height="36"><title>11:51 Catch 3 bugs the tests missed in push() near line 496: merged</title></rect>
+<rect class="merged" x="33.54%" y="24" width="0.5%" height="36"><title>11:53 Catch 3 bugs the tests missed in push() near line 496: merged</title></rect>
+<rect class="merged" x="33.92%" y="24" width="0.5%" height="36"><title>11:54 Catch 2 bugs the tests missed in extglobOpen() near line 524: merged</title></rect>
+<rect class="merged" x="34.29%" y="24" width="0.5%" height="36"><title>11:56 Catch 3 bugs the tests missed in extglobClose() near line 550: merged</title></rect>
+<rect class="merged" x="34.71%" y="24" width="0.59%" height="36"><title>11:58 Catch 3 bugs the tests missed in extglobClose() near line 560: merged</title></rect>
+<rect class="merged" x="35.3%" y="24" width="0.5%" height="36"><title>12:00 Catch 3 bugs the tests missed in extglobClose() near line 563: merged</title></rect>
+<rect class="merged" x="35.76%" y="24" width="0.61%" height="36"><title>12:02 Catch 1 bug the tests missed in extglobClose() near line 598: merged</title></rect>
+<rect class="merged" x="36.37%" y="24" width="0.5%" height="36"><title>12:05 Catch 3 bugs the tests missed in fastpaths() near line 1345: merged</title></rect>
+<rect class="merged" x="36.79%" y="24" width="0.5%" height="36"><title>12:06 Catch 3 bugs the tests missed in fastpaths() near line 1368: merged</title></rect>
+<rect class="harmless" x="37.16%" y="24" width="0.5%" height="36"><title>12:08 Catch 1 bug the tests missed in fastpaths() near line 1373: called harmless</title></rect>
+<rect class="merged" x="37.17%" y="24" width="0.5%" height="36"><title>12:08 Catch 3 bugs the tests missed in create() near line 1396: merged</title></rect>
+<rect class="merged" x="37.55%" y="24" width="0.5%" height="36"><title>12:10 Catch 1 bug the tests missed in isPathSeparator() near line 23: merged</title></rect>
+<rect class="merged" x="37.92%" y="24" width="0.5%" height="36"><title>12:11 Catch 3 bugs the tests missed in depth() near line 27: merged</title></rect>
+<rect class="harmless" x="38.27%" y="24" width="0.5%" height="36"><title>12:13 Catch 2 bugs the tests missed in depth() near line 28: called harmless</title></rect>
+<rect class="merged" x="38.28%" y="24" width="0.5%" height="36"><title>12:13 Catch 3 bugs the tests missed in scan() near line 52: merged</title></rect>
+<rect class="merged" x="38.64%" y="24" width="0.5%" height="36"><title>12:14 Catch 3 bugs the tests missed in scan() near line 72: merged</title></rect>
+<rect class="harmless" x="38.96%" y="24" width="0.5%" height="36"><title>12:15 Catch 3 bugs the tests missed in scan() near line 84: called harmless</title></rect>
+<rect class="merged" x="38.97%" y="24" width="0.5%" height="36"><title>12:16 Catch 3 bugs the tests missed in scan() near line 103: merged</title></rect>
+<rect class="merged" x="39.3%" y="24" width="0.5%" height="36"><title>12:17 Catch 3 bugs the tests missed in scan() near line 109: merged</title></rect>
+<rect class="merged" x="39.63%" y="24" width="0.5%" height="36"><title>12:18 Catch 3 bugs the tests missed in scan() near line 113: merged</title></rect>
+<rect class="merged" x="39.99%" y="24" width="0.5%" height="36"><title>12:20 Catch 3 bugs the tests missed in scan() near line 116: merged</title></rect>
+<rect class="merged" x="40.37%" y="24" width="0.5%" height="36"><title>12:21 Catch 3 bugs the tests missed in scan() near line 118: merged</title></rect>
+<rect class="merged" x="40.76%" y="24" width="0.5%" height="36"><title>12:23 Catch 3 bugs the tests missed in scan() near line 125: merged</title></rect>
+<rect class="merged" x="41.08%" y="24" width="0.5%" height="36"><title>12:24 Catch 3 bugs the tests missed in scan() near line 128: merged</title></rect>
+<rect class="merged" x="41.47%" y="24" width="0.5%" height="36"><title>12:26 Catch 3 bugs the tests missed in scan() near line 130: merged</title></rect>
+<rect class="harmless" x="41.84%" y="24" width="0.5%" height="36"><title>12:28 Catch 3 bugs the tests missed in scan() near line 138: called harmless</title></rect>
+<rect class="merged" x="41.85%" y="24" width="0.5%" height="36"><title>12:28 Catch 3 bugs the tests missed in scan() near line 140: merged</title></rect>
+<rect class="merged" x="42.19%" y="24" width="0.5%" height="36"><title>12:29 Catch 3 bugs the tests missed in scan() near line 142: merged</title></rect>
+<rect class="harmless" x="42.5%" y="24" width="0.5%" height="36"><title>12:30 Catch 3 bugs the tests missed in scan() near line 149: called harmless</title></rect>
+<rect class="merged" x="42.51%" y="24" width="0.5%" height="36"><title>12:30 Catch 3 bugs the tests missed in scan() near line 159: merged</title></rect>
+<rect class="merged" x="42.85%" y="24" width="0.5%" height="36"><title>12:32 Catch 3 bugs the tests missed in scan() near line 164: merged</title></rect>
+<rect class="merged" x="43.23%" y="24" width="0.5%" height="36"><title>12:33 Catch 3 bugs the tests missed in scan() near line 175: merged</title></rect>
+<rect class="merged" x="43.56%" y="24" width="0.5%" height="36"><title>12:35 Catch 3 bugs the tests missed in scan() near line 189: merged</title></rect>
+<rect class="merged" x="43.98%" y="24" width="0.5%" height="36"><title>12:37 Catch 3 bugs the tests missed in scan() near line 191: merged</title></rect>
+<rect class="harmless" x="44.34%" y="24" width="0.5%" height="36"><title>12:38 Catch 3 bugs the tests missed in scan() near line 198: called harmless</title></rect>
+<rect class="merged" x="44.82%" y="24" width="0.5%" height="36"><title>12:40 Catch 3 bugs the tests missed in scan() near line 225: merged</title></rect>
+<rect class="harmless" x="45.15%" y="24" width="0.5%" height="36"><title>12:41 Catch 3 bugs the tests missed in scan() near line 227: called harmless</title></rect>
+<rect class="merged" x="45.24%" y="24" width="0.5%" height="36"><title>12:42 Catch 3 bugs the tests missed in scan() near line 236: merged</title></rect>
+<rect class="merged" x="45.62%" y="24" width="0.5%" height="36"><title>12:43 Catch 3 bugs the tests missed in scan() near line 242: merged</title></rect>
+<rect class="merged" x="46.01%" y="24" width="0.5%" height="36"><title>12:45 Catch 3 bugs the tests missed in scan() near line 244: merged</title></rect>
+<rect class="merged" x="46.4%" y="24" width="0.5%" height="36"><title>12:47 Catch 3 bugs the tests missed in scan() near line 270: merged</title></rect>
+<rect class="merged" x="46.72%" y="24" width="0.5%" height="36"><title>12:48 Catch 3 bugs the tests missed in scan() near line 277: merged</title></rect>
+<rect class="merged" x="47.11%" y="24" width="0.5%" height="36"><title>12:50 Catch 3 bugs the tests missed in scan() near line 287: merged</title></rect>
+<rect class="harmless" x="47.45%" y="24" width="0.5%" height="36"><title>12:51 Catch 3 bugs the tests missed in scan() near line 297: called harmless</title></rect>
+<rect class="merged" x="47.66%" y="24" width="0.5%" height="36"><title>12:52 Catch 3 bugs the tests missed in scan() near line 316: merged</title></rect>
+<rect class="harmless" x="47.95%" y="24" width="0.5%" height="36"><title>12:53 Catch 3 bugs the tests missed in scan() near line 335: called harmless</title></rect>
+<rect class="harmless" x="47.97%" y="24" width="0.5%" height="36"><title>12:53 Catch 3 bugs the tests missed in scan() near line 356: called harmless</title></rect>
+<rect class="harmless" x="47.98%" y="24" width="0.5%" height="36"><title>12:53 Catch 3 bugs the tests missed in scan() near line 360: called harmless</title></rect>
+<rect class="harmless" x="47.99%" y="24" width="0.5%" height="36"><title>12:53 Catch 3 bugs the tests missed in scan() near line 371: called harmless</title></rect>
+<rect class="harmless" x="48%" y="24" width="0.5%" height="36"><title>12:53 Catch 3 bugs the tests missed in scan() near line 371: called harmless</title></rect>
+<rect class="merged" x="48.01%" y="24" width="0.5%" height="36"><title>12:53 Catch 3 bugs the tests missed in scan() near line 373: merged</title></rect>
+<rect class="merged" x="48.29%" y="24" width="0.5%" height="36"><title>12:55 Catch 3 bugs the tests missed in scan() near line 378: merged</title></rect>
+<rect class="harmless" x="48.59%" y="24" width="0.5%" height="36"><title>12:56 Catch 3 bugs the tests missed in scan() near line 390: called harmless</title></rect>
+<rect class="harmless" x="48.6%" y="24" width="0.5%" height="36"><title>12:56 Catch 3 bugs the tests missed in scan() near line 391: called harmless</title></rect>
+<rect class="harmless" x="48.61%" y="24" width="0.5%" height="36"><title>12:56 Catch 3 bugs the tests missed in scan() near line 393: called harmless</title></rect>
+<rect class="merged" x="48.62%" y="24" width="0.5%" height="36"><title>12:56 Catch 1 bug the tests missed in eos() near line 77: merged</title></rect>
+<rect class="merged" x="48.99%" y="24" width="0.5%" height="36"><title>12:58 Catch 3 bugs the tests missed in lib/constants.js near line 113: merged</title></rect>
+<rect class="merged" x="49.33%" y="24" width="0.5%" height="36"><title>12:59 Catch 3 bugs the tests missed in lib/constants.js near line 118: merged</title></rect>
+<rect class="merged" x="49.61%" y="24" width="0.5%" height="36"><title>13:00 Catch 3 bugs the tests missed in lib/constants.js near line 128: merged</title></rect>
+<rect class="merged" x="49.94%" y="24" width="0.5%" height="36"><title>13:02 Catch 3 bugs the tests missed in lib/constants.js near line 133: merged</title></rect>
+<rect class="merged" x="50.23%" y="24" width="0.5%" height="36"><title>13:03 Catch 3 bugs the tests missed in lib/constants.js near line 139: merged</title></rect>
+<rect class="merged" x="50.51%" y="24" width="0.5%" height="36"><title>13:04 Catch 3 bugs the tests missed in lib/constants.js near line 143: merged</title></rect>
+<rect class="merged" x="50.84%" y="24" width="0.5%" height="36"><title>13:05 Catch 3 bugs the tests missed in lib/constants.js near line 148: merged</title></rect>
+<rect class="merged" x="51.14%" y="24" width="0.5%" height="36"><title>13:07 Catch 3 bugs the tests missed in lib/constants.js near line 152: merged</title></rect>
+<rect class="merged" x="51.59%" y="24" width="0.5%" height="36"><title>13:09 Catch 3 bugs the tests missed in lib/constants.js near line 156: merged</title></rect>
+<rect class="merged" x="52%" y="24" width="0.5%" height="36"><title>13:10 Catch 3 bugs the tests missed in lib/constants.js near line 159: merged</title></rect>
+<rect class="merged" x="52.24%" y="24" width="0.5%" height="36"><title>13:11 Catch 1 bug the tests missed in arrayMatcher() near line 51: merged</title></rect>
+<rect class="merged" x="52.54%" y="24" width="0.5%" height="36"><title>13:13 Catch 3 bugs the tests missed in matcher() near line 82: merged</title></rect>
+<rect class="merged" x="52.94%" y="24" width="0.5%" height="36"><title>13:14 Catch 1 bug the tests missed in matcher() near line 99: merged</title></rect>
+<rect class="merged" x="53.28%" y="24" width="0.5%" height="36"><title>13:16 Catch 2 bugs the tests missed in test() near line 134: merged</title></rect>
+<rect class="merged" x="53.59%" y="24" width="0.5%" height="36"><title>13:17 Catch 1 bug the tests missed in parse() near line 211: merged</title></rect>
+<rect class="merged" x="53.93%" y="24" width="0.5%" height="36"><title>13:18 Catch 2 bugs the tests missed in lib/picomatch.js near line 242: merged</title></rect>
+<rect class="harmless" x="54.22%" y="24" width="0.5%" height="36"><title>13:20 Catch 1 bug the tests missed in compileRe() near line 266: called harmless</title></rect>
+<rect class="merged" x="54.24%" y="24" width="0.5%" height="36"><title>13:20 Catch 1 bug the tests missed in toRegex() near line 345: merged</title></rect>
+<rect class="merged" x="54.53%" y="24" width="0.5%" height="36"><title>13:21 Catch 3 bugs the tests missed in picomatch() near line 6: merged</title></rect>
+<rect class="harmless" x="54.98%" y="24" width="0.5%" height="36"><title>13:23 Doubt 1 bug called harmless in isPlainBranch() near line 111: called harmless</title></rect>
+<rect class="harmless" x="55.13%" y="24" width="0.5%" height="36"><title>13:23 Doubt 2 bugs called harmless in normalizeSimpleBranch() near line 131: called harmless</title></rect>
+<rect class="harmless" x="55.33%" y="24" width="1.29%" height="36"><title>13:24 Doubt 3 bugs called harmless in hasRepeatedCharPrefixOverlap() near line 145: called harmless</title></rect>
+<rect class="harmless" x="56.62%" y="24" width="0.5%" height="36"><title>13:30 Doubt 3 bugs called harmless in parseRepeatedExtglob() near line 174: called harmless</title></rect>
+<rect class="harmless" x="56.74%" y="24" width="0.5%" height="36"><title>13:30 Doubt 3 bugs called harmless in parseRepeatedExtglob() near line 198: called harmless</title></rect>
+<rect class="harmless" x="56.89%" y="24" width="1.95%" height="36"><title>13:31 Doubt 3 bugs called harmless in parse() near line 691: called harmless</title></rect>
+<rect class="harmless" x="58.84%" y="24" width="0.5%" height="36"><title>13:39 Doubt 3 bugs called harmless in parse() near line 951: called harmless</title></rect>
+<rect class="harmless" x="59.04%" y="24" width="0.5%" height="36"><title>13:40 Doubt 3 bugs called harmless in parse() near line 1003: called harmless</title></rect>
+<rect class="harmless" x="59.54%" y="24" width="0.5%" height="36"><title>13:42 Doubt 3 bugs called harmless in parse() near line 1166: called harmless</title></rect>
+<rect class="harmless" x="59.72%" y="24" width="0.5%" height="36"><title>13:43 Doubt 2 bugs called harmless in parse() near line 1329: called harmless</title></rect>
+<rect class="harmless" x="59.93%" y="24" width="0.5%" height="36"><title>13:44 Doubt 3 bugs called harmless in negate() near line 463: called harmless</title></rect>
+<rect class="harmless" x="60.12%" y="24" width="0.5%" height="36"><title>13:44 Doubt 1 bug called harmless in negate() near line 472: called harmless</title></rect>
+<rect class="harmless" x="60.22%" y="24" width="1.49%" height="36"><title>13:45 Doubt 1 bug called harmless in push() near line 496: called harmless</title></rect>
+<rect class="harmless" x="61.72%" y="24" width="0.5%" height="36"><title>13:51 Doubt 1 bug called harmless in extglobOpen() near line 524: called harmless</title></rect>
+<rect class="harmless" x="62.21%" y="24" width="0.5%" height="36"><title>13:53 Doubt 1 bug called harmless in fastpaths() near line 1369: called harmless</title></rect>
+<rect class="merged" x="62.32%" y="24" width="0.6%" height="36"><title>13:54 Doubt 3 bugs called harmless in scan() near line 59: merged</title></rect>
+<rect class="harmless" x="62.91%" y="24" width="0.5%" height="36"><title>13:56 Doubt 3 bugs called harmless in scan() near line 164: called harmless</title></rect>
+<rect class="harmless" x="63.22%" y="24" width="0.5%" height="36"><title>13:57 Doubt 3 bugs called harmless in scan() near line 202: called harmless</title></rect>
+<rect class="harmless" x="63.6%" y="24" width="0.5%" height="36"><title>13:59 Doubt 3 bugs called harmless in scan() near line 238: called harmless</title></rect>
+<rect class="harmless" x="64.03%" y="24" width="0.5%" height="36"><title>14:01 Doubt 3 bugs called harmless in scan() near line 277: called harmless</title></rect>
+<rect class="merged" x="64.44%" y="24" width="0.5%" height="36"><title>14:02 Doubt 3 bugs called harmless in scan() near line 302: merged</title></rect>
+<line class="axis" x1="0" x2="100%" y1="60" y2="60"/>
+<line class="axis" x1="6.58%" x2="6.58%" y1="60" y2="65"/>
+<text class="hour" x="6.58%" y="79">10:00</text>
+<line class="axis" x1="20.87%" x2="20.87%" y1="60" y2="65"/>
+<text class="hour" x="20.87%" y="79">11:00</text>
+<line class="axis" x1="35.15%" x2="35.15%" y1="60" y2="65"/>
+<text class="hour" x="35.15%" y="79">12:00</text>
+<line class="axis" x1="49.44%" x2="49.44%" y1="60" y2="65"/>
+<text class="hour" x="49.44%" y="79">13:00</text>
+<line class="axis" x1="63.73%" x2="63.73%" y1="60" y2="65"/>
+<text class="hour" x="63.73%" y="79">14:00</text>
+<line class="axis" x1="78.01%" x2="78.01%" y1="60" y2="65"/>
+<text class="hour" x="78.01%" y="79">15:00</text>
+<line class="axis" x1="92.3%" x2="92.3%" y1="60" y2="65"/>
+<text class="hour" x="92.3%" y="79">16:00</text>
+<line class="mark" x1="28.01%" x2="28.01%" y1="0" y2="60"/>
+<text x="28.01%" y="11" dx="4">11:30 drill</text>
+</svg>
+<figcaption><span class="key"><span class="swatch merged"></span>123 jobs merged</span> <span class="key"><span class="swatch harmless"></span>52 jobs called harmless</span> </figcaption>
+</figure>
+</section>
+</div>
+<section aria-labelledby="blotter">
+<h2 id="blotter">Police blotter</h2>
+<ul class="columns">
+<li><strong>09:32.</strong> lib/constants.js, line 113. Suspect swapped <code>48</code> for <code>49</code> and walked past 2,042 tests. Alarm fitted at 12:59: caught by <q>should expose the character code of &quot;0&quot; as CHAR_0</q> in <a href="https://github.com/Kavya-Jain-coder/picomatch/pull/129" rel="noreferrer">pull request #129</a>.</li>
+<li><strong>09:32.</strong> index.js, line 6, in picomatch. Suspect swapped <code>false</code> for <code>true</code> and left without a sound. Alarm fitted at 13:23: caught by <q>should not expose the parse state on the matcher by default</q> in <a href="https://github.com/Kavya-Jain-coder/picomatch/pull/146" rel="noreferrer">pull request #146</a>.</li>
+<li><strong>09:32.</strong> lib/picomatch.js, line 51, in arrayMatcher. Suspect left out <code>return false;</code> and walked past 2,042 tests. Alarm fitted at 13:13: caught by <q>should return false when none of the patterns match</q> in <a href="https://github.com/Kavya-Jain-coder/picomatch/pull/139" rel="noreferrer">pull request #139</a>.</li>
+<li><strong>09:32.</strong> lib/picomatch.js, line 82, in matcher. Suspect left out <code>opts.onResult(result);</code> and was not stopped by a single test. Alarm fitted at 13:14: caught by <q>should call options.onResult with the result of each tested input</q> in <a href="https://github.com/Kavya-Jain-coder/picomatch/pull/140" rel="noreferrer">pull request #140</a>.</li>
+<li><strong>09:32.</strong> lib/picomatch.js, line 134, in test. Suspect left out <code>return { isMatch: false, output: &#39;&#39; };</code> and walked past 2,042 tests. Alarm fitted at 13:17: caught by <q>should not match an empty string, even when the regex does</q> in <a href="https://github.com/Kavya-Jain-coder/picomatch/pull/142" rel="noreferrer">pull request #142</a>.</li>
+<li><strong>09:32.</strong> lib/picomatch.js, line 211, in parse. Suspect left out <code>return pattern.map(p =&gt; picomatch.parse(p, options));</code> and slipped out again. Alarm fitted at 13:18: caught by <q>should return a parse result for each pattern in an array</q> in <a href="https://github.com/Kavya-Jain-coder/picomatch/pull/143" rel="noreferrer">pull request #143</a>.</li>
+<li><strong>09:32.</strong> lib/picomatch.js, line 242. Suspect left out <code>picomatch.scan = (input, options) =&gt; scan(input, options);</code> and walked past 2,042 tests. Alarm fitted at 13:20: caught by <q>should expose scan() to split a pattern into its base and glob</q> in <a href="https://github.com/Kavya-Jain-coder/picomatch/pull/144" rel="noreferrer">pull request #144</a>.</li>
+<li><strong>09:32.</strong> lib/scan.js, line 59, in scan. Suspect swapped <code>1</code> for <code>2</code> and left without a sound. Alarm fitted at 13:56, after a second opinion on a first “harmless”: caught by <q>should not read any character when the input is empty</q> in <a href="https://github.com/Kavya-Jain-coder/picomatch/pull/147" rel="noreferrer">pull request #147</a>.</li>
+</ul>
+</section>
+<section aria-labelledby="renovations">
+<h2 id="renovations">Renovations</h2>
+<p>None merged.</p>
+</section>
+<div class="back">
+<section aria-labelledby="corrections">
+<h2 id="corrections">Corrections</h2>
+<p>1 change went outside the allowed files and was thrown away.</p>
+<p>Tirion stopped short once.</p>
+</section>
+<section aria-labelledby="weather">
+<h2 id="weather">Weather</h2>
+<p><strong>Clear.</strong> Of 123 pull requests, SonarQube&#39;s gate passed on 123.</p>
+<p>No SonarQube fix was merged. SonarQube&#39;s total stayed at 1 open issue.</p>
+</section>
+<section aria-labelledby="notes">
+<h2 id="notes">Shift notes</h2>
+<table>
+<tr><th scope="row">Clocked in</th><td>09:32</td></tr>
+<tr><th scope="row">Clocked out</th><td>16:32</td></tr>
+<tr><th scope="row">Restarts</th><td>1, 1 of them planned</td></tr>
+<tr><th scope="row">Steps cut off and run again</th><td>1</td></tr>
+<tr><th scope="row">Finished steps that ran twice</th><td>0</td></tr>
+<tr><th scope="row">Waits</th><td>0</td></tr>
+<tr><th scope="row">Tirion sessions</th><td>153</td></tr>
+<tr><th scope="row">At list prices</th><td>$23.01</td></tr>
+<tr><th scope="row">Jobs never started</th><td>0</td></tr>
+<tr><th scope="row">Merged for earlier nights</th><td>1 pull request</td></tr>
+<tr><th scope="row">Bugs that hung the tests</th><td>41, counted as caught</td></tr>
+<tr><th scope="row">Planted again to check</th><td>1,942</td></tr>
+</table>
+</section>
+</div>
+<section aria-labelledby="harmless">
+<h2 id="harmless">Called harmless</h2>
+<p>Tirion says these planted bugs change nothing, so they got no alarm. Nobody has confirmed it yet. Each line number is from the survey that found the bug.</p>
+<details>
+<summary>47 bugs in 10 functions</summary>
+<h3>isPlainBranch() in lib/parse.js</h3>
+<ul>
+<li>Line 111: <code>continue;</code> was left out. Said twice. The versions can differ only when ch is exactly a backslash, where the bug adds one call to /[?*+@!()[\]{}]/.test(ch). The only backslash in that class is the escape in \], not a member, so the call…</li>
+</ul>
+<h3>normalizeSimpleBranch() in lib/parse.js</h3>
+<ul>
+<li>Line 131: <code>changed = true;</code> was left out. Said twice. `changed` is local and read only by the while condition, so omitting the assignment only skips a second pass. That pass could alter `value` only if it still contained a literal `(`, but the first pas…</li>
+<li>Line 131: <code>true</code> became <code>false</code>. Said twice. `changed` is already false at this point, so assigning false behaves the same as leaving the statement out: the loop ends after one pass. The skipped second pass would need a `(` in `value` to do any…</li>
+</ul>
+<h3>hasRepeatedCharPrefixOverlap() in lib/parse.js</h3>
+<ul>
+<li>Line 145: <code>&lt;</code> became <code>&lt;=</code>. Said twice. `values` is a local array that never changes length during the loops. The mutant adds only one outer pass, with i equal to the length n. That pass sets j to n + 1, finds n + 1 &lt; n false, and ends wit…</li>
+<li>Line 155: <code>===</code> became <code>!==</code>. Said twice. Let c be the first UTF-16 unit of a. The preceding guard lets a pair through only if a is c repeated m times and b is c repeated n times, with m and n at least 1 because filter(Boolean) removed empty…</li>
+<li>Line 161: <code>return false;</code> was left out. Said twice. The mutant differs only in returning undefined instead of false when no overlap is found. The function is private to lib/parse.js and has one call site, as the last operand of the `if` condition in a…</li>
+</ul>
+<h3>parseRepeatedExtglob() in lib/parse.js</h3>
+<ul>
+<li>Line 174: <code>&lt;</code> became <code>&lt;=</code>. Said twice. The function can only return a match from the branch that needs ch === &#39;)&#39;. The added pass runs at i === pattern.length, where a string (all callers pass one, as parse rejects anything else) always g…</li>
+<li>Line 184: <code>continue;</code> was left out. Said twice. The missing continue only matters if a later statement in the same pass acts on a backslash. Every later statement that changes state or returns is guarded by ch being &#39;[&#39;, &#39;]&#39;, &#39;(&#39; or &#39;)&#39;, and ch is…</li>
+<li>Line 189: <code>continue;</code> was left out. Said twice. The quote toggle runs once per pass and sits above the removed continue, so falling through cannot toggle it again. Both an opening and a closing quote then reach only guards that continue without ch…</li>
+<li>Line 198: <code>continue;</code> was left out. Said twice. The bracket counter starts at 0 and is only decremented when it is above 0, so it is never negative and is always at least 1 right after a &#39;[&#39;. Without the `continue`, the same iteration therefore al…</li>
+<li>Line 203: <code>continue;</code> was left out. Said twice. The decrement happens before the removed `continue`, so the counter is already final for this character. The rest of the loop body can only change state or return for a &#39;(&#39; or a &#39;)&#39;, and this charact…</li>
+<li>Line 212: <code>continue;</code> was left out. Said twice. The increment of paren happens before the removed `continue`, and only the closing-parenthesis block follows it. `ch` is a constant holding one character of a string, so it cannot be both &#39;(&#39; and &#39;)&#39;…</li>
+</ul>
+<h3>negate() in lib/parse.js</h3>
+<ul>
+<li>Line 463: <code>++</code> became <code>--</code>. Said twice. After n extra &#39;!&#39; the counter is 1+n in the current code and 1-n with the bug. These differ by 2n, always an even number, so the one check that reads the counter (is it even?) gives the same answer f…</li>
+<li>Line 467: <code>false</code> became <code>true</code>. Said twice. The changed value is never observed. negate is a const inside parse(), is not attached to state (unlike peek and advance) and is not exported, so no caller, option or returned state can reach it. Its…</li>
+<li>Line 472: <code>return true;</code> was left out. Said twice. The removed statement is the last one in the function, so leaving it out skips no other work and only changes the result from true to undefined. That result is dropped by the only call, the bare stat…</li>
+<li>Line 472: <code>true</code> became <code>false</code>. Said twice. The changed boolean cannot reach anything observable. Unlike peek and advance, negate is never attached to the returned state, the tokens, the options or the exports, so no outside code can call it.…</li>
+</ul>
+<h3>push() in lib/parse.js</h3>
+<ul>
+<li>Line 496: <code>||</code> became <code>&amp;&amp;</code>. Said twice. isExtglob is read only in the condition that demotes a globstar to a star, and the changed clause has no side effects. The two versions differ only when an extglob is open and the token is a &#39;paren&#39;…</li>
+</ul>
+<h3>extglobOpen() in lib/parse.js</h3>
+<ul>
+<li>Line 524: <code>1</code> became <code>2</code>. Said twice. Every decision about an extglob is made from other data: closing uses parens, type, inner, output, close, prev, startIndex and tokensIndex, and the limits on alternatives and nesting are recomputed f…</li>
+</ul>
+<h3>parse() in lib/parse.js</h3>
+<ul>
+<li>Line 691: <code>0</code> became <code>1</code>. Said twice. There are two paths after the declaration. If the run of following backslashes is longer than 2, the first statement overwrites `slashes` with the run length before the index change and the parity ch…</li>
+<li>Line 915: <code>0</code> became <code>1</code>. Said twice. `i` starts at the integer arr.length - 1 and drops by 1, so `i &gt;= 1` is false for the same values as `i &gt; 0`, and both differ from the original only at i = 0. Getting there would need an open brace w…</li>
+<li>Line 915: <code>&gt;=</code> became <code>&gt;</code>. Said twice. The two loops differ only if the scan reaches index 0, so every token of type &#39;brace&#39; would have to be gone while a brace is still open. Take the first brace token, at index m &gt;= 1 because bos holds…</li>
+<li>Line 951: <code>0</code> became <code>1</code>. Said twice. The changed guard covers only the counter update; the push of the &#39;|&#39; token after it runs either way. With exactly one open extglob the only effect is a different number on a record that no returned…</li>
+<li>Line 952: <code>extglobs[extglobs.length - 1].conditions++;</code> was left out. Said twice. Without the statement the counter stays at 1, but closing an extglob depends only on type, inner, output, close, prev, parens and the start indexes, and the number of alternatives is worked out again…</li>
+<li>Line 952: <code>++</code> became <code>--</code>. Said twice. Counting down only gives a plain number a different value, possibly zero or negative. No branch, index, loop bound or string in the parser is derived from it. The record is separate from the objects…</li>
+<li>Line 1003: <code>prev.output = DOT_LITERAL;</code> was left out. Said twice. The assignment is a repeat write of the same string. Between the push of a dot and the arrival of the next dot with the same prev, only skipped characters (a null character, a dropped backslash, quot…</li>
+<li>Line 1003: <code>===</code> became <code>!==</code>. Said twice. Both versions leave prev.output equal to DOT_LITERAL for every possible prev.value. The code that rewrites older tokens (risky extglob cleanup, literal brace rebuild, &#39;./&#39; removal) always moves prev…</li>
+<li>Line 1138: <code>state.globstar = true;</code> was left out. Said twice. The branch needs prev.type === &#39;globstar&#39; or prev.star === true. The star property is written only inside this same branch, so the first entry for any token must come through type &#39;globstar&#39;. That ty…</li>
+<li>Line 1166: <code>||</code> became <code>&amp;&amp;</code>. Said twice. isExtglob is read only in the next condition, which also requires prior.type !== &#39;paren&#39;. For a paren that condition is false in both versions; for any other type the versions could differ only on &#39;p…</li>
+<li>Line 1186: <code>&gt;</code> became <code>&gt;=</code>. Said twice. The versions differ only when state.parens is exactly 0 (negative counts are false in both), and then the added branch needs rest === &#39;&#39;. rest stays equal to input.slice(state.index + 1), even throug…</li>
+<li>Line 1215: <code>0</code> became <code>1</code>. Said twice. The void operator discards its operand and returns undefined, and the literals 0 and 1 have no side effects. rest is always a string, so rest[1] is a character or undefined, and end gets the same val…</li>
+<li>Line 1329: <code>state.output += token.suffix;</code> was left out. Said twice. The rebuild loop only visits object literals created inside parse, none of which has a suffix key, and no token gets a property under a computed name. No caller can add one before the loop: expandRan…</li>
+<li>Line 1329: <code>+=</code> became <code>=</code>. Said twice. Overwriting instead of appending would only matter if a visited token had a truthy suffix. The tokens array is private to parse until the loop has finished, its members are fixed-shape literals witho…</li>
+</ul>
+<h3>fastpaths() in lib/parse.js</h3>
+<ul>
+<li>Line 1369: <code>false</code> became <code>true</code>. Said twice. The negated flag that decides matching belongs to a different object: makeRe creates its own parsed = { negated: false } and takes only the returned string from parse.fastpaths, and the fallback pars…</li>
+</ul>
+<h3>scan() in lib/scan.js</h3>
+<ul>
+<li>Line 105: <code>continue;</code> was left out. Said twice. The skipped `continue` could only matter if a statement between it and the end of the inner while body had an effect. Those statements are four ifs, each requiring the local `code` to strictly equal…</li>
+<li>Line 110: <code>continue;</code> was left out. Said twice. This path is entered only when the local `code` strictly equals 123 (&#39;{&#39;), and braces++ does not touch it. The rest of the inner while body is three ifs that need `code` to be 46, 44 or 125, so none…</li>
+<li>Line 164: <code>continue;</code> was left out. Said twice. The branch only runs when index === start + 1, so after start += 2 the extra assignment sets lastIndex to exactly start. No condition in the scan loop reads lastIndex, so the scan takes the same path…</li>
+<li>Line 193: <code>continue;</code> was left out. Said twice. The inner advance() changes only index and prev, and it does so in both versions. Its return value is not assigned, so code still holds the backslash (92). The rest of the loop body is two ifs that n…</li>
+<li>Line 198: <code>continue;</code> was left out. Said twice. This continue is only reached when code is the opening parenthesis (40), after parens++ has already run. The one statement it skips is an if whose first operand compares code with the closing parenth…</li>
+<li>Line 202: <code>finished = true;</code> was left out. Said twice. Line 202 can only run after line 181 in the same pass of the outer loop, because both sit in the same extglob branch. `finished` is a local variable that no helper (eos, peek, advance) writes, and it…</li>
+<li>Line 220: <code>break;</code> was left out. Said twice. Leaving out the break does not lead to another loop pass or another character being read. `code` is still 42 (&#39;*&#39;), and every later branch that could call advance() or change start, negated or a toke…</li>
+<li>Line 230: <code>break;</code> was left out. Said twice. The &#39;?(&#39; extglob case has already left the loop or continued before this point, unless noext is true, and then a &#39;?&#39; is handled here like any other. After the missing break `code` is still 63 (&#39;?&#39;),…</li>
+<li>Line 238: <code>continue;</code> was left out. Said twice. The skipped code is a single `if` that compares the local `next` with &#39;]&#39;. Entering the backslash branch requires `next` to be 92, and nothing there reassigns it: advance() only writes `prev` and `in…</li>
+<li>Line 259: <code>continue;</code> was left out. Said twice. Only two `if` blocks follow. The first needs `code` to be &#39;(&#39;, but `code` is &#39;!&#39; here. The second needs isGlob to be true, which cannot happen when index === start: `start` only moves past a &#39;!&#39; (by…</li>
+<li>Line 272: <code>continue;</code> was left out. Said twice. Entering the branch requires `code` to be 92, and the escaped character is consumed by an advance() whose return value is never assigned to `code`, so even an escaped &#39;(&#39; or &#39;)&#39; is not seen by the la…</li>
+<li>Line 277: <code>continue;</code> was left out. Said twice. The rest of the loop body is one short-circuit condition, `code === CHAR_RIGHT_PARENTHESES &amp;&amp; --parens === 0`. `code` is a local that is not reassigned between the two checks, so it still equals 40 a…</li>
+<li>Line 287: <code>break;</code> was left out. Said twice. `scanToEnd` is a constant computed once before the loop, so reaching this line means it is false for the whole call. The next block then leaves the same loop through its own `break`, without advancin…</li>
+<li>Line 297: <code>break;</code> was left out. Said twice. To reach this line, `isGlob` must be true while `scanToEnd` is false. `isGlob` starts false and is set only in the brace, extglob, asterisk, question mark, square bracket and paren branches. With `sc…</li>
+</ul>
+</details>
+</section>
+</main>
+<footer><p>Check this page against GitHub and SonarQube: <code>npm run audit -- runs/2026-12-23-1</code></p></footer>
+</body>
+</html>
