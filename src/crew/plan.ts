@@ -80,8 +80,8 @@ export function sortFindings(files: readonly SurveyedFile[], issues: readonly So
   );
   const renovations = perFile.flatMap((sorted) => sorted.renovations);
   const rests = files.flatMap((surveyed) => {
-    const claimed = renovations.filter((renovation) => renovation.surveyed === surveyed).flatMap(({ bugs }) => bugs);
-    const holes = holesAmong(surveyed.waysIn, surveyed).filter((hole) => !claimed.includes(hole));
+    const claimed = new Set(renovations.filter((renovation) => renovation.surveyed === surveyed).flatMap(({ bugs }) => bugs));
+    const holes = holesAmong(surveyed.waysIn, surveyed).filter((hole) => !claimed.has(hole));
     const id = `file-${digest(night.id, surveyed.file)}`;
     const unit = { id, kind: 'wire' as const, file: surveyed.file, function: null, holes: holes.length };
     return holes.length === 0 ? [] : [{ unit, surveyed, holes }];

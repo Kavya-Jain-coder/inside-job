@@ -59,7 +59,7 @@ const INSTALLED = '.inside-job-installed';
 const NO_TARGET_PROGRAMS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
 
 /** Set when the crew itself is started from a git hook; they would point git at the wrong repository. */
-const REPOSITORY_VARIABLES = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY'];
+const REPOSITORY_VARIABLES = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY']);
 
 /** The crew's own clone of the target, and the workbenches that branch off it. */
 export class House {
@@ -595,7 +595,7 @@ function gitIn(workbench: Workbench, args: readonly string[], extra: NodeJS.Proc
 }
 
 function git(args: readonly string[], directory: string, extra: NodeJS.ProcessEnv = {}): Promise<string> {
-  const inherited = Object.entries(process.env).filter(([name]) => !REPOSITORY_VARIABLES.includes(name));
+  const inherited = Object.entries(process.env).filter(([name]) => !REPOSITORY_VARIABLES.has(name));
   const environment = { ...Object.fromEntries(inherited), GIT_TERMINAL_PROMPT: '0', ...extra };
   return execute('git', [...NO_TARGET_PROGRAMS, ...args], directory, environment);
 }

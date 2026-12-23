@@ -75,7 +75,7 @@ class CannotCheck extends Error {
 /** The crew logs a pull request, a merge or a gate moments after it happened, by another clock. */
 const TOLERANCE_MS = 60_000;
 /** After these, an entry can rightly be much later than what it reports. */
-const DELAYS = ['restart', 'wait'];
+const DELAYS = new Set(['restart', 'wait']);
 const REQUEST_TIMEOUT_MS = 30_000;
 const MOST_TRIES = 3;
 /** How many questions may be open at the same time, those that wait for another try included. */
@@ -292,7 +292,7 @@ function timeDifference(
 ): string | undefined {
   const [logged, actual] = [Date.parse(entry.time), Date.parse(recorded)];
   if (Math.abs(logged - actual) <= TOLERANCE_MS) return undefined;
-  const wasDelayed = earlier.some(({ kind, time }) => DELAYS.includes(kind) && Date.parse(time) >= actual);
+  const wasDelayed = earlier.some(({ kind, time }) => DELAYS.has(kind) && Date.parse(time) >= actual);
   return logged > actual && wasDelayed ? undefined : `${words} at ${seconds(recorded)}`;
 }
 
