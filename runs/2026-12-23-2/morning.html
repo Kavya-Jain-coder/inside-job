@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>The Morning After: Burglar plants 66 bugs in inside-job; 10 missed ones now set off an alarm, 3 still get past the tests</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper: #f7f2e6;
+  --ink: #1d1a16;
+  --soft: #5f574a;
+  --rule: #b9ae98;
+  --band: #e4dac3;
+  --red: #8f1d1d;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #191713; --ink: #ebe4d4; --soft: #b0a693; --rule: #574f42; --band: #3a3429; --red: #e0776c; }
+}
+* { box-sizing: border-box; }
+body {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 1.25rem 1.25rem 2rem;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1.0625rem/1.5 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+  overflow-wrap: break-word;
+}
+h1, h2, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; }
+h1, h2 { font-weight: 700; line-height: 1.1; text-wrap: balance; }
+a { color: inherit; text-underline-offset: 0.15em; white-space: nowrap; }
+code { font: 0.88em ui-monospace, Menlo, Consolas, monospace; }
+.sample { margin-bottom: 1rem; padding: 0.4rem; border: 1px solid var(--ink); text-align: center; font-weight: 700; }
+h1 {
+  padding-bottom: 0.75rem;
+  text-align: center;
+  font-family: "Bodoni 72", Didot, "Bodoni MT", "Iowan Old Style", Georgia, serif;
+  font-size: clamp(2.5rem, 10vw, 6.25rem);
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+.dateline {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 1.5rem;
+  padding: 0.35rem 0;
+  border-top: 3px double var(--ink);
+  border-bottom: 1px solid var(--ink);
+  font-size: 0.9rem;
+  list-style: none;
+}
+.front { display: grid; margin-bottom: 1.5rem; }
+.lead { padding: 1.25rem 0; }
+.lead h2 { font-size: clamp(1.9rem, 5.2vw, 3.4rem); }
+.lead > p { max-width: 38em; margin-top: 0.75rem; font-size: 1.15rem; }
+.numbers { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 1.25rem; }
+.numbers > div { display: flex; flex-direction: column; padding: 0 0.75rem; border-left: 1px solid var(--rule); }
+.numbers > div:first-child { padding-left: 0; border-left: 0; }
+.numbers dt { order: 2; color: var(--soft); font-size: 0.95rem; line-height: 1.25; }
+.numbers dd { font-size: clamp(2.5rem, 8vw, 4.5rem); font-variant-numeric: lining-nums; line-height: 1; }
+.numbers dd.unknown { padding-bottom: 0.5rem; font-size: 0.95rem; line-height: 1.35; }
+.lead > .later { font-size: 0.95rem; color: var(--soft); }
+.needs-you { padding: 1.25rem 0 1.4rem; border-top: 3px solid var(--red); }
+.needs-you h2, .needs-you a, .needs-you li::marker { color: var(--red); }
+.needs-you h2 { font-size: 1.6rem; }
+.needs-you ol { padding-left: 1.2em; }
+.needs-you li, .needs-you p { margin-top: 0.6rem; }
+section { padding: 0.9rem 0 1.4rem; border-top: 1px solid var(--ink); }
+section > h2 { margin-bottom: 0.5rem; font-size: 1.35rem; }
+section p + p { margin-top: 0.5rem; }
+.columns { columns: 19rem; column-gap: 2.5rem; column-rule: 1px solid var(--rule); list-style: none; }
+.columns li { margin-bottom: 0.8rem; break-inside: avoid; }
+figure { padding: 0.25rem 1.1rem 0; }
+.strip { display: block; overflow: visible; }
+.strip text { fill: var(--ink); font-size: 12px; }
+.strip .late { text-anchor: end; }
+.strip .hour { fill: var(--soft); text-anchor: middle; }
+.strip .axis, .strip .mark { stroke: var(--ink); }
+.strip .mark { stroke-dasharray: 3 2; }
+.strip rect { stroke: var(--paper); }
+.strip.crowded rect { stroke-width: 0.5px; }
+.strip .merged { fill: var(--ink); }
+.strip .needs-human { fill: var(--red); }
+.strip .harmless { fill: var(--soft); }
+.strip .caught { fill: var(--rule); }
+.strip .moot { fill: var(--paper); stroke: var(--soft); stroke-dasharray: 3 2; }
+.strip .unfinished, .strip.crowded .unfinished { fill: var(--paper); stroke: var(--ink); stroke-width: 1px; }
+.strip .wait { fill: var(--band); }
+figcaption { margin-top: 0.5rem; color: var(--soft); font-size: 0.9rem; }
+.key { display: inline-block; margin-right: 1.25rem; }
+.swatch { display: inline-block; width: 1.1em; height: 0.8em; margin-right: 0.4em; border: 1px solid transparent; }
+.swatch.merged { background: var(--ink); }
+.swatch.needs-human { height: 0.45em; background: var(--red); }
+.swatch.harmless { background: var(--soft); }
+.swatch.caught { background: var(--rule); }
+.swatch.moot { border: 1px dashed var(--soft); }
+.swatch.unfinished { border-color: var(--ink); }
+.swatch.wait { background: var(--band); }
+.more { margin-top: 0.6rem; }
+.more-needs-you ol { padding-left: 1.6em; }
+.more-needs-you li { margin-top: 0.5rem; }
+summary { cursor: pointer; }
+details h3 { margin: 0.9rem 0 0.2rem; font-size: 1rem; break-after: avoid; }
+details ul { padding-left: 1.2em; }
+.back { display: grid; }
+table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+th, td { padding: 0.2rem 0; border-bottom: 1px solid var(--rule); font-weight: 400; text-align: left; vertical-align: top; }
+td { padding-left: 1rem; text-align: right; }
+footer { padding-top: 0.6rem; border-top: 3px double var(--ink); font-size: 0.9rem; }
+@media (min-width: 52rem) {
+  /* Needs you is the tallest part after a busy night, so the strip fills the space under the lead. */
+  .front { grid-template: auto 1fr / minmax(0, 2fr) minmax(0, 1fr); }
+  .needs-you { grid-area: 1 / 2 / span 2; }
+  .glance { margin-right: 2rem; }
+  .lead { padding-right: 2rem; }
+  .needs-you { margin-top: 1.25rem; padding: 0.6rem 0 0 1.5rem; border-top: 0; border-left: 3px solid var(--red); }
+  .back { grid-template-columns: repeat(3, 1fr); }
+  .back section { padding-right: 1.5rem; padding-left: 1.5rem; border-left: 1px solid var(--rule); }
+  .back section:first-child { padding-left: 0; border-left: 0; }
+  .back section:last-child { padding-right: 0; }
+}
+@media print {
+  :root { color-scheme: light; --paper: #fff; --ink: #000; --soft: #444; --rule: #999; --band: #ddd; --red: #8f1d1d; }
+  @page { margin: 14mm; }
+  body { max-width: none; padding: 0; font-size: 10pt; }
+  .swatch { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  h2 { break-after: avoid; }
+  figure, table { break-inside: avoid; }
+  /* Paper cannot be unfolded. */
+  details::details-content { display: block; height: auto; content-visibility: visible; }
+}
+</style>
+</head>
+<body>
+<header>
+<h1>The Morning After</h1>
+<ul class="dateline">
+<li>Wednesday 23 December 2026</li>
+<li>No. 2</li>
+<li>The crew worked alone for 1 h 30 min</li>
+<li>Price: one coffee</li>
+</ul>
+</header>
+<main>
+<div class="front">
+<article class="lead">
+<h2>Burglar plants 66 bugs in inside-job; 10 missed ones now set off an alarm, 3 still get past the tests</h2>
+<p>Kavya-Jain-coder/inside-job, Wednesday 23 December 2026. The night began with 59 passing tests. The burglar planted 66 bugs: the tests caught 53 and missed 13. The locksmith then got to work, and 10 of the missed bugs now set off an alarm.</p>
+<dl class="numbers">
+<div><dt>Bugs planted</dt><dd>66</dd></div>
+<div><dt>Missed before the night</dt><dd>13</dd></div>
+<div><dt>Missed now</dt><dd>3</dd></div>
+</dl>
+<p class="later">“Missed now” comes from the last look at every file, which ended at 14:21.</p>
+<p class="later">All this is on the branch of the night until you merge pull request 11.</p>
+</article>
+<section class="needs-you" aria-labelledby="needs-you">
+<h2 id="needs-you">Needs you</h2>
+<ol>
+<li><strong>Merge pull request 11</strong> It holds 5 jobs: 5 alarms. On its last commit, 0ec725c42, SonarQube&#39;s gate passed, and GitHub&#39;s checks passed. <a href="https://github.com/Kavya-Jain-coder/inside-job/pull/11" rel="noreferrer">Pull request #11</a>.</li>
+</ol>
+</section>
+<section class="glance" aria-labelledby="glance">
+<h2 id="glance">The night at a glance</h2>
+<figure>
+<svg class="strip" width="100%" height="84" role="img" aria-labelledby="strip-title strip-words">
+<title id="strip-title">The night from 13:06 to 14:36</title>
+<desc id="strip-words">5 jobs ran: 5 merged. Drill at 13:35.</desc>
+<rect class="merged" x="1.56%" y="24" width="14.16%" height="36"><title>13:08 Catch 2 bugs the tests missed in duration() near line 25: merged</title></rect>
+<rect class="merged" x="15.81%" y="24" width="16.57%" height="36"><title>13:21 Catch 1 bug the tests missed in alarmsAndRepairs() near line 39: merged</title></rect>
+<rect class="merged" x="32.45%" y="24" width="14.73%" height="36"><title>13:35 Catch 3 bugs the tests missed in listSome() near line 45: merged</title></rect>
+<rect class="merged" x="47.23%" y="24" width="18.91%" height="36"><title>13:49 Catch 3 bugs the tests missed in clip() near line 55: merged</title></rect>
+<rect class="merged" x="66.2%" y="24" width="14.87%" height="36"><title>14:06 Catch 1 bug the tests missed in webAddress() near line 64: merged</title></rect>
+<line class="axis" x1="0" x2="100%" y1="60" y2="60"/>
+<line class="axis" x1="9.15%" x2="9.15%" y1="60" y2="65"/>
+<text class="hour" x="9.15%" y="79">13:15</text>
+<line class="axis" x1="25.79%" x2="25.79%" y1="60" y2="65"/>
+<text class="hour" x="25.79%" y="79">13:30</text>
+<line class="axis" x1="42.44%" x2="42.44%" y1="60" y2="65"/>
+<text class="hour" x="42.44%" y="79">13:45</text>
+<line class="axis" x1="59.09%" x2="59.09%" y1="60" y2="65"/>
+<text class="hour" x="59.09%" y="79">14:00</text>
+<line class="axis" x1="75.73%" x2="75.73%" y1="60" y2="65"/>
+<text class="hour" x="75.73%" y="79">14:15</text>
+<line class="axis" x1="92.38%" x2="92.38%" y1="60" y2="65"/>
+<text class="hour" x="92.38%" y="79">14:30</text>
+<line class="mark" x1="31.35%" x2="31.35%" y1="0" y2="60"/>
+<text x="31.35%" y="11" dx="4">13:35 drill</text>
+</svg>
+<figcaption><span class="key"><span class="swatch merged"></span>5 jobs merged</span> </figcaption>
+</figure>
+</section>
+</div>
+<section aria-labelledby="blotter">
+<h2 id="blotter">Police blotter</h2>
+<ul class="columns">
+<li><strong>13:07.</strong> src/report/phrases.ts, line 25, in duration. Suspect swapped <code>&lt;</code> for <code>&lt;=</code> and walked past 59 tests. Alarm fitted at 13:20: caught by <q>exactly one minute is written as 1 min, not as under a minute</q> in <a href="https://github.com/Kavya-Jain-coder/inside-job/pull/10" rel="noreferrer">pull request #10</a>.</li>
+<li><strong>13:07.</strong> src/report/phrases.ts, line 25, in duration. Suspect left out <code>return &#39;under a minute&#39;;</code> and left without a sound. Alarm fitted at 13:20: caught by <q>less than a minute is written as under a minute, not as 0 min</q> in <a href="https://github.com/Kavya-Jain-coder/inside-job/pull/10" rel="noreferrer">pull request #10</a>.</li>
+<li><strong>13:07.</strong> src/report/phrases.ts, line 39, in alarmsAndRepairs. Suspect swapped <code>0</code> for <code>1</code> and walked past 59 tests. Alarm fitted at 13:35: caught by <q>alarmsAndRepairs leaves out alarms only when there are none</q> in <a href="https://github.com/Kavya-Jain-coder/inside-job/pull/13" rel="noreferrer">pull request #13</a>.</li>
+<li><strong>13:07.</strong> src/report/phrases.ts, line 45, in listSome. Suspect swapped <code>&lt;=</code> for <code>&lt;</code> and was not stopped by a single test. Alarm fitted at 13:49: caught by <q>listSome adds no count when exactly all parts fit</q> in <a href="https://github.com/Kavya-Jain-coder/inside-job/pull/14" rel="noreferrer">pull request #14</a>.</li>
+<li><strong>13:07.</strong> src/report/phrases.ts, line 45, in listSome. Suspect swapped <code>0</code> for <code>1</code> and walked past 59 tests. Alarm fitted at 13:49: caught by <q>listSome counts a single part that was left out</q> in <a href="https://github.com/Kavya-Jain-coder/inside-job/pull/14" rel="noreferrer">pull request #14</a>.</li>
+<li><strong>13:07.</strong> src/report/phrases.ts, line 55, in clip. Suspect swapped <code>&lt;=</code> for <code>&lt;</code> and slipped out again. Alarm fitted at 14:06: caught by <q>clip leaves text of exactly the longest length as it is</q> in <a href="https://github.com/Kavya-Jain-coder/inside-job/pull/15" rel="noreferrer">pull request #15</a>.</li>
+<li><strong>13:07.</strong> src/report/phrases.ts, line 64, in webAddress. Suspect swapped <code>||</code> for <code>&amp;&amp;</code> and walked past 59 tests. Alarm fitted at 14:19: caught by <q>webAddress gives no link for text that is not an address</q> in <a href="https://github.com/Kavya-Jain-coder/inside-job/pull/16" rel="noreferrer">pull request #16</a>.</li>
+<li><strong>13:08.</strong> src/report/phrases.ts, line 105, in minuteOfDay. Suspect swapped <code>0</code> for <code>1</code> and left without a sound. No alarm fitted yet.</li>
+</ul>
+</section>
+<section aria-labelledby="renovations">
+<h2 id="renovations">Renovations</h2>
+<p>None merged.</p>
+</section>
+<div class="back">
+<section aria-labelledby="corrections">
+<h2 id="corrections">Corrections</h2>
+<p>Tirion stopped short once.</p>
+</section>
+<section aria-labelledby="weather">
+<h2 id="weather">Weather</h2>
+<p><strong>Clear.</strong> Of 5 pull requests, SonarQube&#39;s gate passed on 5.</p>
+<p>No SonarQube fix was merged. SonarQube counts 0 open issues on the default branch, which does not have the night&#39;s work yet.</p>
+</section>
+<section aria-labelledby="notes">
+<h2 id="notes">Shift notes</h2>
+<table>
+<tr><th scope="row">Clocked in</th><td>13:06</td></tr>
+<tr><th scope="row">Clocked out</th><td>14:36</td></tr>
+<tr><th scope="row">Restarts</th><td>1, 1 of them planned</td></tr>
+<tr><th scope="row">Steps cut off and run again</th><td>1</td></tr>
+<tr><th scope="row">Finished steps that ran twice</th><td>0</td></tr>
+<tr><th scope="row">Waits</th><td>0</td></tr>
+<tr><th scope="row">Tirion sessions</th><td>5</td></tr>
+<tr><th scope="row">At list prices</th><td>$0.43</td></tr>
+<tr><th scope="row">Jobs never started</th><td>1</td></tr>
+<tr><th scope="row">Bugs that hung the tests</th><td>0</td></tr>
+<tr><th scope="row">Planted again to check</th><td>66</td></tr>
+</table>
+</section>
+</div>
+</main>
+<footer><p>Check this page against GitHub and SonarQube: <code>npm run audit -- runs/2026-12-23-2</code></p></footer>
+</body>
+</html>
