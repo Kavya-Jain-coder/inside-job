@@ -116,6 +116,28 @@ test('three failed jobs in a row lead to a rest, a fourth to a longer one, and a
   assert.match(page, /3 jobs in a row had failed, so the crew rested for under a minute\. All of them stopped at the step “prove”\./);
 });
 
+/** Four issues in `isSmall`, which get their jobs one after another. */
+const FOUR_ISSUES = [1, 2, 3, 4].map((number): OpenIssue => ({ ...NAMING, key: `issue-${number}` }));
+
+test('four refusals in a row bring no rest', async (t) => {
+  const town = await buildTown(t, { openIssues: FOUR_ISSUES, renovator: ['refuses'] }, { tested: true });
+  const { events } = await workShift(town, isIdle);
+  assert.equal(ofKind(events, 'job-finished').filter((event) => dataOf(event)['refused'] === true).length, 4);
+  assert.equal(town.launches().filter(({ role }) => role === 'renovator').length, 4);
+  assert.deepEqual(ofKind(events, 'breaker'), []);
+});
+
+test('a refusal between failures neither counts as one nor starts the count again', async (t) => {
+  const nothing = Array.from({ length: 6 }, () => 'nothing' as const);
+  const town = await buildTown(t, { openIssues: FOUR_ISSUES, renovator: [...nothing, 'refuses', 'nothing'] }, { tested: true });
+  const { events } = await workShift(town, isIdle, { restMs: 300 });
+  const endings = ofKind(events, 'job-finished').filter((event) => dataOf(event)['outcome'] === 'needs-human');
+  assert.deepEqual(endings.map((event) => dataOf(event)['refused'] === true), [false, false, true, false]);
+  const [rest, ...others] = ofKind(events, 'breaker');
+  assert.deepEqual([dataOf(rest), others], [{ failures: 3, ms: 300 }, []]);
+  assert.ok((rest?.id ?? 0) > (endings[3]?.id ?? Infinity));
+});
+
 test('a crew that is killed during a rest finishes that rest and takes no second one', async (t) => {
   const town = await buildLargeTown(t, { locksmith: ['lazy'] });
   const options = { restMs: 6000 };

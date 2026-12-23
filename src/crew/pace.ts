@@ -77,7 +77,10 @@ export type Breaker = Readonly<{
   restsUntil: number;
 }>;
 
-/** `counts` tells which jobs say something about the state of the world. The others leave the breaker as it is. */
+/**
+ * `counts` tells which jobs say something about the state of the world. The others leave the breaker as it is, and so
+ * does a refusal: Tirion found that an issue cannot be fixed here, which is neither a failure nor a job that went well.
+ */
 export function breakerOf(events: readonly LedgerEvent[], counts: (job: string) => boolean): Breaker {
   let failures = 0;
   let rests = 0;
@@ -90,7 +93,7 @@ export function breakerOf(events: readonly LedgerEvent[], counts: (job: string) 
       failuresAtRest = failures;
       restsUntil = Date.parse(event.time) + Number(data['ms'] ?? 0);
     }
-    if (event.kind !== 'job-finished' || !counts(event.job ?? '')) continue;
+    if (event.kind !== 'job-finished' || data['refused'] === true || !counts(event.job ?? '')) continue;
     restsUntil = -Infinity;
     const hasFailed = data['outcome'] === 'needs-human';
     failures = hasFailed ? failures + 1 : 0;
