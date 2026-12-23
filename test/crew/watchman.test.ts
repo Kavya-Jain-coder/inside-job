@@ -236,6 +236,20 @@ test('the tenth night of a day is newer than the ninth', async (t) => {
   assert.ok(night.nights().includes('2026-12-22-11'));
 });
 
+test('a folder that was only published keeps its name for itself', async (t) => {
+  const night = standInCrew(t);
+  const published = join(night.runs, '2026-12-22-3');
+  mkdirSync(published);
+  // The newest night has a ledger, because the watchman would go on with one that has none.
+  const own = join(night.runs, '2026-12-23-1');
+  const ledger = new Ledger(join(own, 'ledger.db'));
+  openLog(ledger, own)('crew', 'done', { kind: 'clock-out', reason: 'time' });
+  ledger.close();
+  assert.equal(await night.watch('0'), 0);
+  assert.deepEqual(night.nights(), ['2026-12-22-3', '2026-12-22-4', '2026-12-23-1']);
+  assert.deepEqual(readdirSync(published), []);
+});
+
 test('a newest night whose ledger is damaged does not keep the next one from starting', async (t) => {
   const night = standInCrew(t);
   mkdirSync(join(night.runs, '2026-12-22-1'));

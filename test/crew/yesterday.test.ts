@@ -108,7 +108,7 @@ test('an open pull request that is not as the crew left it, or did not pass, sta
   assert.deepEqual([closed.facts.waiting, town.github().pulls.length], [[], 1]);
 });
 
-test('a ledger that is missing, damaged or from another version does not stop the night', async (t) => {
+test('a ledger that is damaged or from another version does not stop the night, and a folder without one is not mentioned', async (t) => {
   const town = await buildTown(t);
   await workShift(town, isIdle);
   const runs = join(town.directory, 'runs');
@@ -119,9 +119,11 @@ test('a ledger that is missing, damaged or from another version does not stop th
   const { code, events, jobs, facts } = await workShift(second, isPlanned);
   assert.equal(code, 0);
   const said = events.map(({ message }) => message).filter((message) => message.startsWith('goes on without'));
-  assert.equal(said.length, 3, said.join('\n'));
-  assert.match(said.join('\n'), /2026-12-21-2: .*version 0[\s\S]*2026-12-21-1: file is not a database[\s\S]*2026-12-20-1: it is not there/);
-  assert.deepEqual([jobs, facts.earlier?.count, facts.earlier?.unreadable.length], [[], 1, 3], 'the good one still counts');
-  assert.match(pageOf(second), /could not use the ledgers of 2026-12-21-2, 2026-12-21-1 and 2026-12-20-1/);
+  assert.equal(said.length, 2, said.join('\n'));
+  assert.match(said.join('\n'), /2026-12-21-2: .*version 0[\s\S]*2026-12-21-1: file is not a database/);
+  assert.deepEqual([jobs, facts.earlier?.count, facts.earlier?.unreadable.length], [[], 1, 2], 'the good one still counts');
+  assert.match(pageOf(second), /could not use the ledgers of 2026-12-21-2 and 2026-12-21-1/);
+  assert.ok(events.every(({ message, data }) => !`${message}${JSON.stringify(data)}`.includes('2026-12-20-1')));
+  assert.doesNotMatch(pageOf(second), /2026-12-20-1/);
   assert.deepEqual(readdirSync(join(runs, '2026-12-22-7')).filter((name) => /-(?:wal|shm)$/.test(name)), [], 'to read a ledger leaves nothing behind');
 });

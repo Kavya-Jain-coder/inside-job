@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
@@ -95,6 +96,17 @@ test('nights of another repository and later ones are no past, and an odd job ma
   assert.deepEqual(read().unreadable.map(({ night }) => night), ['2026-12-21-1']);
   assert.match(read().unreadable[0]?.why ?? '', /is not written as this crew writes one$/);
   assert.deepEqual([read([]).nights, read([]).unreadable], [[], []]);
+});
+
+test('a folder without a ledger is no earlier night, and a ledger that cannot be used is told', (t) => {
+  const { runs, read } = runsOf(t);
+  writeNight(runs, '2026-12-22-1', 'harmless');
+  for (const name of ['2026-12-21-1', '2026-12-22-2']) mkdirSync(join(runs, name));
+  writeFileSync(join(runs, '2026-12-21-1', 'events.jsonl'), '');
+  writeFileSync(join(runs, '2026-12-22-2', 'ledger.db'), 'This is no ledger. '.repeat(400));
+  const { nights, unreadable } = read();
+  assert.deepEqual(nights, ['2026-12-22-1']);
+  assert.deepEqual(unreadable, [{ night: '2026-12-22-2', why: 'file is not a database' }]);
 });
 
 test('nobody renovates a function while a bug in it waits, and a harmless one is no obstacle', () => {
