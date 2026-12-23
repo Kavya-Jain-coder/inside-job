@@ -101,8 +101,8 @@ export function createClock(timeZone?: string): Clock {
       return `${weekday} ${day} ${month} ${year}`;
     },
     minuteOfDay(when) {
-      const [hour, minute] = time(when).split(':').map(Number);
-      return (hour ?? 0) * 60 + (minute ?? 0);
+      const [hour = 0, minute = 0] = time(when).split(':').map(Number);
+      return hour * 60 + minute;
     },
   };
 }

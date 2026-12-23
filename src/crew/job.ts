@@ -637,14 +637,14 @@ class JobRun {
   }
 
   async #task(bench: Workbench): Promise<string> {
-    const { bugs, alarm, issue, findings } = this.#progress;
+    const { bugs, alarm = '', issue, findings } = this.#progress;
     const text = this.#sourceIn(bench);
     const node = await supportedNode(bench);
     const earlier = findings === undefined ? {} : { findings };
     if (issue === undefined) {
       const { doubted } = this.#payload;
       const holes = bugs.map((bug) => ({ ...holeOf(bug, text), ...(doubted === undefined ? {} : { doubted: doubted[bug.key] ?? '' }) }));
-      return locksmithTask(holes, { file: alarm ?? '', node, ...earlier });
+      return locksmithTask(holes, { file: alarm, node, ...earlier });
     }
     const { file, function: name } = this.#payload;
     const place = functionNow(file, text, name, issue.line);
@@ -816,11 +816,11 @@ class JobRun {
     return this.#payload.doubted === undefined ? {} : { opinion: 2 };
   }
 
-  #logProof({ green, caught, stillOpen, problem }: Proof): void {
+  #logProof({ green, caught, stillOpen, problem = '' }: Proof): void {
     const { attempt, claims } = this.#progress;
     const names = caught.flatMap((key) => (claims[key]?.test ? [[key, claims[key].test] as const] : []));
     const result = `${caught.length} caught, ${stillOpen.length} still open`;
-    const message = green ? `the real code is green; ${result}` : `the real code is red: ${problem ?? ''}`;
+    const message = green ? `the real code is green; ${result}` : `the real code is red: ${problem}`;
     this.#log('burglar', message.slice(0, LONGEST_REASON), 'proof', {
       green,
       caught,
@@ -1162,11 +1162,11 @@ export function functionNow(
   file: string,
   text: string,
   name: string | null,
-  line: number | undefined,
+  line = 1,
 ): FunctionPlace | undefined {
   try {
     const places = functionsIn(file, text).filter((place) => place.name === name);
-    const distance = ({ startLine }: FunctionPlace): number => Math.abs(startLine - (line ?? 1));
+    const distance = ({ startLine }: FunctionPlace): number => Math.abs(startLine - line);
     return places.toSorted((a, b) => distance(a) - distance(b))[0];
   } catch (error) {
     // An earlier try can have left a file that does not parse.
