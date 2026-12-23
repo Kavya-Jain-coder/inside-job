@@ -577,7 +577,7 @@ class JobRun {
       workbench: bench,
       role: this.#worker,
       task: await this.#task(bench),
-      note: (line) => this.#log(this.#worker, line, 'note', { attempt }),
+      note: (line, kind: string = 'note') => this.#log(this.#worker, line, kind, { attempt }),
       checkMs: this.#lastCheckMs(),
       signal: cutOff,
       ...model,

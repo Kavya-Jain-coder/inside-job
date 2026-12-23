@@ -24,6 +24,7 @@ The contract between the crew, which writes events, and the report and the audit
 | `step-finished` | the step's role | `step`, `number`, `of`, `ms` |
 | `handoff` | the sender | `from`, `to`, `note`, `delivery` (the Omega mailbox delivery) |
 | `tirion` | locksmith or renovator | `session`, `result`, `ms`, `costUsd` or null (the running total of the session), `attempt` |
+| `hung` | locksmith or renovator | `attempt`: the crew ended a Tirion that had done nothing but wait for minutes. In an older ledger this is a `note` that begins with "Tirion hung" |
 | `rejected` | crew | `why`, `paths`: a change outside the allowed paths, thrown away |
 | `proof` | burglar | `green`, `caught` (keys), `stillOpen` (keys), `caughtBy` (for each caught key, the name of the test, when Tirion gave it), `attempt`. The keys are always those of the survey, also when the bug was found again in a changed file |
 | `harmless` | locksmith | `key`, `reason`: Tirion says this bug changes nothing, and a human should confirm. `opinion: 2` when it says so again after the task to prove the first reason wrong |

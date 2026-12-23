@@ -77,6 +77,15 @@ test('the facts of a known night', (t) => {
   });
 });
 
+test('a Tirion that hung is counted by its own events, and by its notes in an older ledger', (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  night.at('22:10', 'locksmith', 'Tirion hung: nothing but waiting for 5 minutes.', { job: 'a', attempt: 1 });
+  night.at('22:20', 'locksmith', 'Tirion hung again on the same try', { kind: 'hung', job: 'a', attempt: 1 });
+  night.at('22:30', 'locksmith', 'waits for the Tirion that a former crew left behind', { job: 'a' });
+  assert.equal(nightFacts(night.ledger).sessions.hung, 2);
+});
+
 test('a hole counts as wired only when a merged job proved it on a green suite', (t) => {
   const night = openNight(t);
   clockIn(night, '22:00');

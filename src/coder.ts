@@ -56,8 +56,8 @@ export type WorkOrder = Readonly<{
   task: string;
   /** Another model than the usual one, for this task only. */
   model?: string;
-  /** Writes one line in the night's log, in plain words. */
-  note: (line: string) => void;
+  /** Writes one line in the night's log, in plain words. `hung` marks one about a Tirion that hung. */
+  note: (line: string, kind?: 'hung') => void;
   /** How long the target's full check took the last time, when it is known. Tirion may run it too. */
   checkMs?: number | undefined;
   signal?: AbortSignal;
@@ -145,11 +145,11 @@ export class Coder {
     const first = await this.#openSession(order);
     if (!first.hung || order.signal?.aborted === true) return first.result;
     const silence = inWords(this.#patienceMs(order));
-    order.note(`Tirion hung: nothing but waiting for ${silence}. Its run was ended, and the same session goes on with the task`);
+    order.note(`Tirion hung: nothing but waiting for ${silence}. Its run was ended, and the same session goes on with the task`, 'hung');
     const { result, hung } = await this.#openSession({ ...order, task: afterHang(order.task) });
     const durationMs = first.result.durationMs + result.durationMs;
     if (!hung) return { ...result, durationMs };
-    order.note(`Tirion hung again on the same try, after another ${silence} of waiting. Its run was ended, and the try counts as stopped short`);
+    order.note(`Tirion hung again on the same try, after another ${silence} of waiting. Its run was ended, and the try counts as stopped short`, 'hung');
     return { ...result, durationMs, outcome: 'stopped-short', reason: 'Tirion hung twice while it waited for a command.' };
   }
 

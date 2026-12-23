@@ -198,7 +198,8 @@ export type NightFacts = Readonly<{
     /** Every verdict of the night. */
     all: Readonly<Record<GateVerdict, number>>;
   }>;
-  sessions: Readonly<{ count: number; costUsd: Known<number>; failed: number; stoppedShort: number }>;
+  /** `hung` counts the times that the crew ended a Tirion that did nothing but wait. */
+  sessions: Readonly<{ count: number; costUsd: Known<number>; failed: number; stoppedShort: number; hung: number }>;
   mishaps: Readonly<{
     rejectedChanges: number;
     failedProofs: number;
@@ -825,7 +826,13 @@ function sessionsOf(events: Events): NightFacts['sessions'] {
     costUsd: totalCost([...costs.values()]),
     failed: results.filter((result) => result === 'failed').length,
     stoppedShort: results.filter((result) => result === 'stopped-short').length,
+    hung: events.filter(isHang).length,
   };
+}
+
+/** Before it had a kind of its own, it was a note. */
+function isHang({ kind, message }: LedgerEvent): boolean {
+  return kind === 'hung' || (kind === 'note' && message.startsWith('Tirion hung'));
 }
 
 function totalCost(costs: ReadonlyArray<number | null>): Known<number> {

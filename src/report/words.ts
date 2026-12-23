@@ -323,6 +323,7 @@ export function shiftNotes(facts: NightFacts, clock: Clock): Note[] {
     { name: 'Waits', value: waitNote(facts.waits) },
     ...(facts.rests.length === 0 ? [] : [{ name: 'Rests after failures', value: waitNote(facts.rests) }]),
     { name: 'Tirion sessions', value: figure(sessions.count) },
+    ...(sessions.hung === 0 ? [] : [{ name: 'Tirion hung', value: `${times(sessions.hung)}, ended by the crew` }]),
     { name: 'At list prices', value: sessions.costUsd.known ? dollars(sessions.costUsd.value) : `Left out. ${sessions.costUsd.why}` },
     { name: 'Jobs never started', value: figure(facts.jobsNeverStarted) },
     ...earlierNote(facts),

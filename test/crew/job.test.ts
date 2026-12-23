@@ -71,6 +71,7 @@ test('what the coder notes is in the log, and the next try knows how long the fu
   t.mock.method(tools.coder, 'work', (order: WorkOrder) => {
     checks.push(order.checkMs);
     order.note('a line from the test');
+    order.note('a hang from the test', 'hung');
     return work(order);
   });
   assert.equal((await run())?.outcome, 'merged');
@@ -86,6 +87,8 @@ test('what the coder notes is in the log, and the next try knows how long the fu
     { role: 'locksmith', job: 'job-1', kind: 'note', data: { attempt: 1 } },
     { role: 'locksmith', job: 'job-1', kind: 'note', data: { attempt: 2 } },
   ]);
+  const hangs = tools.ledger.events().filter(({ kind }) => kind === 'hung');
+  assert.deepEqual(hangs.map(({ message, data }) => [message, data]).slice(0, 1), [['a hang from the test', { attempt: 1 }]]);
 });
 
 const finishedSteps = (events: readonly LedgerEvent[]): unknown[] =>
