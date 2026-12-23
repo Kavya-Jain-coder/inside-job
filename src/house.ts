@@ -621,5 +621,5 @@ function explain(error: unknown): string {
 }
 
 function withoutPasswords(text: string): string {
-  return text.replace(/\/\/[^/\s@]+@/g, '//');
+  return text.replaceAll(/\/\/[^/\s@]+@/g, '//');
 }

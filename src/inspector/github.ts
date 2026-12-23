@@ -469,7 +469,7 @@ export class GitHub {
   }
 
   #withoutSecrets(text: string): string {
-    let cleaned = text.replace(/\/\/[^/@\s]+@/g, '//***@');
+    let cleaned = text.replaceAll(/\/\/[^/@\s]+@/g, '//***@');
     for (const secret of [this.#env['GH_TOKEN'], this.#env['GITHUB_TOKEN']]) {
       if (secret) cleaned = cleaned.replaceAll(secret, '***');
     }

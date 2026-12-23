@@ -496,7 +496,7 @@ function summary(findings: readonly Finding[]): string {
 function printed({ result, claim, reason }: Finding): string {
   const why = reason === undefined ? '' : `: ${reason}`;
   const line = `${result.padEnd('cannot check'.length)}  ${claim}${why}`;
-  return line.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ');
+  return line.replaceAll(/[\p{Cc}\u2028\u2029]+/gu, ' ');
 }
 
 async function main([directory, ...flags]: readonly string[]): Promise<number> {

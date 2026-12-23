@@ -121,8 +121,8 @@ function someOf(entries: readonly string[], none: string): string {
 /** Text from outside cannot format the message, open a tag or call `@everyone`. */
 function safe(text: string): string {
   return plain(text)
-    .replace(/[\\`*_[\]~|]/g, String.raw`\$&`)
-    .replace(/[<@]/g, '$&\u200B');
+    .replaceAll(/[\\`*_[\]~|]/g, String.raw`\$&`)
+    .replaceAll(/[<@]/g, '$&\u200B');
 }
 
 /** The spoken version, about 30 seconds long. It holds no code and no names from the target. */

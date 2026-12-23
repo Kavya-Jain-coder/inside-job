@@ -44,5 +44,5 @@ function localTime(time: Date): string {
 
 /** Messages can quote the target's code, which must not be able to forge a log line. */
 function onOneLine(message: string): string {
-  return message.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim();
+  return message.replaceAll(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim();
 }

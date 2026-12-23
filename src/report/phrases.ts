@@ -51,7 +51,7 @@ export function capital(text: string): string {
 
 /** Cuts text that would take over the page. A planted bug can be a whole condition, and a reason a whole error. */
 export function clip(text: string, longest: number): string {
-  const characters = [...text.replace(/\s+/g, ' ').trim()];
+  const characters = [...text.replaceAll(/\s+/g, ' ').trim()];
   return characters.length <= longest ? characters.join('') : `${characters.slice(0, longest - 1).join('').trimEnd()}\u2026`;
 }
 
