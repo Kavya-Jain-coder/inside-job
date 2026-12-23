@@ -38,6 +38,10 @@ const without = (lost, tree) => {
 };
 const pull = () => state.pulls.find((candidate) => String(candidate.number) === args[2]) ?? fail('no such pull request');
 const headOf = (branch) => git('rev-parse', 'refs/heads/' + branch);
+// Of the approvals that main wants, some can come from classic protection and some from a ruleset.
+const { classic = 0, ruleset = 0 } = script.approvals ?? {};
+const isProtected = (found) => found.baseRefName === 'main' && Math.max(classic, ruleset) > 0;
+const isNight = (found) => found.branch.startsWith('inside-job/night-');
 const checksOf = (head) => {
   if (!state.heads.includes(head)) state.heads.push(head);
   const verdicts = script.verdicts ?? [{}];
@@ -47,7 +51,10 @@ const checksOf = (head) => {
 };
 const steps = {
   'repo view': () => JSON.stringify({ nameWithOwner: state.repo, viewerPermission: 'WRITE', defaultBranchRef: { name: 'main' } }),
-  'pr list': () => JSON.stringify(state.pulls.filter((candidate) => candidate.state === 'OPEN' && candidate.branch === flag('head'))),
+  // The newest one comes first, as on GitHub.
+  'pr list': () => JSON.stringify(state.pulls.filter((candidate) => ['all', candidate.state.toLowerCase()].includes(flag('state'))
+    && candidate.baseRefName === flag('base') && [undefined, candidate.branch].includes(flag('head')))
+    .map((candidate) => ({ ...candidate, headRefName: candidate.branch })).reverse()),
   'pr create': () => {
     // GitHub is slow until that time.
     const slowMs = (script.createsAfter ?? 0) - Date.now();
@@ -61,18 +68,21 @@ const steps = {
   'pr view': () => {
     const found = pull();
     const headRefOid = found.head ?? headOf(found.branch);
-    const statusCheckRollup = checksOf(headRefOid);
-    return JSON.stringify({ ...found, headRefOid, statusCheckRollup, mergeStateStatus: 'CLEAN' });
+    const statusCheckRollup = isNight(found)
+      ? [{ name: 'test (stand-in)', status: 'COMPLETED', conclusion: script.night?.check ?? 'SUCCESS' }]
+      : checksOf(headRefOid);
+    return JSON.stringify({ ...found, headRefOid, statusCheckRollup, mergeStateStatus: isProtected(found) ? 'BLOCKED' : 'CLEAN' });
   },
   'pr merge': () => {
     const found = pull();
     const head = headOf(found.branch);
     if (flag('match-head-commit') !== head) fail('the head has changed');
-    const base = headOf('main');
+    if (isProtected(found)) fail('the base branch policy prohibits the merge');
+    const base = headOf(found.baseRefName);
     const merged = git('merge-tree', '--write-tree', base, head);
     const tree = script.loses?.pull === found.number ? without(script.loses.file, merged) : merged;
     const oid = git('commit-tree', tree, '-p', base, '-p', head, '-m', 'Merge ' + found.branch);
-    git('update-ref', 'refs/heads/main', oid);
+    git('update-ref', 'refs/heads/' + found.baseRefName, oid);
     Object.assign(found, { state: 'MERGED', head, mergeCommit: { oid } });
     return '';
   },
@@ -87,16 +97,27 @@ const steps = {
     return '';
   },
 };
+// What only asks about the protection of a branch.
+const answers = {
+  graphql: () => ({ data: { repository: { defaultBranchRef: { refUpdateRule: classic === 0 ? null : { requiredApprovingReviewCount: classic } } } } }),
+  rules: () => (ruleset === 0 ? [] : [{ type: 'pull_request', parameters: { required_approving_review_count: ruleset } }]),
+};
+const answer = args[0] === 'api' ? answers[args[1].includes('/rules/branches/') ? 'rules' : args[1]] : undefined;
 const step = args.slice(0, 2).join(' ');
-state.calls.push(args[0] === 'api' ? 'api' : step);
+if (answer !== undefined) state.calls.push('protection');
+else state.calls.push(args[0] === 'api' ? 'api' : step);
 if (state.outages > 0) {
   state.outages -= 1;
   fail('error connecting to api.github.com');
 }
-if (args[0] === 'api') {
+if (answer !== undefined) {
+  console.log(JSON.stringify(answer()));
+} else if (args[0] === 'api') {
   const fields = args.filter((arg) => arg.startsWith('--raw-field=')).map((arg) => arg.slice(12).split(/=(.*)/s));
   if (fields.length === 0) fail('Not Found (HTTP 404)');
-  state.statuses.push({ commit: args[1].split('/').at(-1), ...Object.fromEntries(fields) });
+  const [, group, name] = /^repos[/][^/]+[/][^/]+[/](pulls|statuses)[/](.+)$/.exec(args[1]) ?? fail('Not Found (HTTP 404)');
+  if (group === 'pulls') Object.assign(state.pulls[Number(name) - 1], Object.fromEntries(fields));
+  else state.statuses.push({ commit: name, ...Object.fromEntries(fields) });
 } else {
   console.log(steps[step]());
 }
@@ -116,8 +137,11 @@ const read = (name) => JSON.parse(fs.readFileSync(path.join(home, name), 'utf8')
 const git = (...words) => execFileSync('git', ['-C', path.join(home, 'remote.git'), ...words], { encoding: 'utf8' }).trim();
 const headOf = (pull) => git('rev-parse', 'refs/heads/' + pull.branch);
 const heads = [];
+const isNight = (pull) => pull.branch.startsWith('inside-job/night-');
 const verdictOn = (number) => {
-  const head = headOf(read('github.json').pulls.find((pull) => String(pull.number) === number));
+  const asked = read('github.json').pulls.find((pull) => String(pull.number) === number);
+  if (isNight(asked)) return read('script.json').night ?? {};
+  const head = headOf(asked);
   if (!heads.includes(head)) heads.push(head);
   const verdicts = read('script.json').verdicts ?? [{}];
   return verdicts[Math.min(heads.indexOf(head), verdicts.length - 1)];
@@ -143,7 +167,9 @@ const routes = {
     ],
   }),
   '/api/project_pull_requests/list': () => ({
-    pullRequests: read('script.json').holdsGate ? [] : read('github.json').pulls.map((pull) => ({ key: String(pull.number), commit: { sha: headOf(pull) } })),
+    pullRequests: read('github.json').pulls
+      .filter((pull) => !read('script.json').holdsGate && !(isNight(pull) && read('script.json').night?.holdsGate))
+      .map((pull) => ({ key: String(pull.number), commit: { sha: headOf(pull) } })),
   }),
   '/api/qualitygates/project_status': (pull) => {
     const status = verdictOn(pull).gate ?? 'OK';

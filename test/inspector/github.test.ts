@@ -67,7 +67,7 @@ if (state.failWith) fail(state.failWith);
 if (state.outages.length > 0) fail(state.outages.shift());
 if (args[0] === 'api') {
   if (flag('hostname') !== 'github.com') fail('wrong host');
-  if (flag('method') === 'POST') {
+  if (['POST', 'PATCH'].includes(flag('method'))) {
     state.posts.push(args.filter((arg) => arg.startsWith('--raw-field=')).map((arg) => arg.slice(12)).concat(args[1]));
     save();
     process.exit(0);
@@ -250,6 +250,65 @@ test('a pull request that is closed, has moved on or goes into another branch is
     await assert.rejects(merging, { name: 'GitHubError', message });
     assert.equal(count('pr merge'), 0);
   }
+});
+
+test('for a human, only the branch of the night takes merges, and the default branch is out of reach', async (t) => {
+  const pulls = [openPull(), openPull({ number: 2, baseRefName: 'inside-job/night-1' })];
+  const { github, directory, count } = standInGitHub(t, { pulls });
+  const { copy } = checkout(directory);
+  github.workInto('inside-job/night-1');
+  const refused = { name: 'GitHubError', message: /it goes into master, where only a human merges/ };
+  await assert.rejects(github.mergeWhenPassed(PASSED), refused);
+  await assert.rejects(github.closeWithReason(1, 'No.'), { message: /where only a human decides/ });
+  assert.deepEqual([count('pr merge'), count('pr close')], [0, 0]);
+  const second = { pullRequest: 2, headCommit: HEAD_COMMIT, gate: gateFor(HEAD_COMMIT, 'passed', 2), checks: checksFor(HEAD_COMMIT, 'passed', 2) };
+  assert.equal(await github.mergeWhenPassed(second), MERGE_COMMIT);
+  assert.equal((await github.ensurePullRequest({ branch: 'inside-job/two', title: 'T', body: 'B' })).number, 3);
+  git(copy, 'branch', 'inside-job/night-1');
+  await assert.rejects(github.pushBranch(copy, 'inside-job/night-1'), { message: /it is the branch of the night/ });
+});
+
+test('the branch of the night is made once, and never moved', async (t) => {
+  const { github, directory } = standInGitHub(t);
+  const { copy, remote } = checkout(directory);
+  const first = git(copy, 'rev-parse', 'HEAD');
+  assert.equal(await github.createNightBranch(copy, 'inside-job/night-1', first), first);
+  git(copy, 'commit', '--quiet', '--allow-empty', '--message=Second');
+  assert.equal(await github.createNightBranch(copy, 'inside-job/night-1', git(copy, 'rev-parse', 'HEAD')), first);
+  assert.equal(git(remote, 'rev-parse', 'inside-job/night-1'), first);
+  await assert.rejects(github.createNightBranch(copy, 'master', first), { message: /it is the default branch/ });
+});
+
+test('approvals are read from classic protection and from rulesets, and the higher number counts', async (t) => {
+  const rules = `repos/${REPO}/rules/branches/master?per_page=100`;
+  const classic = (count: number | null) => JSON.stringify({ data: { repository: { defaultBranchRef: { refUpdateRule: count === null ? null : { requiredApprovingReviewCount: count } } } } });
+  const review = (count: number) => ({ type: 'pull_request', parameters: { required_approving_review_count: count } });
+  const cases = [
+    [classic(null), [], 0],
+    [classic(1), [], 1],
+    [classic(null), [{ type: 'deletion' }, review(0)], 0],
+    [classic(1), [review(2), review(1)], 2],
+  ] as const;
+  for (const [graphql, found, approvals] of cases) {
+    const { github } = standInGitHub(t, { logs: { graphql, [rules]: JSON.stringify(found) } });
+    assert.deepEqual(await github.approvalsWanted(), { branch: 'master', approvals });
+  }
+  const { github } = standInGitHub(t, { logs: { graphql: classic(0) } });
+  await assert.rejects(github.approvalsWanted(), { name: 'GitHubError' }, 'no answer is not a no');
+});
+
+test('a pull request for a human has passed when only the approval is missing', async (t) => {
+  const options = { limitMinutes: 0.0001, pollMs: 1 };
+  for (const [mergeStateStatus, expected] of [['BLOCKED', 'passed'], ['CLEAN', 'passed'], ['DIRTY', 'none'], ['UNKNOWN', 'none']]) {
+    const { github } = standInGitHub(t, { pulls: [openPull({ mergeStateStatus, statusCheckRollup: [checkRun('test', 'SUCCESS')] })] });
+    assert.equal((await github.waitForChecks(1, HEAD_COMMIT, { ...options, forHuman: true })).status, expected, mergeStateStatus);
+  }
+});
+
+test('a new title and text go through the REST API', async (t) => {
+  const { github, state } = standInGitHub(t, { pulls: [openPull()] });
+  await github.describe(1, { title: 'One"', body: 'a\nb=c' });
+  assert.deepEqual(state().posts, [['title=One"', 'body=a\nb=c', `repos/${REPO}/pulls/1`]]);
 });
 
 const JOB = `https://github.com/${REPO}/actions/runs/40/job`;

@@ -41,8 +41,8 @@ export type Change = Readonly<{
   type: 'file' | 'symlink' | 'repository';
 }>;
 
-/** The branch that the target's remote calls its default, whatever its name, and the latest commit on it. */
-export type DefaultBranch = Readonly<{ name: string; commit: string }>;
+/** A branch of the target's remote, and the latest commit on it. */
+export type RemoteBranch = Readonly<{ name: string; commit: string }>;
 
 /** What is kept about a workbench outside it. `gitDir` is there only while the workbench is ready for use. */
 type WorkbenchRecord = Readonly<{ base: string; gitDir?: string }>;
@@ -66,6 +66,8 @@ export class House {
   readonly path: string;
   readonly #workbenches: string;
   readonly #records: string;
+  /** The branch that everything starts from. Undefined for the default one. */
+  #nightBranch: string | undefined;
 
   constructor(nightDir: string) {
     this.path = resolve(nightDir, 'house');
@@ -89,13 +91,18 @@ export class House {
     return stale.map(({ file }) => relative(this.path, file));
   }
 
-  /** Clones the target, or updates the clone, and checks out the latest commit of its default branch. */
-  async prepare(target: string): Promise<DefaultBranch> {
+  /** From now on every workbench starts from this branch of the remote. */
+  workOn(nightBranch: string): void {
+    this.#nightBranch = nightBranch;
+  }
+
+  /** Clones the target, or updates the clone, and checks out the latest commit of the branch that the crew works on. */
+  async prepare(target: string): Promise<RemoteBranch> {
     const origin = await originOf(target);
     if (existsSync(this.path)) await this.#refuseAnotherTarget(origin);
     else await this.#clone(target, origin);
     ignoreModules(this.path);
-    const latest = await this.#fetchDefaultBranch();
+    const latest = await this.latest();
     await git(['checkout', '--quiet', '--force', '-B', latest.name, latest.commit], this.path);
     await installDependencies(this.path);
     return latest;
@@ -110,7 +117,7 @@ export class House {
 
     const branch = branchOf(jobId);
     const reopened = record !== undefined && (await hasBranch(this.path, branch));
-    const base = reopened ? record.base : (await this.#fetchDefaultBranch()).commit;
+    const base = reopened ? record.base : (await this.latest()).commit;
     // Without a complete record nobody has worked here yet, so anything on disk is a half-made worktree.
     if (reopened) this.#writeRecord(jobId, { base });
     rmSync(path, { recursive: true, force: true });
@@ -136,9 +143,19 @@ export class House {
     if (existsSync(this.path)) await git(['worktree', 'prune'], this.path);
   }
 
+  /** Fetches the branch that the crew works on. */
+  async latest(): Promise<RemoteBranch> {
+    return this.#nightBranch === undefined ? this.latestDefault() : this.#fetch(this.#nightBranch);
+  }
+
+  /** Fetches the default branch, also when the crew works on another one. */
+  async latestDefault(): Promise<RemoteBranch> {
+    return this.#fetch(await this.#defaultBranch());
+  }
+
   /** Fetches the default branch. True when its commit `later` is `commit`, or was built on top of it. */
   async holds(later: string, commit: string): Promise<boolean> {
-    const { commit: latest } = await this.#fetchDefaultBranch();
+    const { commit: latest } = await this.latestDefault();
     if (later === commit) return true;
     const since = await git(['rev-list', '--ancestry-path', `${commit}..${latest}`], this.path);
     return since.split('\n').includes(later);
@@ -183,13 +200,18 @@ export class House {
     renameSync(partial, this.path);
   }
 
-  async #fetchDefaultBranch(): Promise<DefaultBranch> {
+  /** The one that the remote calls its default, whatever its name. */
+  async #defaultBranch(): Promise<string> {
     const answer = await git(['ls-remote', '--symref', 'origin', 'HEAD'], this.path);
     // The end matters: a remote that is itself a clone also lists its own `refs/remotes/origin/HEAD`.
     const name = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(answer)?.[1];
     if (name === undefined) {
       throw new Error('The remote of the target names no default branch. It may be empty, or have no branch checked out.');
     }
+    return name;
+  }
+
+  async #fetch(name: string): Promise<RemoteBranch> {
     const ref = `refs/remotes/origin/${name}`;
     await git(['fetch', '--quiet', 'origin', `+refs/heads/${name}:${ref}`], this.path);
     const commit = (await git(['rev-parse', '--verify', `${ref}^{commit}`], this.path)).trim();

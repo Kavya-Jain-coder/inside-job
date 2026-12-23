@@ -1,13 +1,15 @@
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import type { CrewOptions } from '../../src/crew/shift.ts';
+import { Ledger } from '../../src/ledger.ts';
 
 /**
  * When the crew is to be killed: at the start of a rest, inside a look at one function, between two files of the
  * report, when the time is up and a pull request is open, right after the merge of an earlier night's pull request,
- * when a renovation has just ended, or when SonarQube's last word on one has just been logged.
+ * when a renovation has just ended, when SonarQube's last word on one has just been logged, right after a merge, right
+ * after the night's pull request was opened, or while the crew waits for its last gate.
  */
-export type Moment = 'rest' | 'look' | 'report' | 'overtime' | 'yesterday' | 'renovated' | 'answered';
+export type Moment = 'merged' | 'opened' | 'last-gate' | 'rest' | 'look' | 'report' | 'overtime' | 'yesterday' | 'renovated' | 'answered';
 
 export type ShiftOrder = Readonly<{ moment: Moment; flags: readonly string[]; environment: Record<string, string>; options: CrewOptions }>;
 
@@ -27,8 +29,16 @@ async function main({ moment, flags, environment, options }: ShiftOrder): Promis
     if (moment === 'overtime' && line.includes('the time is up')) die();
     if (moment === 'renovated' && line.includes('"kind":"job-finished"') && line.includes('"job":"renovate-')) die();
     if (moment === 'answered' && line.includes('"kind":"last-word"')) die();
+    if (moment === 'merged' && line.includes('"kind":"merged"')) die();
+    if (moment === 'last-gate' && line.includes('"why":"the last gate of the night"')) die();
     if (moment === 'yesterday' && line.includes('finishes a job of')) die();
     if (moment === 'look' && isLooking && line.includes('"kind":"break-in"')) die();
+  };
+  const { recordEvent } = Ledger.prototype;
+  Ledger.prototype.recordEvent = function (event) {
+    // GitHub has the pull request by then, and the ledger does not say so yet.
+    if (moment === 'opened' && event.kind === 'night-pull-request') die();
+    return recordEvent.call(this, event);
   };
   fs.renameSync = (from, to) => {
     if (moment === 'report' && String(to).endsWith('morning.md')) die();

@@ -5,6 +5,7 @@ import type { SonarIssue } from '../coder.ts';
 import type { NewJob } from '../ledger.ts';
 import { inSlug } from '../text.ts';
 import type { PlannableJob } from './agents.ts';
+import { functionsAround } from './issues.ts';
 import { functionNow, hashFunction, hashText, placeName, titleOf } from './job.ts';
 import type { JobKind, JobPayload } from './job.ts';
 
@@ -246,17 +247,6 @@ function whyUnsafe(place: FunctionPlace | undefined, surveyed: SurveyedFile): st
   if (bugs.length === 0) return 'No bug can be planted around it, so nothing would notice a mistake.';
   if (!bugs.some((bug) => waitsForHuman(bug, surveyed))) return undefined;
   return 'A bug that the tests miss there still waits for you, so a mistake could go unnoticed.';
-}
-
-/** The innermost function comes first. */
-function functionsAround(line: number | undefined, functions: readonly FunctionPlace[]): FunctionPlace[] {
-  if (line === undefined) return [];
-  const length = ({ startLine, endLine }: FunctionPlace): number => endLine - startLine;
-  // Inner functions are listed after outer ones, so of two with the same lines the later one is inside.
-  return functions
-    .filter(({ startLine, endLine }) => startLine <= line && line <= endLine)
-    .toReversed()
-    .toSorted((a, b) => length(a) - length(b));
 }
 
 /** One job for the human stands for all issues of the function. */

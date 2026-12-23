@@ -27,6 +27,8 @@ export type WatchOptions = Readonly<{
   args: readonly string[];
   /** Stops the crew after its current step. */
   signal: AbortSignal;
+  /** Asked before a new night gets its directory. When the answer is no, it does not begin, which is no error. */
+  mayBegin?(directory: string): Promise<boolean>;
   /** Holds one directory for each night. */
   runs?: string;
   /** The program to run as the crew. Tests put a stand-in here. */
@@ -88,6 +90,7 @@ export async function watchNight(options: WatchOptions): Promise<number> {
   const { runDir } = options.config;
   const screen = options.screen ?? process.stdout;
   const night = runDir === undefined ? chooseNight(resolve(options.runs ?? 'runs'), now(), screen) : givenNight(runDir);
+  if ((await options.mayBegin?.(night.directory)) === false) return 0;
   const ledger = new Ledger(join(night.directory, LEDGER_FILE));
   try {
     return await new Watchman(options, night, ledger, now).run();

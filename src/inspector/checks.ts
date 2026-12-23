@@ -53,6 +53,8 @@ const RESULTS: Readonly<Record<string, CheckResult>> = {
 };
 
 const CAN_BE_MERGED = ['CLEAN', 'HAS_HOOKS'];
+/** `BLOCKED` is what GitHub calls a pull request that still lacks an approval, and that one is the human's to give. */
+const CAN_GO_TO_A_HUMAN = [...CAN_BE_MERGED, 'BLOCKED'];
 /** A conflict or an outdated branch needs a new commit, so waiting cannot help. */
 const NEEDS_A_NEW_COMMIT = ['DIRTY', 'BEHIND'];
 const LOG_LINES = 60;
@@ -61,12 +63,16 @@ export function noChecks(pullRequest: number, commit: string): CommitChecks {
   return { status: 'none', checks: [], mergeState: 'UNKNOWN', pullRequest, commit };
 }
 
-/** Reads the view for exactly `commit`. A view of any other head says nothing about it. */
-export function checksOf(view: ChecksView, pullRequest: number, commit: string): CommitChecks {
+/**
+ * Reads the view for exactly `commit`. A view of any other head says nothing about it. With `forHuman`, a pull request
+ * that waits for nothing but an approval has passed too.
+ */
+export function checksOf(view: ChecksView, pullRequest: number, commit: string, forHuman = false): CommitChecks {
   if (view.headRefOid !== commit) return noChecks(pullRequest, commit);
   const checks = (view.statusCheckRollup ?? []).map(toCheck);
   const mergeState = view.mergeStateStatus;
-  return { status: statusOf(checks, mergeState), checks, mergeState, pullRequest, commit };
+  const canBeMerged = (forHuman ? CAN_GO_TO_A_HUMAN : CAN_BE_MERGED).includes(mergeState);
+  return { status: statusOf(checks, canBeMerged), checks, mergeState, pullRequest, commit };
 }
 
 /** True when waiting longer cannot change the answer. A failure waits for the other checks, to report them together. */
@@ -84,11 +90,11 @@ export function lastLines(log: string): string | null {
   return lines.map((line) => line.replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, '')).join('\n');
 }
 
-function statusOf(checks: readonly Check[], mergeState: string): GateStatus {
+function statusOf(checks: readonly Check[], canBeMerged: boolean): GateStatus {
   if (hasResult(checks, 'failed')) return 'failed';
   // Right after a push there are no checks yet, which must not look like a pass.
   const allDone = checks.length > 0 && !hasResult(checks, 'pending');
-  return allDone && CAN_BE_MERGED.includes(mergeState) ? 'passed' : 'none';
+  return allDone && canBeMerged ? 'passed' : 'none';
 }
 
 function hasResult(checks: readonly Check[], result: CheckResult): boolean {

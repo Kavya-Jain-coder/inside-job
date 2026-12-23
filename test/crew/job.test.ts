@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import type { WayIn } from '../../src/burglar/breakin.ts';
 import { findWaysIn } from '../../src/burglar/mutate.ts';
 import type { WorkOrder } from '../../src/coder.ts';
+import type { Failure } from '../../src/crew/agents.ts';
 import { hashText, inText, nextStep, runJob, titleOf, whyWait } from '../../src/crew/job.ts';
 import type { JobPayload, JobTools } from '../../src/crew/job.ts';
 import { ALARM_COMMENT, House } from '../../src/house.ts';
@@ -211,13 +212,26 @@ test('new issues under a passed gate, and a failed check, go back to Tirion too'
 });
 
 test('a gate that never passes ends with the human, and the pull request says why', async (t) => {
-  const { town, run } = await openJob(t, wire(SMALL_HOLES), { verdicts: [{ gate: 'ERROR' }] });
+  const { town, tools, run } = await openJob(t, wire(SMALL_HOLES), { verdicts: [{ gate: 'ERROR' }] });
+  const review = tools.thinkers.reviewFailure.bind(tools.thinkers);
+  t.mock.method(tools.thinkers, 'reviewFailure', async (failure: Failure) => {
+    const answer = await review(failure);
+    return { ...answer, note: `${answer.note} Ask @octocat | @() about #12.` };
+  });
+  // The first close is interrupted between its comment and the close itself.
+  const closing = t.mock.method(tools.github, 'closeWithReason');
+  closing.mock.mockImplementationOnce(async (number: number, reason: string) => {
+    await tools.github.comment(number, reason);
+    throw new GitHubError('stand-in: the connection was lost', true);
+  });
   const ending = await run();
   assert.equal(ending?.outcome, 'needs-human');
-  assert.match(ending?.reason ?? '', /^Stopped after 3 tries: SonarQube's gate failed: new_violations/);
+  assert.match(ending?.reason ?? '', /^Stopped after 3 tries: SonarQube's gate failed: new_violations .+ Ask @octocat \| @\(\) about #12\.$/);
   const [pull] = town.github().pulls;
   assert.equal(pull?.state, 'CLOSED');
-  assert.deepEqual(pull?.comments, [{ body: ending?.reason }]);
+  assert.equal(closing.mock.callCount(), 2);
+  assert.equal(pull?.comments.length, 1, 'the comment that was left behind is known again');
+  assert.match(pull?.comments[0]?.body ?? '', /^Stopped after 3 tries: SonarQube's gate failed: new\\_violations .+ Ask `@octocat` \\\| @\(\) about `#12`\.$/);
   assert.equal(town.launches().length, 3);
 });
 

@@ -53,7 +53,7 @@ test('an issue that survives its repair gets one more, and a killed crew asks an
 test('a comment with signs that GitHub would link is plain text, and is known again', async (t) => {
   const town = await buildTown(t);
   const url = `https://github.com/${town.repo}/pull/1`;
-  town.setGitHub({ pulls: [{ number: 1, url, branch: 'main', title: 'Fix isSmall()', body: '', state: 'MERGED', mergeCommit: null, comments: [] }] });
+  town.setGitHub({ pulls: [{ number: 1, url, branch: 'main', baseRefName: 'main', title: 'Fix isSmall()', body: '', state: 'MERGED', mergeCommit: null, comments: [] }] });
   const current = { key: 'issue-1', rule: RULE, severity: 'MAJOR', message: 'Ask @octocat | @() about #12.', file: 'lib/rules.js', line: 3 };
   const word: LastWord = { renovation: 'job-1', number: 1, url, gone: false, current, analysed: 'abcdef0123' };
   const github = new GitHub(town.repo, { gh: join(town.bin, 'gh') });

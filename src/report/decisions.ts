@@ -1,6 +1,6 @@
 import { setsOffAlarm } from './facts.ts';
-import type { Hole, JobFacts, NightFacts, Waiting } from './facts.ts';
-import { capital, clip, count, figure, pullRequestName, webAddress } from './phrases.ts';
+import type { BranchVerdict, Hole, JobFacts, NightFacts, Waiting } from './facts.ts';
+import { alarmsAndRepairs, capital, clip, count, figure, pullRequestName, webAddress } from './phrases.ts';
 
 /** Something only a human can settle. */
 export type Decision = Readonly<{
@@ -21,10 +21,11 @@ export const HARMLESS_SECTION = 'harmless';
 
 const LONGEST_TITLE = 110;
 const LONGEST_REASON = 170;
+const SHORT_COMMIT = 9;
 
 /**
- * Everything the crew left for a human. A job that holds up other work comes
- * first, then the other open pull requests, then the rest. What was already
+ * Everything the crew left for a human. The pull request of the whole night
+ * comes first. Then comes a job that holds up other work, then the other open pull requests, then the rest. What was already
  * waiting before this night comes last.
  */
 export function decisions(facts: NightFacts): Decision[] {
@@ -33,10 +34,45 @@ export function decisions(facts: NightFacts): Decision[] {
     .map((job) => ({ job, holdsUp: holdsUpRenovations(job, facts.holes) }))
     .toSorted((a, b) => urgency(b) - urgency(a));
   return [
+    ...branchDecision(facts),
     ...waiting.map(({ job, holdsUp }) => jobDecision(job, holdsUp)),
     ...harmlessDecision(facts),
     ...facts.waiting.map((left) => oldDecision(left, holdsUpRenovations(left, facts.holes))),
   ];
+}
+
+/** The one pull request that brings the night into the default branch. */
+function branchDecision({ branch }: NightFacts): Decision[] {
+  if (branch === null || branch.decided !== null) return [];
+  const jobs = branch.alarms + branch.repairs;
+  if (jobs === 0) return [];
+  const { name, into, pullRequest, verdict } = branch;
+  const holds = `It holds ${count(jobs, 'job')}: ${alarmsAndRepairs(branch)}.`;
+  const rest = { holdsUp: null, url: webAddress(pullRequest?.url), section: null, since: null };
+  if (pullRequest === null) {
+    const why = `${holds} The crew could not open a pull request for it.`;
+    return [{ ...rest, title: `Look at the branch ${name}`, why, link: 'No pull request was opened' }];
+  }
+  const isGood = verdict !== null && verdict.gate === 'passed' && verdict.newIssues === 0 && verdict.checks === 'passed';
+  const said =
+    verdict === null
+      ? 'Nobody has asked SonarQube and GitHub about its last commit yet.'
+      : `On its last commit, ${verdict.head.slice(0, SHORT_COMMIT)}, ${gateSaid(verdict)}, and ${checksSaid(verdict, into)}.`;
+  const title = `${isGood ? 'Merge' : 'Look at'} pull request ${pullRequest.number ?? 'of the night'}`;
+  return [{ ...rest, title, why: `${holds} ${said}`, link: capital(pullRequestName(pullRequest)) }];
+}
+
+function gateSaid({ gate, newIssues }: BranchVerdict): string {
+  if (gate === 'none') return 'SonarQube gave no verdict in time';
+  const issues = newIssues === 0 ? '' : ` and it found ${count(newIssues, 'new issue')}`;
+  return `SonarQube's gate ${gate}${issues}`;
+}
+
+function checksSaid({ checks, mergeState }: BranchVerdict, into: string): string {
+  if (checks !== 'none') return `GitHub's checks ${checks}`;
+  if (mergeState === 'DIRTY') return `GitHub found a conflict with ${into}`;
+  if (mergeState === 'BEHIND') return `GitHub wants the newest ${into} in it first`;
+  return "GitHub's checks gave no result in time";
 }
 
 type NewJob = Readonly<{ job: JobFacts; holdsUp: boolean }>;

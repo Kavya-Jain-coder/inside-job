@@ -6,6 +6,7 @@ import type { PageParts } from './page.ts';
 import { clip, count, duration, figure, list } from './phrases.ts';
 import {
   bestBreakIns,
+  branchNote,
   corrections,
   laterLookNote,
   noFixes,
@@ -40,7 +41,7 @@ function notice(parts: PageParts, shown: number): string {
   const { facts, copy, clock, auditCommand, sample } = parts;
   const { edition, shift, unattendedMs, bugs } = facts;
   const forecast = weather(facts);
-  const later = laterLookNote(facts, clock);
+  const notes = [laterLookNote(facts, clock), branchNote(facts)].filter((note) => note !== null);
   const title = [
     `The Morning After${edition.known ? `, No. ${safe(edition.value)}` : ''}`,
     shift.endedAt === null ? 'date not recorded' : clock.date(shift.endedAt),
@@ -56,7 +57,7 @@ function notice(parts: PageParts, shown: number): string {
     `- **Corrections:** ${correctionLine(parts)}`,
     `- **Weather:** ${safe(`${forecast.outlook}. ${forecast.gate} ${forecast.issues}`)}`,
     `- **Shift notes:** ${notesLine(parts)}.`,
-    `- **Big numbers:** ${figure(bugs.planted)} planted, ${known(bugs.missedBefore)} missed before the night, ${known(bugs.missedNow)} missed now.${later === null ? '' : ` ${safe(later)}`}`,
+    `- **Big numbers:** ${figure(bugs.planted)} planted, ${known(bugs.missedBefore)} missed before the night, ${known(bugs.missedNow)} missed now.${notes.map((note) => ` ${safe(note)}`).join('')}`,
     `Check it: \`${auditCommand}\``,
   ];
   return `${lines.join('\n')}\n`;
@@ -123,12 +124,14 @@ export function bulletin({ facts, copy, clock, sample }: PageParts): string {
   const { shift, unattendedMs } = facts;
   const day = shift.endedAt === null ? 'today' : clock.date(shift.endedAt);
   const waiting = decisions(facts).length;
+  const branch = branchNote(facts);
   const lines = [
     `Good morning. This is The Morning After for ${day}.`,
     ...(sample === null ? [] : ['This is a sample with made-up events.']),
     ...(unattendedMs.known ? [`The crew worked alone for ${spokenDuration(unattendedMs.value)}.`] : []),
     bugsSpoken(facts),
     mergesSpoken(facts),
+    ...(branch === null ? [] : [branch]),
     waiting === 0 ? 'Nothing needs you.' : `${count(waiting, 'decision needs you', 'decisions need you')}.`,
     correctionsSpoken(corrections(facts, copy, clock)),
     `The weather at SonarQube: ${weather(facts).outlook.toLowerCase()}.`,

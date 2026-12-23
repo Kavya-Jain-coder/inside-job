@@ -58,8 +58,12 @@ export type Hole = Readonly<{
  */
 export type JobOutcome = 'merged' | 'needs-human' | 'harmless' | 'caught' | 'moot' | 'unfinished';
 
-/** What SonarQube said about the issue after the merge. `unknown` when it had no answer in time. */
-export type LastWord = 'gone' | 'open' | 'unknown';
+/**
+ * What SonarQube said about the issue after the merge. `unknown` when it had no answer in time, and `pending` when the
+ * repair is on the branch of the night: SonarQube has nothing to say about it before a human merges that, and the crew
+ * does not ask afterwards.
+ */
+export type LastWord = 'gone' | 'open' | 'unknown' | 'pending';
 
 export type SonarIssue = Readonly<{ key: string | null; rule: string | null; message: string | null }>;
 
@@ -143,10 +147,42 @@ export type LastLook = Readonly<{ at: string } | { skipped: string }>;
 
 export type GateVerdict = 'passed' | 'failed' | 'none';
 
+/** What SonarQube and GitHub said about the last commit of a night. */
+export type BranchVerdict = Readonly<{
+  head: string;
+  gate: GateVerdict;
+  newIssues: number;
+  checks: GateVerdict;
+  /** GitHub's own word, such as `BLOCKED` or `DIRTY`. */
+  mergeState: string | null;
+}>;
+
+/** The branch of a night whose work only a human merges. */
+export type NightBranch = Readonly<{
+  name: string;
+  /** The default branch. */
+  into: string;
+  /** The jobs that were merged into it. */
+  alarms: number;
+  repairs: number;
+  /** Null until the first merge. */
+  pullRequest: PullRequest | null;
+  /** What somebody did with the pull request while the crew was still at work. */
+  decided: 'merged' | 'closed' | null;
+  /**
+   * How many of the jobs the pull request did not list yet when the crew last saw it open. When somebody has merged it
+   * since, the ledger cannot tell whether they were in it.
+   */
+  notListed: number;
+  verdict: BranchVerdict | null;
+}>;
+
 export type NightFacts = Readonly<{
   /** The night's number. */
   edition: Known<string>;
   repo: string | null;
+  /** Null when the crew merged into the default branch itself. */
+  branch: NightBranch | null;
   shift: Readonly<{
     startedAt: string | null;
     /** The clock-out, or the last event when there is none yet. */
@@ -240,6 +276,7 @@ export function nightFacts(ledger: NightRecord): NightFacts {
 
   return {
     ...clockIn(events),
+    branch: branchOf(events, jobs),
     shift,
     unattendedMs: unattended(shift),
     bugs: bugCounts(breakIns, holes, looks),
@@ -348,6 +385,40 @@ function clockIn(events: Events): Pick<NightFacts, 'edition' | 'repo'> {
   };
 }
 
+function branchOf(events: Events, jobs: readonly JobFacts[]): NightBranch | null {
+  const data = dataOf(ofKind(events, 'clock-in')[0]);
+  const name = textIn(data, 'branch');
+  if (data['merge'] !== 'human' || name === null) return null;
+  const merged = jobs.filter(({ outcome }) => outcome === 'merged');
+  const repairs = merged.filter(({ kind }) => kind === 'renovate').length;
+  const opened = ofKind(events, 'night-pull-request').at(-1);
+  const listed = textsIn(dataOf(opened), 'jobs');
+  const state = textIn(dataOf(ofKind(events, 'night-decided').at(-1)), 'state');
+  return {
+    name,
+    into: textIn(data, 'into') ?? 'the default branch',
+    alarms: merged.length - repairs,
+    repairs,
+    pullRequest: opened === undefined ? null : { number: numberIn(dataOf(opened), 'number'), url: textIn(dataOf(opened), 'url') },
+    decided: state === 'merged' || state === 'closed' ? state : null,
+    notListed: merged.filter(({ id }) => !listed.includes(id)).length,
+    verdict: branchVerdict(ofKind(events, 'night-verdict').at(-1)),
+  };
+}
+
+function branchVerdict(event: LedgerEvent | undefined): BranchVerdict | null {
+  if (event === undefined) return null;
+  const data = dataOf(event);
+  const { issues } = data;
+  return {
+    head: textIn(data, 'head') ?? '',
+    gate: verdictOf(textIn(data, 'status')),
+    newIssues: Array.isArray(issues) ? issues.length : 0,
+    checks: verdictOf(textIn(data, 'checksStatus')),
+    mergeState: textIn(data, 'mergeState'),
+  };
+}
+
 function shiftOf(events: Events): NightFacts['shift'] {
   const clockOut = ofKind(events, 'clock-out').at(-1);
   return {
@@ -377,8 +448,10 @@ function startedJobs(events: Events, rows: readonly Job[]): JobFacts[] {
 /** By the id of the renovation. A crew that asks again and then dies for good can leave one without an answer. */
 function lastWordsOf(events: Events): (renovation: string) => LastWord | null {
   const told = new Map(ofKind(events, 'last-word').map((event) => [textIn(dataOf(event), 'renovation'), dataOf(event)['gone']]));
-  const asks = dataOf(ofKind(events, 'clock-in')[0])['confirmsFixes'] === true;
+  const { confirmsFixes, merge } = dataOf(ofKind(events, 'clock-in')[0]);
+  const asks = confirmsFixes === true;
   return (renovation) => {
+    if (merge === 'human') return 'pending';
     if (!told.has(renovation)) return asks ? 'unknown' : null;
     const gone = told.get(renovation);
     if (typeof gone !== 'boolean') return 'unknown';

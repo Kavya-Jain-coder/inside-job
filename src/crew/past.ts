@@ -11,6 +11,7 @@ import { asData, dataOf, numberIn, textIn, textsIn } from '../report/read.ts';
 import type { Data } from '../report/read.ts';
 import { functionNow, hashFunction, hashText } from './job.ts';
 import type { JobPayload } from './job.ts';
+import { nightBranchIn } from './night-pull.ts';
 import type { SurveyedFile } from './plan.ts';
 import { LEDGER_FILE, nightsIn } from './watchman.ts';
 
@@ -52,6 +53,10 @@ type OldNight = Readonly<{
   left: readonly LeftJob[];
   merged: readonly string[];
   totals: Totals;
+  /** The branch that its jobs were merged into, when only a human merges it. Null when none was. */
+  branch: string | null;
+  /** What is left of the night when that branch is thrown away. */
+  withoutWork(): OldNight;
 }>;
 
 type CurrentFile = Pick<SurveyedFile, 'file' | 'text' | 'suiteHash' | 'waysIn'>;
@@ -84,13 +89,14 @@ export function readPast({ runDir, repo, before, only }: PastOptions): Past {
 
 export class Past {
   /** Newest first. */
-  readonly #nights: readonly OldNight[];
-  readonly #merged: Set<string>;
+  #nights: readonly OldNight[];
+  readonly #settled = new Set<string>();
+  #merged: ReadonlySet<string>;
   readonly unreadable: readonly Unreadable[];
 
   constructor(nights: readonly OldNight[], unreadable: readonly Unreadable[]) {
     this.#nights = nights;
-    this.#merged = new Set(nights.flatMap(({ merged }) => merged));
+    this.#merged = this.#allMerged();
     this.unreadable = unreadable;
   }
 
@@ -111,7 +117,23 @@ export class Past {
 
   /** From now on, the job counts as done. */
   settle(job: string): void {
-    this.#merged.add(job);
+    this.#settled.add(job);
+    this.#merged = this.#allMerged();
+  }
+
+  /** The nights whose work is on a branch of their own, and counts only when a human merged that. */
+  get onBranches(): Array<Readonly<{ night: string; branch: string }>> {
+    return this.#nights.flatMap(({ name, branch }) => (branch === null ? [] : [{ night: name, branch }]));
+  }
+
+  /** Forgets what the night merged, as if nobody had tried it. What it learnt about harmless bugs stays. */
+  throwAway(night: string): void {
+    this.#nights = this.#nights.map((old) => (old.name === night ? old.withoutWork() : old));
+    this.#merged = this.#allMerged();
+  }
+
+  #allMerged(): Set<string> {
+    return new Set([...this.#settled, ...this.#nights.flatMap(({ merged }) => merged)]);
   }
 
   /** What the newest night that knew each bug said about it, by the key the bug has in today's code. */
@@ -188,11 +210,13 @@ function readNight(path: string, name: string, repo: string, before: string): Ol
   }
 }
 
-function rememberNight(name: string, events: readonly LedgerEvent[], jobs: readonly Job[], totals: Totals): OldNight {
+function rememberNight(name: string, events: readonly LedgerEvent[], jobs: readonly Job[], totals: Totals, isThrownAway = false): OldNight {
   const eventsOf = Map.groupBy(events, ({ job }) => job);
   const clockedOut = events.some(({ kind }) => kind === 'clock-out');
-  const read = jobs.map((job) => ({ job, payload: payloadOf(job), own: eventsOf.get(job.id) ?? [] }));
-  const isMerged = ({ job, own }: (typeof read)[number]): boolean => job.outcome === 'merged' || own.some(({ kind }) => kind === 'merged');
+  const all = jobs.map((job) => ({ job, payload: payloadOf(job), own: eventsOf.get(job.id) ?? [] }));
+  const isMerged = ({ job, own }: (typeof all)[number]): boolean => job.outcome === 'merged' || own.some(({ kind }) => kind === 'merged');
+  // A pull request that was still open would go into the branch that is gone.
+  const read = isThrownAway ? all.filter((entry) => !isMerged(entry) && entry.job.outcome !== null) : all;
   const merged = read.filter(isMerged);
   const left = read
     .filter((entry) => !isMerged(entry))
@@ -208,8 +232,17 @@ function rememberNight(name: string, events: readonly LedgerEvent[], jobs: reado
   const issues = read
     .filter(({ job }) => job.outcome !== null || leftById.has(job.id))
     .flatMap(({ job, payload }) => (payload.issue === undefined ? [] : [[payload.issue.key, leftById.get(job.id)] as const]));
-  const claims = harmlessIn(events, read);
-  return { name, findings: [...claims, ...wired, ...waiting], issues: new Map(issues), left, merged: merged.map(({ job }) => job.id), totals };
+  const claims = harmlessIn(events, all);
+  return {
+    name,
+    findings: [...claims, ...wired, ...waiting],
+    issues: new Map(issues),
+    left,
+    merged: merged.map(({ job }) => job.id),
+    totals,
+    branch: merged.length === 0 ? null : (nightBranchIn(events)?.branch ?? null),
+    withoutWork: () => rememberNight(name, events, jobs, { closed: 0, fixes: 0, merged: 0 }, true),
+  };
 }
 
 function leftJob(night: string, job: Job, payload: JobPayload, own: readonly LedgerEvent[], clockedOut: boolean): LeftJob | undefined {

@@ -10,6 +10,7 @@ import { nightStrip, OUTCOME_NAMES, outcomeCounts } from './strip.ts';
 import { STYLE } from './style.ts';
 import {
   bestBreakIns,
+  branchNote,
   corrections,
   escapeLine,
   laterLookNote,
@@ -92,6 +93,7 @@ function lead(facts: NightFacts, copy: Copy, clock: Clock): Html {
   const { bugs } = facts;
   const later = laterLookNote(facts, clock);
   const story = storySoFar(facts);
+  const branch = branchNote(facts);
   const numbers: ReadonlyArray<readonly [string, Known<number>]> = [
     ['Bugs planted', { known: true, value: bugs.planted }],
     ['Missed before the night', bugs.missedBefore],
@@ -105,6 +107,7 @@ ${numbers.map(([name, value]) => html`<div><dt>${name}</dt>${bigNumber(value)}</
 `)}</dl>
 ${later === null ? null : html`<p class="later">${later}</p>
 `}${story === null ? null : html`<p class="later">${story}</p>
+`}${branch === null ? null : html`<p class="later">${branch}</p>
 `}</article>`;
 }
 
