@@ -19,7 +19,7 @@ import {
 } from './words.ts';
 
 /** Discord refuses a longer message, so each line only gives a taste. */
-const LONGEST_NOTICE = 2_000;
+const LONGEST_NOTICE = 2000;
 const MOST_DECISIONS = 3;
 const MOST_IN_A_LINE = 2;
 const MOST_CORRECTIONS = 3;

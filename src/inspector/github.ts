@@ -93,7 +93,7 @@ export const PROOF_STATUS = 'inside-job/proof';
 /** GitHub refuses a longer one. */
 const LONGEST_DESCRIPTION = 140;
 const MERGE_LOOKS = 5;
-const MERGE_LOOK_MS = 2_000;
+const MERGE_LOOK_MS = 2000;
 const COMMAND_TIMEOUT_MS = 120_000;
 const LARGEST_OUTPUT = 32 * 1024 * 1024;
 const VIEW_FIELDS = 'number,url,state,headRefOid,baseRefName,mergeCommit,comments';

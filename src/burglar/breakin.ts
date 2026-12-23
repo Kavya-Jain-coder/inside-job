@@ -116,11 +116,11 @@ export class SurveyError extends Error {
   override readonly name = 'SurveyError';
 }
 
-const SHORTEST_LIMIT_MS = 5_000;
+const SHORTEST_LIMIT_MS = 5000;
 const BASELINE_LIMIT_MS = 10 * 60_000;
 /** How many times slower the untouched tests must be before the machine is to blame. */
 const SLOWER = 2;
-const OUTPUT_TAIL = 4_000;
+const OUTPUT_TAIL = 4000;
 
 /** Tools write their caches here, so these are left out of the link to the target. */
 const MODULE_CACHES = new Set(['.cache', '.vite', '.vitest']);
@@ -501,7 +501,7 @@ async function runTests(
     const durationMs = performance.now() - started;
     // Whatever the tests left running would disturb the next break-in.
     kill();
-    await Promise.race([closed, wait(1_000, undefined, { ref: false })]);
+    await Promise.race([closed, wait(1000, undefined, { ref: false })]);
     signal?.throwIfAborted();
     for (const counter of counters) counter.end();
     const finished = code === 0 ? 'passed' : 'failed';

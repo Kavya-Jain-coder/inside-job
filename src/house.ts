@@ -50,7 +50,7 @@ type WorkbenchRecord = Readonly<{ base: string; gitDir?: string }>;
 const run = promisify(execFile);
 
 /** Longer than any git command that outlived the crew that started it needs to finish. */
-const LOCK_GRACE_MS = 5_000;
+const LOCK_GRACE_MS = 5000;
 const COMMAND_LIMITS = { timeout: 10 * 60_000, maxBuffer: 256 * 1024 * 1024 };
 const MODULES = 'node_modules';
 const INSTALLED = '.inside-job-installed';
