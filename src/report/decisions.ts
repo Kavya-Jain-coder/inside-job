@@ -208,6 +208,16 @@ export function harmlessHoles({ holes }: NightFacts): Hole[] {
   });
 }
 
+/**
+ * How many of the bugs that are still missed Tirion called harmless, tonight or before. The last look finds them again
+ * under new keys, and then as many count as were called harmless of those that look the same.
+ */
+export function missedHarmless(facts: NightFacts): number {
+  const claimed = Map.groupBy(harmlessHoles(facts), changeOf);
+  const open = Map.groupBy(facts.holes.filter((hole) => hole.open), changeOf);
+  return [...open].reduce((sum, [change, holes]) => sum + Math.min(holes.length, claimed.get(change)?.length ?? 0), 0);
+}
+
 export type HarmlessGroup = Readonly<{ file: string; name: string; holes: readonly Hole[] }>;
 
 /** In the order of the files and of the lines in them. */

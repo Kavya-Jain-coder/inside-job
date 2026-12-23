@@ -45,6 +45,11 @@ export function listSome(parts: readonly string[], most: number): string {
   return left <= 0 ? list(parts) : list([...parts.slice(0, most), `${figure(left)} more`]);
 }
 
+/** Ends the text with a full stop, unless it has an end of its own or was cut. */
+export function sentence(text: string): string {
+  return /[.!?\u2026]$/.test(text) ? text : `${text}.`;
+}
+
 export function capital(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }

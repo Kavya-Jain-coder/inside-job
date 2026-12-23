@@ -1,3 +1,4 @@
+import { endOfShift } from '../crew/pace.ts';
 import type { BreakIn, Job, Ledger, LedgerEvent } from '../ledger.ts';
 import { asData, dataOf, numberIn, textIn, textsIn } from './read.ts';
 import type { Data } from './read.ts';
@@ -86,6 +87,10 @@ export type JobFacts = Readonly<{
   reason: string | null;
   /** True when Tirion said that the issue cannot be fixed here, and changed nothing. The outcome is `needs-human`. */
   refused: boolean;
+  /** False when the crew left the job to the human without a single step. */
+  begun: boolean;
+  /** How many tries it took, as far as the ledger numbers them. */
+  tries: number;
   startedAt: string;
   /** The last sign of life when the job did not finish. */
   endedAt: string;
@@ -209,6 +214,11 @@ export type NightFacts = Readonly<{
     /** The clock-out, or the last event when there is none yet. */
     endedAt: string | null;
     clockedOut: boolean;
+    /**
+     * Set when somebody stopped the crew. `earlyMs` is how long before the planned end that was, and null when the
+     * ledger does not give that end or it had passed.
+     */
+    stopped: Readonly<{ at: string; earlyMs: number | null }> | null;
   }>;
   unattendedMs: Known<number>;
   /** Every place for a bug counts once: `planted` is always `caught` and `missedBefore` together. */
@@ -455,7 +465,17 @@ function shiftOf(events: Events): NightFacts['shift'] {
     startedAt: ofKind(events, 'clock-in')[0]?.time ?? null,
     endedAt: (clockOut ?? events.at(-1))?.time ?? null,
     clockedOut: clockOut !== undefined,
+    stopped: clockOut !== undefined && textIn(dataOf(clockOut), 'reason') === 'stopped' ? stoppedAt(events, clockOut.time) : null,
   };
+}
+
+function stoppedAt(events: Events, at: string): NightFacts['shift']['stopped'] {
+  const [clockedIn] = ofKind(events, 'clock-in');
+  const hours = numberIn(dataOf(clockedIn), 'hours') ?? undefined;
+  const until = textIn(dataOf(clockedIn), 'until') ?? undefined;
+  if (clockedIn === undefined || (hours === undefined && until === undefined)) return { at, earlyMs: null };
+  const earlyMs = endOfShift(new Date(clockedIn.time), { hours, until }) - Date.parse(at);
+  return { at, earlyMs: earlyMs > 0 ? earlyMs : null };
 }
 
 function unattended({ startedAt, endedAt }: NightFacts['shift']): Known<number> {
@@ -508,6 +528,8 @@ function jobOf(id: string, own: Events, row: Job | undefined): JobFacts {
     outcome,
     reason: textIn(dataOf(finished), 'reason') ?? row?.reason ?? null,
     refused: outcome === 'needs-human' && dataOf(finished)['refused'] === true,
+    begun: own.some(({ kind }) => kind !== 'job-started' && kind !== 'job-finished'),
+    tries: Math.max(1, ...own.map((event) => numberIn(dataOf(event), 'attempt') ?? 1)),
     startedAt,
     endedAt: (finished ?? own.at(-1))?.time ?? startedAt,
     mergedAt: outcome === 'merged' ? (mergeOf(own)?.time ?? null) : null,

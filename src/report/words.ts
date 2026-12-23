@@ -1,9 +1,9 @@
-import { decisions, functionName } from './decisions.ts';
+import { decisions, functionName, missedHarmless } from './decisions.ts';
 import type { Decision } from './decisions.ts';
 import type { EditorFacts, Template } from './desk.ts';
 import { isFix, setsOffAlarm, totalsOf } from './facts.ts';
 import type { Hole, JobFacts, LaterLook, NightBranch, NightFacts, Rest, Restart, SentBack, Totals, Wait } from './facts.ts';
-import { clip, count, dollars, duration, figure, list, listSome, pullRequestName, times } from './phrases.ts';
+import { capital, clip, count, dollars, duration, figure, list, listSome, pullRequestName, times } from './phrases.ts';
 import type { Clock } from './phrases.ts';
 
 /** The template sentences. Every number in them comes from the facts. */
@@ -78,6 +78,19 @@ function doors(missed: number, wired: number): string {
   if (missed === 1) return 'that door now has an alarm';
   if (wired === missed) return 'every one of those doors now has an alarm';
   return `${figure(wired)} of those doors now ${wired === 1 ? 'has an alarm' : 'have alarms'}`;
+}
+
+/** Why the last big number is no bad news, when every bug in it was called harmless. Null otherwise. */
+export function harmlessNote(facts: NightFacts): string | null {
+  if (!areAllHarmless(facts)) return null;
+  const left = missedHarmless(facts);
+  return left === 1 ? 'The 1 bug that is still missed was called harmless.' : `All ${figure(left)} bugs that are still missed were called harmless.`;
+}
+
+/** True when bugs are still missed, and every one of them was called harmless. */
+export function areAllHarmless(facts: NightFacts): boolean {
+  const { missedNow } = facts.bugs;
+  return missedNow.known && missedNow.value > 0 && missedNow.value === missedHarmless(facts);
 }
 
 const MOST_LOOKS = 3;
@@ -156,6 +169,7 @@ export function editorFacts(facts: NightFacts, clock: Clock): EditorFacts {
     ...(repo === null ? {} : { repository: repo }),
     ...(shift.endedAt === null ? {} : { date: clock.date(shift.endedAt) }),
     ...(unattendedMs.known ? { 'time the crew worked alone': duration(unattendedMs.value) } : {}),
+    ...stoppedFacts(shift.stopped, clock),
     ...(tests === null ? {} : { 'tests that passed when the night began': tests }),
     ...(openIssues.before === null ? {} : { 'open SonarQube issues when the night began': openIssues.before }),
     ...(openIssues.after === null ? {} : { 'open SonarQube issues when it ended': openIssues.after }),
@@ -164,6 +178,7 @@ export function editorFacts(facts: NightFacts, clock: Clock): EditorFacts {
     ...(bugs.missedBefore.known ? { 'bugs the tests missed before the night': bugs.missedBefore.value } : {}),
     ...factAbove0('missed bugs that an earlier night had already called harmless', knownHarmless),
     ...(bugs.missedNow.known ? { 'bugs the tests still miss now': bugs.missedNow.value } : {}),
+    ...factAbove0('bugs still missed that were called harmless', missedHarmless(facts)),
     ...(hadHoles || bugs.wired > 0 ? { 'missed bugs that now set off an alarm': bugs.wired } : {}),
     ...factAbove0('repairs that passed every test but were refused, because planted bugs that the tests used to catch got past them', facts.sentBack.length),
     ...(unconfirmed(facts).length === 0 ? {} : { 'merged repairs that SonarQube has not confirmed': unconfirmed(facts).length }),
@@ -172,6 +187,15 @@ export function editorFacts(facts: NightFacts, clock: Clock): EditorFacts {
     'decisions waiting for a human': decisions(facts).length,
     ...factAbove0('crashes the crew recovered from', crashes(facts).length),
     ...factAbove0('planned kills', facts.drills.length),
+  };
+}
+
+function stoppedFacts(stopped: NightFacts['shift']['stopped'], clock: Clock): EditorFacts {
+  if (stopped === null) return {};
+  const { at, earlyMs } = stopped;
+  return {
+    'when somebody stopped the crew by hand': clock.time(at),
+    ...(earlyMs === null ? {} : { 'time that was left until the planned end': duration(earlyMs) }),
   };
 }
 
@@ -207,6 +231,18 @@ function withOutcome(facts: NightFacts, outcome: JobFacts['outcome']): JobFacts[
 /** The SonarQube fixes: merged, and SonarQube no longer reports the issue. */
 export function renovations(facts: NightFacts): JobFacts[] {
   return facts.jobs.filter(isFix);
+}
+
+/** Such as `openDoor() in lib/door.js`. */
+export function siteOf(job: JobFacts): string {
+  const name = job.function === null ? capital(functionName(job)) : functionName(job);
+  return job.file === null ? name : `${name} in ${job.file}`;
+}
+
+/** What SonarQube had said about the issue, or the title of the job in a ledger that does not give it. */
+export function complaintOf({ issue, title }: JobFacts): Readonly<{ text: string; isQuote: boolean }> {
+  const message = issue?.message ?? null;
+  return message === null ? { text: title, isQuote: false } : { text: message, isQuote: true };
 }
 
 /** Merged renovations that SonarQube had not looked at again in time. */
@@ -312,6 +348,7 @@ export function crashes(facts: NightFacts): Restart[] {
 /** What went wrong, in plain words. Never empty. */
 export function corrections(facts: NightFacts, desk: Readonly<{ cut: number; editorFailed: boolean }>, clock: Clock): string[] {
   const wrong = [
+    stoppedLine(facts.shift.stopped, clock),
     ...processTroubles(facts, clock),
     ...restLines(facts.rests, clock),
     ...sentBackLines(facts),
@@ -332,6 +369,14 @@ const MOST_IN_A_SENTENCE = 5;
 /** The sentence, or nothing when there is nothing to say. */
 function said(value: number, sentence: (value: number) => string): string {
   return value === 0 ? '' : sentence(value);
+}
+
+function stoppedLine(stopped: NightFacts['shift']['stopped'], clock: Clock): string {
+  return stopped === null ? '' : `Somebody stopped the shift by hand at ${clock.time(stopped.at)}${howEarly(stopped)}.`;
+}
+
+function howEarly({ earlyMs }: Readonly<{ earlyMs: number | null }>): string {
+  return earlyMs === null ? '' : `, ${duration(earlyMs)} before the planned end`;
 }
 
 function processTroubles(facts: NightFacts, clock: Clock): string[] {
@@ -436,7 +481,7 @@ function jobTroubles(facts: NightFacts): string[] {
   const { mishaps, sessions } = facts;
   return [
     said(mishaps.breaker ?? 0, (n) => `${count(n, 'job')} in a row failed, so the crew stopped taking new work.`),
-    said(withOutcome(facts, 'needs-human').filter(({ refused }) => !refused).length, (n) => `The crew gave up on ${count(n, 'job')} and left ${n === 1 ? 'it' : 'them'} to you.`),
+    said(withOutcome(facts, 'needs-human').filter(({ refused, begun }) => begun && !refused).length, (n) => `The crew gave up on ${count(n, 'job')} and left ${n === 1 ? 'it' : 'them'} to you.`),
     said(withOutcome(facts, 'unfinished').length, (n) => `${count(n, 'job')} ${n === 1 ? 'was' : 'were'} not finished when the shift ended.`),
     said(mishaps.rejectedChanges, (n) => `${count(n, 'change')} went outside the allowed files and ${n === 1 ? 'was' : 'were'} thrown away.`),
     said(mishaps.failedProofs, (n) => `${count(n, 'proof')} failed: a test was red on the real code, or missed a planted bug.`),
@@ -540,9 +585,10 @@ export type Note = Readonly<{ name: string; value: string }>;
 export function shiftNotes(facts: NightFacts, clock: Clock): Note[] {
   const { bugs, repeated, sessions, shift } = facts;
   const end = shift.clockedOut ? 'Clocked out' : 'Last entry in the ledger';
+  const stopped = shift.stopped === null ? '' : `, stopped by hand${howEarly(shift.stopped)}`;
   return [
     { name: 'Clocked in', value: shift.startedAt === null ? 'Not recorded' : clock.time(shift.startedAt) },
-    { name: end, value: shift.endedAt === null ? 'Not recorded' : clock.time(shift.endedAt) },
+    { name: end, value: shift.endedAt === null ? 'Not recorded' : `${clock.time(shift.endedAt)}${stopped}` },
     { name: 'Restarts', value: restartNote(facts) },
     { name: 'Steps cut off and run again', value: figure(repeated.interrupted.length) },
     { name: 'Finished steps that ran twice', value: figure(repeated.finished.length) },

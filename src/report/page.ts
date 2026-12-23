@@ -4,21 +4,24 @@ import { HARMLESS_SECTION, REFUSED_SECTION, decisions, harmlessByFunction, refus
 import type { Decision, HarmlessGroup, Refusal } from './decisions.ts';
 import type { Hole, JobFacts, Known, NightFacts, PullRequest } from './facts.ts';
 import { Html, html } from './html.ts';
-import { clip, count, duration, figure, pullRequestName, webAddress } from './phrases.ts';
+import { clip, count, duration, figure, pullRequestName, sentence, webAddress } from './phrases.ts';
 import type { Clock } from './phrases.ts';
 import { nightStrip, OUTCOME_NAMES, outcomeCounts } from './strip.ts';
 import { STYLE } from './style.ts';
 import {
   bestBreakIns,
   branchNote,
+  complaintOf,
   corrections,
   escapeLine,
+  harmlessNote,
   laterLookNote,
   noFixes,
   placeOf,
   quietBlotter,
   renovations,
   shiftNotes,
+  siteOf,
   storySoFar,
   unconfirmedNote,
   waitingSince,
@@ -94,7 +97,7 @@ function masthead({ edition, shift, unattendedMs }: NightFacts, clock: Clock): H
 
 function lead(facts: NightFacts, copy: Copy, clock: Clock): Html {
   const { bugs } = facts;
-  const notes = [laterLookNote(facts, clock), storySoFar(facts), branchNote(facts)].filter((note) => note !== null);
+  const notes = [harmlessNote(facts), laterLookNote(facts, clock), storySoFar(facts), branchNote(facts)].filter((note) => note !== null);
   const underNumbers = notes.map((note) => html`<p class="later">${note}</p>
 `);
   const numbers: ReadonlyArray<readonly [string, Known<number>]> = [
@@ -304,14 +307,13 @@ ${merged.slice(0, MOST_RENOVATIONS).map(renovation)}</ul>`}
 ${moreFixes}${notConfirmed}</section>`;
 }
 
-function renovation({ title, file, issue, pullRequest }: JobFacts): Html {
-  const rule = issue?.rule ?? null;
-  const said = issue?.message ?? null;
-  // The title already holds SonarQube's sentence, unless it was too long for one or the night is an older one.
-  const message = said !== null && title.includes(said.replace(/\.$/, '')) ? null : said;
-  const where = file === null ? '' : `${file}. `;
-  const complaint = message === null ? '' : html`SonarQube had said: <q>${clip(message, LONGEST_TEXT)}</q> `;
-  return html`<li><strong>${title}.</strong> ${where}${brokenRule(rule)} ${complaint}Merged in ${linkTo(pullRequest)}.</li>
+function renovation(job: JobFacts): Html {
+  const { text, isQuote } = complaintOf(job);
+  const words = clip(text, LONGEST_TEXT);
+  const complaint = isQuote ? html`SonarQube had said: <q>${words}</q>` : html`${sentence(words)}`;
+  const tries = job.tries === 1 ? '' : ` after ${count(job.tries, 'try', 'tries')}`;
+  const confirmed = job.lastWord === 'gone' ? ' SonarQube no longer reports the issue.' : '';
+  return html`<li><strong>${siteOf(job)}.</strong> ${complaint} ${brokenRule(job.issue?.rule ?? null)} Merged in ${linkTo(job.pullRequest)}${tries}.${confirmed}</li>
 `;
 }
 

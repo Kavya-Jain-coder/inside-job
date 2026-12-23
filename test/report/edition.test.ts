@@ -21,6 +21,7 @@ import {
   openPullRequest,
   restart,
   startJob,
+  step,
   surveyFiles,
 } from './nights.ts';
 import type { MadeUpNight } from './nights.ts';
@@ -317,6 +318,7 @@ test('three refusals are one decision, with the place, the rule and the reason o
   const night = openNight(t);
   refuse(night, 3);
   startJob(night, '23:00', { id: 'other' });
+  step(night, '23:01', 'other', 'case', 'started');
   finishJob(night, '23:10', 'other', 'needs-human', 'It is hard.');
   const { html, markdown, bulletin } = await print(night);
   assert.match(section(html, 'needs-you'), /^Needs you Work on other It is hard\. .+ Decide about 3 SonarQube issues .+ or accept the issues in SonarQube\. The list is below\.$/);
@@ -555,6 +557,99 @@ test('the blotter leaves out what an earlier night called harmless, and has what
   const blotter = section((await print(night)).html, 'blotter');
   assert.match(blotter, /23:02\. lib\/door\.js, line 30, in findKey\./);
   assert.equal(blotter.match(/Suspect/g)?.length, 1);
+});
+
+const STOPPED = 'when somebody stopped the crew by hand';
+const TIME_LEFT = 'time that was left until the planned end';
+
+test('a shift that somebody stopped says so, with the time that was left when the ledger gives its end', async (t) => {
+  async function stopped(hours: number | null, reason = 'stopped') {
+    const night = openNight(t);
+    clockIn(night, '22:00', { hours, until: null });
+    night.at('23:30', 'crew', 'clocked out', { kind: 'clock-out', reason });
+    const { html, bulletin, told } = await printAndTell(night);
+    return { corrections: section(html, 'corrections'), notes: section(html, 'notes'), bulletin, told };
+  }
+  const early = await stopped(4);
+  assert.match(early.corrections, /Somebody stopped the shift by hand at 23:30, 2 h 30 min before the planned end\./);
+  assert.match(early.notes, /Clocked out23:30, stopped by hand, 2 h 30 min before the planned end/);
+  assert.match(early.bulletin, /In corrections: Somebody stopped the shift by hand/);
+  assert.deepEqual([early.told[STOPPED], early.told[TIME_LEFT]], ['23:30', '2 h 30 min']);
+
+  // Without a planned end, and after it, only the time is known.
+  for (const hours of [null, 1]) {
+    const { corrections, notes, told } = await stopped(hours);
+    assert.match(corrections, /by hand at 23:30\./);
+    assert.match(notes, /Clocked out23:30, stopped by hand Restarts/);
+    assert.deepEqual([told[STOPPED], TIME_LEFT in told], ['23:30', false]);
+  }
+  const usual = await stopped(4, 'time');
+  assert.doesNotMatch(usual.corrections + usual.notes, /by hand/);
+  assert.ok(!(STOPPED in usual.told));
+});
+
+test('a job that the crew never began is not one it gave up on, and still needs a human', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  startJob(night, '22:10', { id: 'complex', jobKind: 'renovate' });
+  finishJob(night, '22:10', 'complex', 'needs-human', 'Above 60 the crew only adds tests.');
+  const { html } = await print(night);
+  assert.match(section(html, 'corrections'), /Nothing went wrong/);
+  assert.match(section(html, 'needs-you'), /Work on complex Above 60/);
+});
+
+test('the bugs still missed have their reason when every one was called harmless, also under new keys', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], [{ key: 'a' }, { key: 'b', original: '&&', replacement: '||' }]);
+  calledBefore(night, '22:03', ['a']);
+  const some = await print(night);
+  assert.doesNotMatch(some.html + some.bulletin, /still missed were|all of them called harmless/);
+
+  startJob(night, '22:10', { id: 'j', holes: ['b'] });
+  night.at('22:11', 'locksmith', 'harmless', { kind: 'harmless', job: 'j', key: 'b', reason: 'Same on both sides.' });
+  surveyFiles(night, ['23:01', '23:02'], ['lib/door.js'], [{ key: 'a2', line: 14 }, { key: 'b2', line: 15, original: '&&', replacement: '||' }]);
+  const { html, markdown, bulletin } = await print(night);
+  for (const text of [html, markdown]) assert.match(text, /All 2 bugs that are still missed were called harmless\./);
+  assert.match(bulletin, /and miss 2 now, all of them called harmless\./);
+
+  surveyFiles(night, ['23:11', '23:12'], ['lib/door.js'], [{ key: 'a3' }, { key: 'twin', line: 20 }]);
+  assert.doesNotMatch((await print(night)).html, /still missed were/, 'only 1 of the 2 was called harmless');
+});
+
+test('a renovation says each thing once: the place, the complaint, the rule, the pull request and what came of it', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00', { confirmsFixes: true });
+  const message = 'Refactor this function to reduce its Cognitive Complexity from 33 to the 15 allowed.';
+  const title = 'Fix openDoor(): Refactor this function to reduce its Cognitive Complexity from 33 to…';
+  startJob(night, '22:10', { id: 'r', jobKind: 'renovate', title, issue: { key: 'i', rule: 'javascript:S3776', message } });
+  night.at('22:12', 'renovator', 'Tirion: done', { kind: 'tirion', job: 'r', session: 's', result: 'done', costUsd: 1, attempt: 2 });
+  mergeJob(night, '22:20', 'r', 7, []);
+  night.at('22:21', 'inspector', 'asked', { kind: 'last-word', renovation: 'r', number: 7, gone: true });
+  const { html, markdown } = await print(night);
+  assert.equal(
+    section(html, 'renovations'),
+    `Renovations openDoor() in lib/door.js. SonarQube had said: ${message} Rule javascript:S3776. Merged in pull request #7 after 2 tries. SonarQube no longer reports the issue.`,
+  );
+  assert.match(markdown, /\*\*Renovations:\*\* openDoor\(\) in lib\/door\.js, javascript:S3776 \(pull request #7\)\.\n/);
+  assert.doesNotMatch(html + markdown, /…\./);
+
+  const older = openNight(t);
+  clockIn(older, '22:00');
+  startJob(older, '22:10', { id: 'r', jobKind: 'renovate', title, function: null });
+  mergeJob(older, '22:20', 'r', 7, []);
+  const news = section((await print(older)).html, 'renovations');
+  assert.match(news, /^Renovations The code outside any function in lib\/door\.js\. Fix openDoor\(\): .+ from 33 to… The ledger does not name the rule\. Merged in pull request #7\.$/);
+});
+
+test('the notice stays under its limit when the corrections are long, too', async (t) => {
+  const night = nightOfRepairs(t);
+  for (const [index, letter] of ['q', 'w', 'e'].entries()) {
+    sendBack(night, 30 + index * 5, letter.repeat(150));
+    finishJob(night, `22:${32 + index * 5}`, letter.repeat(150), 'needs-human', 'Too hard. '.repeat(30));
+  }
+  const { markdown } = await print(night);
+  assert.ok(markdown.length <= 2000, `${markdown.length} characters`);
 });
 
 /** A made-up night for a human, with three jobs on its branch. */
