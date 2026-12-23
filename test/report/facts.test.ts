@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { nightFacts } from '../../src/report/facts.ts';
+import { nightFacts, totalsOf } from '../../src/report/facts.ts';
 import { temporaryDirectory } from '../helpers.ts';
 import {
   clockIn,
@@ -75,6 +75,25 @@ test('the facts of a known night', (t) => {
     plansWithoutModel: 0,
     breaker: null,
   });
+});
+
+test('only a renovation that SonarQube confirmed is a fix, and in an older ledger every merged one', (t) => {
+  const words = [['a', true], ['b', false], ['c', null], ['d', undefined]] as const;
+  const night = (confirmsFixes: boolean) => {
+    const made = openNight(t);
+    clockIn(made, '22:00', confirmsFixes ? { confirmsFixes } : {});
+    words.forEach(([id, gone], index) => {
+      startJob(made, `22:${index + 1}0`, { id, jobKind: 'renovate' });
+      mergeJob(made, `22:${index + 1}5`, id, index + 1, []);
+      if (confirmsFixes && gone !== undefined) made.at(`22:${index + 1}6`, 'inspector', 'asked', { kind: 'last-word', renovation: id, number: index + 1, gone });
+    });
+    return nightFacts(made.ledger);
+  };
+  const facts = night(true);
+  assert.deepEqual(facts.jobs.map(({ lastWord }) => lastWord), ['gone', 'open', 'unknown', 'unknown']);
+  assert.deepEqual(totalsOf(facts), { closed: 0, fixes: 1, merged: 4 });
+  assert.deepEqual(night(false).jobs.map(({ lastWord }) => lastWord), [null, null, null, null]);
+  assert.equal(totalsOf(night(false)).fixes, 4);
 });
 
 test('a job is called harmless only when somebody called its bugs so', (t) => {
