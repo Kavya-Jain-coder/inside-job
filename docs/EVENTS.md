@@ -27,7 +27,8 @@ The contract between the crew, which writes events, and the report and the audit
 | `step-finished` | the step's role | `step`, `number`, `of`, `ms` |
 | `handoff` | the sender | `from`, `to`, `note`, `delivery` (the Omega mailbox delivery) |
 | `tirion` | locksmith or renovator | `session`, `result`, `ms`, `costUsd` or null (the running total of the session), `attempt` |
-| `hung` | locksmith or renovator | `attempt`: the crew ended a Tirion that had done nothing but wait for minutes. In an older ledger this is a `note` that begins with "Tirion hung" |
+| `hung` | locksmith or renovator | `attempt`: Tirion had waited for one command for minutes, five or more, so the crew ended it. The same session goes on, or the try counts as stopped short when it was the second time. Often the command was only slow. An older ledger says "Tirion hung", and the oldest have it as a `note` that begins so |
+| `noticed` | locksmith or renovator | `what`, `file`, `function`, `code`: Tirion says that something is wrong in the project's own code that is not part of the job, where, and the shortest code that shows it. All but `what` can be null. Nobody has confirmed it. Logged once for each job and remark. It can be a security hole, so the message gives no detail, and the crew never puts it in a pull request, a comment or a commit |
 | `rejected` | crew | `why`, `paths`: a change outside the allowed paths, thrown away |
 | `proof` | burglar | `green`, `caught` (keys), `stillOpen` (keys), `caughtBy` (for each caught key, the name of the test, when Tirion gave it), `attempt`. The keys are always those of the survey, also when the bug was found again in a changed file |
 | `harmless` | locksmith | `key`, `reason`: Tirion says this bug changes nothing, and a human should confirm. `opinion: 2` when it says so again after the task to prove the first reason wrong |

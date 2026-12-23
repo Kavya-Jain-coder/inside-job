@@ -1,11 +1,13 @@
 import { changeOf, setsOffAlarm } from './facts.ts';
-import type { BranchVerdict, Hole, JobFacts, NightFacts, Waiting } from './facts.ts';
+import type { BranchVerdict, Hole, JobFacts, NightFacts, Noticed, Waiting } from './facts.ts';
 import { alarmsAndRepairs, capital, clip, count, figure, pullRequestName, webAddress } from './phrases.ts';
 
 /** Something only a human can settle. */
 export type Decision = Readonly<{
   title: string;
   why: string;
+  /** Code that shows what `why` says, from the model that says it. */
+  code?: string;
   /** What the crew cannot do before this is settled. */
   holdsUp: string | null;
   /** The pull request, when there is one. */
@@ -22,12 +24,14 @@ export const REFUSED_SECTION = 'refused';
 
 const LONGEST_TITLE = 110;
 const LONGEST_REASON = 170;
+const LONGEST_REMARK = 240;
+const LONGEST_EVIDENCE = 160;
 const SHORT_COMMIT = 9;
 
 /**
- * Everything the crew left for a human. The pull request of the whole night
- * comes first. Then comes a job that holds up other work, then the other open pull requests, then the rest. What was already
- * waiting before this night comes last.
+ * Everything the crew left for a human. What Tirion says is wrong in the project's own code comes first, and then the
+ * pull request of the whole night. Then comes a job that holds up other work, then the other open pull requests, then
+ * the rest. What was already waiting before this night comes last.
  */
 export function decisions(facts: NightFacts): Decision[] {
   const waiting = facts.jobs
@@ -36,12 +40,31 @@ export function decisions(facts: NightFacts): Decision[] {
     .map((job) => ({ job, holdsUp: holdsUpRenovations(job, facts.holes) }))
     .toSorted((a, b) => urgency(b) - urgency(a));
   return [
+    ...facts.noticed.map(noticedDecision),
     ...branchDecision(facts),
     ...waiting.map(({ job, holdsUp }) => jobDecision(job, holdsUp)),
     ...harmlessDecision(facts),
     ...refusedDecision(facts),
     ...facts.waiting.filter(({ refused }) => !refused).map((left) => oldDecision(left, holdsUpRenovations(left, facts.holes))),
   ];
+}
+
+/** This paper is the first to tell a human, because everything on GitHub can be public. */
+function noticedDecision({ file, function: name, what, code, jobs, more }: Noticed): Decision {
+  const inFunction = name === null ? '' : `${name}() in `;
+  const place = `${inFunction}${file ?? 'a file that Tirion did not name'}`;
+  const met = jobs === 1 ? '' : ` ${count(jobs, 'job')} met it.`;
+  const others = more === 0 ? '' : ` The night's log has ${count(more, 'more remark')} about this place.`;
+  return {
+    title: clip(`Check the project's own code: ${place}`, LONGEST_TITLE),
+    why: `Tirion says: “${clip(what, LONGEST_REMARK)}” Nobody has confirmed it.${met}${others}`,
+    ...(code === null ? {} : { code: clip(code, LONGEST_EVIDENCE) }),
+    holdsUp: null,
+    url: null,
+    link: "It is nowhere else than in this night's own files, not in any pull request, comment or commit of the crew, so look before you publish them",
+    section: null,
+    since: null,
+  };
 }
 
 /** The one pull request that brings the night into the default branch. */
@@ -198,14 +221,30 @@ function knownBefore(old: number, claimed: number): string {
 /**
  * The bugs without an alarm that Tirion called harmless. The same bug can be
  * called harmless again after a later survey found it under a new key, so of
- * bugs that look the same only as many are kept as one survey found.
+ * bugs that look the same only as many are kept as one survey found. The jobs
+ * of the last look are only about bugs that no job of this night had dealt
+ * with, so what they call harmless comes on top.
  */
 export function harmlessHoles({ holes }: NightFacts): Hole[] {
-  const claimed = holes.filter((hole) => hole.alarm === null && hole.harmless !== null);
-  return [...Map.groupBy(claimed, changeOf).values()].flatMap((group) => {
-    const perLook = [...Map.groupBy(group, (hole) => hole.look).values()].map((sameLook) => sameLook.length);
-    return group.slice(-Math.max(...perLook));
+  return [...Map.groupBy(holes, changeOf).values()].flatMap((alike) => {
+    const claimed = alike.filter((hole) => hole.alarm === null && hole.harmless !== null);
+    const leftovers = claimed.filter(({ isLeftover }) => isLeftover);
+    const others = claimed.filter(({ isLeftover }) => !isLeftover);
+    const perLook = [...Map.groupBy(others, (hole) => hole.look).values()].map((sameLook) => sameLook.length);
+    const kept = others.slice(others.length - Math.max(0, ...perLook));
+    const askedAgain = new Set(claimsAskedAgain(kept, leftovers.length, alike));
+    return [...kept.filter((hole) => !askedAgain.has(hole)), ...leftovers];
   });
+}
+
+/**
+ * The claims of earlier nights that a job of the last look has made anew, because the function had changed. The last
+ * look gives its jobs every bug that is not settled, so a claim without a settled bug to belong to was asked again.
+ */
+function claimsAskedAgain(kept: readonly Hole[], claimedLast: number, alike: readonly Hole[]): Hole[] {
+  const settled = alike.filter(({ open, isLeftover }) => open && !isLeftover).length;
+  const old = kept.filter(({ harmlessSince }) => harmlessSince !== null);
+  return old.slice(0, Math.max(0, Math.min(claimedLast, kept.length - settled)));
 }
 
 /**

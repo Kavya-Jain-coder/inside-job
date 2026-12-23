@@ -439,7 +439,7 @@ test('the paper counts the fixes that SonarQube confirmed, and says what became 
   assert.match(section(html, 'weather'), /1 SonarQube fix merged\./);
   assert.match(section(html, 'corrections'), /1 merged repair was not enough: SonarQube still reported the issue after pull request #2\./);
   assert.match(bulletin, /3 pull requests merged, with 1 SonarQube fix among them\./);
-  assert.match(section(html, 'notes'), /Tirion hungonce, ended by the crew/);
+  assert.match(section(html, 'notes'), /Waited too long for one commandonce, ended by the crew/);
   assert.deepEqual(
     ['SonarQube fixes merged', 'merged repairs that SonarQube has not confirmed', 'merged repairs that did not solve their SonarQube issue'].map((name) => told[name]),
     [1, 1, 1],
@@ -635,6 +635,86 @@ test('the bugs still missed have their reason when every one was called harmless
   assert.doesNotMatch((await print(night)).html, /still missed were/, 'only 1 of the 2 was called harmless');
 });
 
+/** Four places in one function where the same bug can be planted. */
+const TWINS = [12, 20, 30, 40].map((line) => ({ key: `twin-${line}`, line, original: '0', replacement: '1' }));
+
+/** A made-up job that calls all its bugs harmless. */
+function callHarmless(night: MadeUpNight, time: string, id: string, holes: readonly string[]): void {
+  startJob(night, time, { id, holes });
+  for (const key of holes) night.at(time, 'locksmith', 'harmless', { kind: 'harmless', job: id, key, reason: 'Never read.' });
+  finishJob(night, time, id, 'harmless');
+}
+
+/** The last look at the door. It misses `missed`, of which only `planted` are new to the ledger, and makes the job `last`. */
+function takeLastLook(night: MadeUpNight, missed: typeof TWINS, planted: typeof TWINS): void {
+  const about = { files: ['lib/door.js'], last: true };
+  const alreadyKnown = missed.length - planted.length;
+  const breakInsBefore = night.ledger.breakIns().length;
+  night.at('23:01', 'burglar', 'casing', { kind: 'survey-started', ...about, waysIn: missed.length, alreadyKnown, breakInsBefore });
+  for (const bug of planted) night.plant('23:02', bug);
+  const counts = { planted: missed.length, caught: 0, gotAway: missed.length, timedOut: 0, ms: 1 };
+  night.at('23:03', 'burglar', 'surveyed', { kind: 'survey-finished', ...about, ...counts, missed: missed.map(({ key }) => key) });
+  night.at('23:04', 'scout', 'looked', { kind: 'last-look', jobs: ['last'] });
+}
+
+/** Every part of the paper that counts the harmless bugs has to give these numbers. */
+async function assertHarmless(night: MadeUpNight, called: number, missed: number): Promise<void> {
+  const { html, markdown, bulletin, told } = await printAndTell(night);
+  const decision = `Check ${called} bugs that Tirion calls harmless`;
+  for (const text of [section(html, 'needs-you'), markdown]) assert.ok(text.includes(decision), text);
+  assert.ok(html.includes(`<summary>${called} bugs in 1 function</summary>`));
+  assert.equal(section(html, 'harmless').match(/Never read\./g)?.length, called);
+  assert.equal(told['bugs still missed that were called harmless'], called);
+  assert.equal(told['bugs the tests still miss now'], missed);
+  const note = `All ${missed} bugs that are still missed were called harmless.`;
+  for (const text of [html, markdown]) assert.equal(text.includes(note), called === missed, text);
+  assert.equal(bulletin.includes(`and miss ${missed} now, all of them called harmless.`), called === missed, bulletin);
+}
+
+test('a bug that only a job of the last look called harmless counts beside its twins, with and without new keys', async (t) => {
+  const again = TWINS.map((bug) => ({ ...bug, key: `${bug.key}-again` }));
+  for (const [found, planted] of [[again, again], [TWINS, []]] as const) {
+    const night = openNight(t);
+    clockIn(night, '22:00');
+    surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], TWINS);
+    callHarmless(night, '22:10', 'first', TWINS.slice(0, 3).map(({ key }) => key));
+    takeLastLook(night, [...found], [...planted]);
+    await assertHarmless(night, 3, 4);
+    callHarmless(night, '23:10', 'last', found.slice(3).map(({ key }) => key));
+    await assertHarmless(night, 4, 4);
+  }
+});
+
+test('a bug that an earlier night called harmless counts once, whether or not a job of the last look asks again', async (t) => {
+  const again = TWINS.map((bug) => ({ ...bug, key: `${bug.key}-again` }));
+  // In a function that has changed, the last look asks about all four. Otherwise it leaves out the two that are known.
+  for (const asked of [again, again.slice(2)]) {
+    const night = openNight(t);
+    clockIn(night, '22:00');
+    surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], TWINS);
+    calledBefore(night, '22:03', ['twin-12', 'twin-20']);
+    takeLastLook(night, again, again);
+    await assertHarmless(night, 2, 4);
+    callHarmless(night, '23:10', 'last', asked.map(({ key }) => key));
+    await assertHarmless(night, 4, 4);
+  }
+});
+
+test('a bug called harmless twice under two keys counts once, also beside one from a job of the last look', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], TWINS);
+  callHarmless(night, '22:10', 'first', TWINS.slice(0, 3).map(({ key }) => key));
+  const second = TWINS.map((bug) => ({ ...bug, key: `${bug.key}-second` }));
+  surveyFiles(night, ['22:21', '22:22'], ['lib/door.js'], second);
+  callHarmless(night, '22:30', 'second', second.slice(0, 2).map(({ key }) => key));
+  await assertHarmless(night, 3, 4);
+  const third = TWINS.map((bug) => ({ ...bug, key: `${bug.key}-third` }));
+  takeLastLook(night, third, third);
+  callHarmless(night, '23:10', 'last', third.slice(3).map(({ key }) => key));
+  await assertHarmless(night, 4, 4);
+});
+
 test('a renovation says each thing once: the place, the complaint, the rule, the pull request and what came of it', async (t) => {
   const night = openNight(t);
   clockIn(night, '22:00', { confirmsFixes: true });
@@ -704,6 +784,39 @@ test('a night for a human begins "Needs you" with its one pull request, and says
   assert.match(section(html, 'renovations'), /None confirmed\./);
   assert.match(section(html, 'weather'), /No SonarQube fix is confirmed yet\..*9 open issues on the default branch, which does not have the night&#39;s work yet\./);
   assert.match(bulletin, /3 pull requests merged, with 0 SonarQube fixes among them\./);
+});
+
+const NOTICED = "places in the project's own code where Tirion says something is wrong, which nobody has confirmed";
+
+test('what Tirion noticed comes before every other decision, and only its number leaves the list', async (t) => {
+  const night = nightForHuman(t, {});
+  const remark = { file: 'lib/door.js', function: 'openDoor', what: 'It never returns for a negative zebra.', code: 'openDoor(`-1`)' };
+  for (const job of ['a', 'b']) night.at('22:50', 'locksmith', 'noticed', { kind: 'noticed', job, ...remark });
+  const { html, markdown, bulletin, told } = await printAndTell(night);
+  const needs = section(html, 'needs-you').replaceAll('&#39;', "'");
+  assert.match(needs, /^Needs you Check the project's own code: openDoor\(\) in lib\/door\.js Tirion says: “It never returns for a negative zebra\.” Nobody has confirmed it\. 2 jobs met it\. To see it: openDoor\(`-1`\)\. It is nowhere else .+ Merge pull request 45/);
+  assert.ok(html.includes('<code>openDoor(`-1`)</code>'));
+  const lines = markdown.split('\n');
+  const first = lines[lines.findIndex((line) => line.includes('**Needs you:**')) + 1] ?? '';
+  assert.match(first, /negative zebra.+Nobody has confirmed it\. 2 jobs met it\. To see it: `` openDoor\(`-1`\) ``\. It is nowhere else/);
+  assert.match(bulletin, /^Tirion says it met 1 problem in the project's own code; nobody has confirmed it\.$/m);
+  assert.doesNotMatch(bulletin + JSON.stringify(told), /zebra|openDoor|door\.js/);
+  assert.equal(told[NOTICED], 1);
+  assert.ok(!(NOTICED in (await printAndTell(nightForHuman(t, {}))).told));
+});
+
+test('a hostile remark is escaped and shortened, notifies nobody, and leaves the notice under its limit', async (t) => {
+  const night = nightForHuman(t, {});
+  const evil = '</code><img src=x onerror="alert(1)"> @everyone <!channel> ``` *_`|'.repeat(50);
+  for (const job of ['a', 'b', 'c', 'r']) {
+    night.at('22:50', 'locksmith', 'noticed', { kind: 'noticed', job, what: evil, file: `${job}${evil}`, function: evil, code: evil });
+  }
+  const { html, markdown } = await print(night);
+  assert.doesNotMatch(html, /<img/);
+  assert.doesNotMatch(markdown, /<img|<\/|<!|@everyone/);
+  assert.ok(section(html, 'needs-you').length < 6000);
+  assert.ok(markdown.length <= 2000, `${markdown.length} characters`);
+  assert.ok(markdown.trimEnd().split('\n').length < 15);
 });
 
 test('a pull request of the night that did not pass, or got no answer, is one to look at, with the reason', async (t) => {

@@ -26,6 +26,8 @@ type Reply = Readonly<{
   hang?: boolean;
   /** On this many launches, tick for ever after a finished command, while a helper holds the output open. */
   stuckLaunches?: number;
+  /** What such a launch leaves in the result file. */
+  stuckReport?: unknown;
   /** Run a command for this long before the answer, with nothing but ticks. */
   commandMs?: number;
   /** Say something every moment until the test has heard enough, and only then answer. */
@@ -87,6 +89,7 @@ if (refused) {
 } else if (reply.hang) {
   setInterval(() => {}, 1000);
 } else if (launches <= (reply.stuckLaunches ?? 0)) {
+  if (reply.stuckReport !== undefined) fs.writeFileSync(args[args.indexOf('--result-file') + 1], JSON.stringify(reply.stuckReport));
   say('stream_header', { schema_version: 1 });
   // A process group of its own and deaf to SIGTERM, so ending Tirion's group does not reach it.
   const code = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
@@ -316,6 +319,7 @@ test('a finished run returns the answer, the session and the cost', async (t) =>
     answer: 'fake-tirion: wired one alarm',
     verdicts: [],
     refusal: undefined,
+    noticed: [],
     reason: undefined,
   });
 });
@@ -413,6 +417,44 @@ test('a refusal is the text under `cannot` in the last JSON block of a Renovator
   }
 });
 
+const REMARK = { what: 'It never returns for an open bracket.', file: 'lib/parse.js', function: 'parse', code: "parse('[')" };
+const noticed = (value: unknown): string => `\`\`\`noticed\n${typeof value === 'string' ? value : JSON.stringify(value, null, 2)}\n\`\`\``;
+
+test('what Tirion noticed is read for both roles, also from a run that did not finish, and the last JSON block stays the same', async (t) => {
+  const { work, setReply } = hire(t, {});
+  const verdict = { bug: 1, test: 'a test', harmless: null };
+  for (const exitCode of [0, 1, 75, 130]) {
+    setReply({ exitCode, report: { final_text: `fake-tirion:\n${noticed([REMARK])}\n${block([verdict])}` } });
+    const result = await work();
+    assert.deepEqual([result.noticed, result.verdicts], [[REMARK], [verdict]], `exit code ${exitCode}`);
+  }
+  setReply({ report: { final_text: `${noticed([REMARK])}\n${block({ cannot: 'It needs at().' })}` } });
+  const { noticed: remarks, refusal } = await work({ role: 'renovator' });
+  assert.deepEqual([remarks, refusal], [[REMARK], 'It needs at().']);
+});
+
+test('a noticed block that cannot be read does no harm, and a place always reads the same', async (t) => {
+  const { work, setReply } = hire(t, {});
+  const verdict = { bug: 1, test: 'a test', harmless: null };
+  for (const broken of ['[{"what": "It', 'null', REMARK, [null, 1, {}, { what: ' ' }, { what: 5 }]]) {
+    setReply({ report: { final_text: `${noticed(broken)}\n${block([verdict])}` } });
+    const { outcome, verdicts, noticed: remarks } = await work();
+    assert.deepEqual({ outcome, verdicts, remarks }, { outcome: 'done', verdicts: [verdict], remarks: [] });
+  }
+  setReply({ report: { final_text: noticed([{ ...REMARK, file: './lib/parse.js', function: 'parse()' }, { what: 'No more is known.', file: 7 }]) } });
+  assert.deepEqual((await work()).noticed, [REMARK, { what: 'No more is known.', file: null, function: null, code: null }]);
+});
+
+test('both roles are asked to report what they notice, and to write it nowhere else', () => {
+  const evidence = { function: 'parse', source: HOLE.source, node: '>=12' };
+  for (const task of [locksmithTask([HOLE], PLACE), renovatorTask(ISSUE, evidence)]) {
+    const { instructions } = split(task);
+    assert.match(instructions, /Do not fix it, and do not write about it in any file/);
+    assert.match(instructions, /only when you have seen it happen by running it/);
+    assert.ok(instructions.indexOf('```noticed\n') < instructions.lastIndexOf('```json\n'));
+  }
+});
+
 test('a doubtful entry never makes a bug harmless', async (t) => {
   const reason = 'It changes nothing.';
   const { work } = hire(t, {
@@ -453,7 +495,8 @@ test('a session that a killed crew left running is waited for', async (t) => {
 
 test('a Tirion that only ticks is ended with its helpers, and the same session goes on', LIMIT, async (t) => {
   const report = { final_text: 'fake-tirion: went on' };
-  const { nightDir, work, seen, notes, helpers } = hire(t, { stuckLaunches: 1, report }, { silenceMs: SILENCE_MS });
+  const stuckReport = { final_text: noticed([REMARK]) };
+  const { nightDir, work, seen, notes, helpers } = hire(t, { stuckLaunches: 1, stuckReport, report }, { silenceMs: SILENCE_MS });
   const tirion = mockSilence(t);
   const working = work();
   // The ticks in between must not start the limit again.
@@ -461,23 +504,26 @@ test('a Tirion that only ticks is ended with its helpers, and the same session g
     await tirion.more('tool_progress');
     tirion.pass(SILENCE_MS / 2);
   }
-  const { outcome, answer, reason, durationMs } = await working;
+  const { outcome, answer, reason, durationMs, noticed: remarks } = await working;
+  assert.deepEqual(remarks, [REMARK], 'what the first run noticed is kept');
   assert.deepEqual({ outcome, answer, reason }, { outcome: 'done', answer: 'fake-tirion: went on', reason: undefined });
   const runs = await new FileSubagentSessionStore(join(nightDir, 'coder', 'sessions.json')).list();
   const durations = runs.map(({ result }) => result?.durationMs ?? 0);
   assert.equal(durations.length, 2);
-  assert.equal(durationMs, durations.reduce((sum, ms) => sum + ms, 0), 'the run that hung counts too');
+  assert.equal(durationMs, durations.reduce((sum, ms) => sum + ms, 0), 'the run that was ended counts too');
   const { launches, args, stdin } = seen();
   assert.equal(launches, 2);
   assert.equal(args[args.indexOf('--session-id') + 1], 'job-1-locksmith');
-  assert.match(stdin, /^Your last command hung\.[\s\S]*go on with the task[\s\S]*\nAdd a test\.\n$/);
+  assert.match(stdin, /^Your last command did not end in time\.[\s\S]*go on with the task[\s\S]*\nAdd a test\.\n$/);
+  assert.match(stdin, /give every command a time limit of its own/);
+  assert.match(stdin, /the project's own code that never returned[\s\S]*`noticed` block/);
   assert.equal(helpers().length, 1);
   assert.deepEqual(helpers().filter(isRunning), []);
   assert.equal(notes.length, 1);
-  assert.match(notes[0] ?? '', /Tirion hung: nothing but waiting for 4 seconds/);
+  assert.equal(notes[0], 'Tirion waited 4 seconds for one command, so the crew ended it. The same session goes on with the task');
 });
 
-test('a Tirion that hangs twice on one try is stopped short', LIMIT, async (t) => {
+test('a Tirion that waits too long for a command twice on one try is stopped short', LIMIT, async (t) => {
   const { work, seen, notes, helpers } = hire(t, { stuckLaunches: 9 }, { silenceMs: SILENCE_MS });
   const tirion = mockSilence(t);
   const working = work();
@@ -487,11 +533,11 @@ test('a Tirion that hangs twice on one try is stopped short', LIMIT, async (t) =
   }
   const { outcome, reason } = await working;
   assert.equal(outcome, 'stopped-short');
-  assert.match(reason ?? '', /hung twice/);
+  assert.equal(reason, 'Twice on this try, Tirion waited 4 seconds for one command, and the crew ended it.');
   assert.equal(seen().launches, 2);
   assert.deepEqual(helpers().filter(isRunning), []);
   assert.equal(notes.length, 2);
-  assert.match(notes[1] ?? '', /hung again on the same try/);
+  assert.match(notes[1] ?? '', /^Tirion waited 4 seconds for one command again on the same try, .+ counts as stopped short$/);
 });
 
 test('a slow command may take three times as long as the last full check', LIMIT, async (t) => {

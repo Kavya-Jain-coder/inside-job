@@ -92,6 +92,26 @@ test('what the coder notes is in the log, and the next try knows how long the fu
   assert.deepEqual(hangs.map(({ message, data }) => [message, data]).slice(0, 1), [['a hang from the test', { attempt: 1 }]]);
 });
 
+test('what Tirion noticed is logged once for each remark, and is nowhere on GitHub', async (t) => {
+  const { town, tools, of, run } = await openJob(t, wire(SMALL_HOLES), { locksmith: ['lazy', 'quota', 'good'] });
+  const work = tools.coder.work.bind(tools.coder);
+  const remark = { what: 'zebra: it never returns.', file: RULES, function: 'clamp', code: 'zebra(clamp)' };
+  const other = { ...remark, what: 'zebra: it is wrong for NaN.' };
+  t.mock.method(tools.coder, 'work', async (order: WorkOrder) => ({ ...(await work(order)), noticed: [remark, other] }));
+  assert.equal((await run())?.outcome, 'merged');
+  assert.equal(of('tirion').length, 3);
+  assert.deepEqual(of('noticed'), [remark, other]);
+  const events = tools.ledger.events().filter(({ kind }) => kind === 'noticed');
+  assert.deepEqual(events.map(({ role, job }) => [role, job]), [['locksmith', 'job-1'], ['locksmith', 'job-1']]);
+  const messages = tools.ledger.events().map(({ message }) => message);
+  const commits = git(town.remote, 'log', '--all', '--patch', '--format=%B');
+  assert.doesNotMatch(JSON.stringify([town.github(), messages]) + commits, /zebra/);
+
+  // The same remark from another job is one more event.
+  await runJob(addJob(tools.ledger, wire(CLAMP_HOLES, 'clamp'), 'job-2'), tools);
+  assert.equal(of('noticed').length, 4);
+});
+
 const finishedSteps = (events: readonly LedgerEvent[]): unknown[] =>
   events.filter((event) => event.kind === 'step-finished').map((event) => (event.data as { step: string }).step);
 

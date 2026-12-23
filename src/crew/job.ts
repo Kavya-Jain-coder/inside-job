@@ -26,7 +26,7 @@ import type { Confirmation, FunctionPlace, WayIn } from '../burglar/breakin.ts';
 import { findAgain, functionsIn } from '../burglar/mutate.ts';
 import { sayChange } from '../burglar/words.ts';
 import { locksmithTask, renovatorTask } from '../coder.ts';
-import type { BugVerdict, Coder, Hole, SonarIssue, WorkerResult, WorkerRole } from '../coder.ts';
+import type { BugVerdict, Coder, Hole, Remark, SonarIssue, WorkerResult, WorkerRole } from '../coder.ts';
 import {
   alarmFile,
   alarmThatFailed,
@@ -45,7 +45,7 @@ import { SonarError } from '../inspector/sonar.ts';
 import type { CommitGate, SonarClient } from '../inspector/sonar.ts';
 import type { Job, Ledger, LedgerEvent } from '../ledger.ts';
 import type { Log, Role } from '../log.ts';
-import { inSlug, withoutEnding } from '../text.ts';
+import { codeSpan, inSlug, withoutEnding } from '../text.ts';
 import type { Failure, Thinkers } from './agents.ts';
 import { lineNow, reportedIssues } from './issues.ts';
 
@@ -651,10 +651,20 @@ class JobRun {
       costUsd: sessionCostUsd ?? null,
       attempt,
     });
+    this.#logNoticed(result.noticed);
     if (cutOff.aborted) throw new ShiftOver();
     if (outcome === 'out-of-quota') throw new OutOfReach('quota', reason ?? 'Tirion is out of quota.');
     if (outcome === 'connection-lost') throw new OutOfReach('connection', reason ?? 'Tirion lost its connection.');
     return result;
+  }
+
+  /** Only the data of the event holds the remark. It can be a security hole, so nothing else of the job may quote it. */
+  #logNoticed(remarks: readonly Remark[]): void {
+    for (const remark of remarks) {
+      const { what, file, function: name } = remark;
+      if (this.#hasLogged('noticed', (data) => data['what'] === what && data['file'] === file && data['function'] === name)) continue;
+      this.#log(this.#worker, "noticed a problem in the project's own code that is not part of the job. The paper says what", 'noticed', remark);
+    }
   }
 
   async #task(bench: Workbench): Promise<string> {
@@ -1218,13 +1228,9 @@ function changeInCode(bug: WayIn): string {
   return `${place} ${sayChange(bug, (code) => inCode(shortCode(code)))}`;
 }
 
-/** A code span for a table: a bar would end the cell, and the fence must be longer than any run of backticks inside. */
+/** A code span for a table, where a bar would end the cell. */
 export function inCode(code: string): string {
-  const longest = Math.max(0, ...(code.match(/`+/g) ?? []).map((run) => run.length));
-  const fence = '`'.repeat(longest + 1);
-  const space = longest === 0 ? '' : ' ';
-  const escaped = code.replaceAll('|', String.raw`\|`);
-  return `${fence}${space}${escaped}${space}${fence}`;
+  return codeSpan(code.replaceAll('|', String.raw`\|`));
 }
 
 /** What GitHub links: `@octocat` and `@octocat/team`, `#12` also after the name of a repository, and `GH-12`. */
