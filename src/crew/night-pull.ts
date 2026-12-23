@@ -12,7 +12,7 @@ import type { Log } from '../log.ts';
 import { alarmsAndRepairs } from '../report/phrases.ts';
 import { dataOf, numberIn, textIn, textsIn } from '../report/read.ts';
 import { inSlug } from '../text.ts';
-import { inText, titleOf, untilDecided, whyWait } from './job.ts';
+import { inCode, inText, titleOf, untilDecided, whyWait } from './job.ts';
 import type { JobPayload } from './job.ts';
 
 /**
@@ -172,7 +172,7 @@ export class NightPull {
     const contents = alarmsAndRepairs({ alarms: alarms.length, repairs: repairs.length });
     const line = ({ number, url, title }: MergedJob): string => `- [#${number}](${url}): ${inText(title)}`;
     const body = [
-      `Everything that the crew of Inside Job merged into its own branch \`${branch}\` this night. Only a human merges it into \`${into}\`.`,
+      `Everything that the crew of Inside Job merged into its own branch ${inCode(branch)} this night. Only a human merges it into ${inCode(into)}.`,
       '',
       ...(repairs.length === 0 ? [] : ['Repairs, which change the code:', '', ...repairs.map(line), '']),
       ...(alarms.length === 0 ? [] : ['Alarms, which only add tests:', '', ...alarms.map(line), '']),

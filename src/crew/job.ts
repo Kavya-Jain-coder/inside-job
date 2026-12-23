@@ -1193,7 +1193,7 @@ function changeInCode(bug: WayIn): string {
 }
 
 /** A code span for a table: a bar would end the cell, and the fence must be longer than any run of backticks inside. */
-function inCode(code: string): string {
+export function inCode(code: string): string {
   const longest = Math.max(0, ...(code.match(/`+/g) ?? []).map((run) => run.length));
   const fence = '`'.repeat(longest + 1);
   const space = longest === 0 ? '' : ' ';
