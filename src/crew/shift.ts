@@ -21,6 +21,7 @@ import { House } from '../house.ts';
 import type { Workbench } from '../house.ts';
 import { GitHub, GitHubError } from '../inspector/github.ts';
 import { SonarClient } from '../inspector/sonar.ts';
+import type { Issue } from '../inspector/sonar.ts';
 import { Ledger } from '../ledger.ts';
 import type { Job, LedgerEvent } from '../ledger.ts';
 import { openLog } from '../log.ts';
@@ -29,11 +30,15 @@ import { writeReport } from '../report/edition.ts';
 import { textsIn } from '../report/read.ts';
 import { createThinkers } from './agents.ts';
 import type { Thinkers } from './agents.ts';
+import { mayBegin } from './human.ts';
+import { lineNow, reportedIssues } from './issues.ts';
 import { ShiftOver, nextStep, runJob, whyWait } from './job.ts';
 import type { JobPayload, JobTools, WaitReason } from './job.ts';
 import { askSonar, commentOn, lastWords, logLastWord, noAnswer, openQuestions } from './last-word.ts';
 import type { LastWord, Question } from './last-word.ts';
 import { JobLease, enqueue, lockOut } from './lease.ts';
+import { NightPull, nightBranchIn, nightBranchName } from './night-pull.ts';
+import type { NightBranch } from './night-pull.ts';
 import { Heartbeat, breakerOf, dataOf, endOfShift, lookMs, sleepUntil, slowestJobMs } from './pace.ts';
 import type { Breaker } from './pace.ts';
 import { readPast } from './past.ts';
@@ -52,7 +57,7 @@ import {
 } from './plan.ts';
 import type { Claim, Night, PlannedJob, Refusal, SurveyedFile } from './plan.ts';
 import { LEDGER_FILE, RESTART_CAUSE_VARIABLE } from './watchman.ts';
-import { finishPullRequests, recallFiles, tellWhatWaits, withPast } from './yesterday.ts';
+import { finishPullRequests, forgetClosedNights, recallFiles, tellWhatWaits, withPast } from './yesterday.ts';
 import type { YesterdayTools } from './yesterday.ts';
 
 /** Tests put stand-ins and short times here. */
@@ -114,6 +119,10 @@ const NOT_SOURCE_FOLDERS: ReadonlySet<string> = new Set([
 ]);
 
 type Settings = Readonly<{ target: string; runDir: string; repo: string; project: string }>;
+/** Who merges into the default branch, and why it is a human when it is one. */
+type Merging = Readonly<{ merge: 'crew' } | { merge: 'human'; why: string }>;
+/** What the night starts with: a commit, and a branch of its own when a human merges. */
+type Start = Readonly<{ commit: string }> & (Readonly<{ merge: 'crew' }> | (NightBranch & Readonly<{ merge: 'human'; why: string }>));
 type EndReason = 'time' | 'breaker' | 'stopped';
 /** `ahead` until the last look at all files was taken, or there was no time for it. */
 type LastLook = 'ahead' | 'taken' | 'skipped';
@@ -125,6 +134,9 @@ export async function runCrew(config: Config, signal: AbortSignal, options: Crew
   const unlock: Array<() => void> = [];
   try {
     const settings = settingsOf(config);
+    const { gh, firstWaitMs } = options;
+    const door = { ...(gh === undefined ? {} : { gh }), ...(firstWaitMs === undefined ? {} : { firstWaitMs }) };
+    if (!(await mayBegin(config, settings.runDir, signal, door))) return DONE;
     for (const directory of [settings.runDir, config.nightDir]) {
       const release = lockOut(directory);
       if (release === undefined) throw new ConfigError(`Another crew is at work in ${directory}.`);
@@ -176,6 +188,8 @@ class Shift {
   readonly #queue: WorkQueue;
   readonly #tools: JobTools;
   readonly #past: Past;
+  /** Undefined when the crew merges into the default branch itself. */
+  #nightPull: NightPull | undefined;
   #endReason: EndReason = 'time';
   #toldOvertime = false;
   #nothingLeft = false;
@@ -204,6 +218,7 @@ class Shift {
     this.#pulse = new Heartbeat(openLog(ledger, runDir), this.#endsAt, () => this.#timeIsUp());
     this.#log = this.#pulse.log;
     this.#past = readPast({ runDir, repo, before: startedAt, ...this.#nightsToRead() });
+    for (const night of this.#eventsOf('earlier-nights').flatMap((event) => textsIn(dataOf(event), 'thrownAway'))) this.#past.throwAway(night);
     const papers = join(nightDir, 'nights', this.#night.id);
     this.#queue = createWorkQueue({
       filePath: join(papers, 'queue.jsonl'),
@@ -217,6 +232,7 @@ class Shift {
       nightDir,
       gateWaitMinutes,
       ...(options.pollMs === undefined ? {} : { pollMs: options.pollMs }),
+      isForHuman: () => this.#nightPull !== undefined,
       ledger,
       log: this.#log,
       house: this.#house,
@@ -229,6 +245,8 @@ class Shift {
       cutOff: this.#cutOff.signal,
       wait: (why, tries, detail) => this.#wait(why, tries, detail),
     };
+    const night = nightBranchIn(ledger.events());
+    if (night !== undefined) this.#workOnBranch(night);
   }
 
   async run(): Promise<number> {
@@ -321,20 +339,27 @@ class Shift {
     await this.#coder.sweep();
     const locks = await this.#house.removeStaleLocks();
     if (locks.length > 0) this.#log('crew', `removed git locks that an earlier boot left behind: ${locks.join(', ')}`, { paths: locks });
-    const { commit } = await this.#patiently(async () => {
+    const isBack = this.#eventsOf('clock-in').length > 0;
+    // Whoever has merged the night by now may also have deleted its branch.
+    if (isBack) await this.#keepNight();
+    const start = await this.#patiently(async () => {
       try {
         await this.#github.checkAccess();
-        return await this.#house.prepare(this.#settings.target);
+        if (!isBack) return await this.#start();
+        await this.#house.prepare(this.#settings.target);
+        return undefined;
       } catch (error) {
         if (whyWait(error) !== undefined) throw error;
         // Neither a repository that refuses the crew nor a target that cannot be installed gets better by itself.
         throw new ConfigError(`The shift cannot start: ${messageOf(error)}`, { cause: error });
       }
     });
-    if (this.#eventsOf('clock-in').length > 0) return;
+    if (start === undefined) return;
+    const { commit, ...merging } = start;
     const { hours = null, until = null } = this.#config;
     const { repo, runDir } = this.#settings;
-    this.#log('crew', `clocks in to work on ${repo} at ${commit.slice(0, 9)}`, {
+    const where = merging.merge === 'human' ? `. ${merging.why}, so everything goes into ${merging.branch}, and only a human merges that` : '';
+    this.#log('crew', `clocks in to work on ${repo} at ${commit.slice(0, 9)}${where}`, {
       kind: 'clock-in',
       night: nightNumber(runDir),
       hours,
@@ -343,7 +368,58 @@ class Shift {
       baseCommit: commit,
       openIssues: await this.#countIssues(),
       confirmsFixes: true,
+      ...merging,
     });
+    if (merging.merge === 'human') this.#workOnBranch(merging);
+  }
+
+  /** Chooses who merges before anything else, and makes the branch of the night when it is a human. */
+  async #start(): Promise<Start> {
+    const merging = await this.#chooseMerging();
+    const { name: into, commit } = await this.#house.prepare(this.#settings.target);
+    if (merging.merge === 'crew') return { commit, ...merging };
+    const branch = nightBranchName(this.#settings.runDir, this.#night.id);
+    // A crew that was killed right here finds its branch again, at the commit it was made from.
+    const base = await this.#github.createNightBranch(this.#house.path, branch, commit);
+    return { commit: base, ...merging, branch, into };
+  }
+
+  async #chooseMerging(): Promise<Merging> {
+    const { merge } = this.#config;
+    if (merge === 'human') return { merge, why: 'INSIDE_JOB_MERGE says human' };
+    const { branch, approvals } = await this.#github.approvalsWanted();
+    if (approvals === 0) return { merge: 'crew' };
+    const why = `${branch} wants ${count(approvals, 'approval')}`;
+    if (merge === undefined) return { merge: 'human', why };
+    throw new ConfigError(`INSIDE_JOB_MERGE (--merge) is crew, but ${why}, so GitHub would refuse every merge. Use human, or leave it out.`);
+  }
+
+  // The night's own branch
+
+  /** From now on it is the base of everything. */
+  #workOnBranch(night: NightBranch): void {
+    this.#house.workOn(night.branch);
+    this.#github.workInto(night.branch);
+    this.#nightPull = new NightPull(night, this.#tools);
+  }
+
+  /** Keeps the night's pull request up to date. The shift is over once somebody has merged or closed it. */
+  async #keepNight(): Promise<void> {
+    const nightPull = this.#nightPull;
+    if (nightPull === undefined) return;
+    const found = await this.#patiently(async () => {
+      try {
+        return await nightPull.keep();
+      } catch (error) {
+        if (whyWait(error) !== undefined || !(error instanceof GitHubError)) throw error;
+        // The work can go on, and the next job or the end of the night tries again.
+        this.#log('inspector', `could not look after the pull request of the night: ${error.message}`, {});
+        return undefined;
+      }
+    });
+    if (found !== 'decided') return;
+    this.#end('stopped');
+    throw new ShiftOver();
   }
 
   // Earlier nights
@@ -358,7 +434,7 @@ class Shift {
   /** Finishes what earlier nights left open and tells what still waits for the human, before anything new begins. */
   async #lookBack(): Promise<void> {
     if (this.#eventsOf('earlier-nights').length > 0) return;
-    const { nights, unreadable, totals } = this.#past;
+    const { nights, unreadable } = this.#past;
     this.#pulse.doing = 'looking at what earlier nights left';
     for (const { night, why } of unreadable) this.#log('crew', `goes on without the ledger of ${night}: ${why}`, { night });
     const { project, ledger, log, github, sonar, gateWaitMinutes, pollMs } = this.#tools;
@@ -367,11 +443,13 @@ class Shift {
       patiently: (work) => this.#patiently(work),
       checkClock: () => this.#checkClock(),
     };
+    const thrownAway = await forgetClosedNights(this.#past, tools);
     await finishPullRequests(this.#past, tools);
     await tellWhatWaits(this.#past, (files) => this.#patiently(() => this.#textsNow(files)), tools);
     const { fresh } = this.#config;
     const message = fresh ? 'starts afresh and reads no earlier night' : `knows ${count(nights.length, 'earlier night')}`;
-    this.#log('crew', message, { kind: 'earlier-nights', nights, unreadable: unreadable.map(({ night }) => night), fresh, totals });
+    const { totals } = this.#past;
+    this.#log('crew', message, { kind: 'earlier-nights', nights, unreadable: unreadable.map(({ night }) => night), fresh, totals, thrownAway });
   }
 
   /** The files as they are on the default branch, after the pull requests of earlier nights were merged. */
@@ -388,6 +466,7 @@ class Shift {
   async #work(): Promise<void> {
     for (;;) {
       this.#checkClock();
+      await this.#keepNight();
       const begun = this.#jobUnderWay();
       if (begun !== undefined) await this.#runJob(begun);
       else if (this.#isLookDue()) await this.#takeLastLook();
@@ -420,8 +499,12 @@ class Shift {
 
   // SonarQube's last word
 
-  /** Asks what came of each merged renovation. Returns false when the last look has to come before the answer. */
+  /**
+   * Asks what came of each merged renovation. Returns false when the last look has to come before the answer. It says
+   * nothing about the branch of a night, so then nobody asks.
+   */
   async #askAgain(): Promise<boolean> {
+    if (this.#nightPull !== undefined) return true;
     for (const question of openQuestions(this.#ledger)) {
       this.#pulse.doing = `asking SonarQube what came of: ${question.job.title}`;
       const patienceMs = this.#config.gateWaitMinutes * 60_000;
@@ -494,6 +577,7 @@ class Shift {
 
   /** Nobody asks any more once the shift is over. */
   async #closeQuestions(): Promise<void> {
+    if (this.#nightPull !== undefined) return;
     for (const question of openQuestions(this.#ledger)) {
       logLastWord(question, noAnswer(question), this.#log, 'the shift was over before SonarQube had an answer');
     }
@@ -900,7 +984,7 @@ class Shift {
       this.#nothingLeft = true;
       return undefined;
     }
-    const reported = await this.#sonar.openIssues(this.#settings.project);
+    const reported = await this.#openIssuesIn(bench);
     // Issues of earlier nights whose repair this night merged. One that got its second repair is not tried again.
     const words = new Map(lastWords(this.#ledger.events()).map((word) => [word.current?.key, word]));
     const issues = reported.flatMap(({ file, line, key, rule, severity, message }): SonarIssue[] => {
@@ -920,6 +1004,23 @@ class Shift {
     const chosen = { batch, files, issues: issues.filter((issue) => files.includes(issue.file)) };
     this.#log('burglar', `picks ${files.join(', ')} for tonight's round ${batch}`, chosen);
     return chosen;
+  }
+
+  /** The open issues, at their lines in the workbench. One whose line is not there any more is left out. */
+  async #openIssuesIn(bench: Workbench): Promise<readonly Issue[]> {
+    const { project } = this.#settings;
+    if (this.#nightPull === undefined) return this.#sonar.openIssues(project);
+    const { issues, textOf } = await reportedIssues({ ...this.#tools, signal: this.#stop.signal, events: this.#ledger.events() });
+    const files = new Set(issues.flatMap(({ file }) => file ?? []));
+    const texts = new Map<string, string>();
+    for (const file of files) texts.set(file, await textOf(file));
+    return issues.flatMap((issue) => {
+      const { file, line } = issue;
+      if (file === null || line === null) return [issue];
+      const path = join(bench.path, file);
+      const now = lineNow(file, line, texts.get(file) ?? '', existsSync(path) ? readFileSync(path, 'utf8') : '');
+      return now === undefined ? [] : [{ ...issue, line: now }];
+    });
   }
 
   #candidates(bench: Workbench): string[] {
@@ -1016,6 +1117,9 @@ class Shift {
 
   async #clockOut(): Promise<number> {
     await this.#closeQuestions();
+    const isStopped = (): boolean => this.#signal.aborted;
+    const firstWaitMs = this.#options.firstWaitMs ?? FIRST_WAIT_MS;
+    await this.#nightPull?.finish({ until: this.#overtimeEndsAt, isStopped, firstWaitMs });
     const reason = this.#endReason;
     const openIssues = await this.#countIssues();
     this.#log('crew', `clocks out: ${reason}`, { kind: 'clock-out', reason, openIssues });
