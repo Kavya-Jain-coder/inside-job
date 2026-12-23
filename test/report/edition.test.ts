@@ -7,6 +7,7 @@ import { onlyKnownNumbers } from '../../src/report/desk.ts';
 import type { Editor, EditorFacts } from '../../src/report/desk.ts';
 import { buildEdition, writeReport } from '../../src/report/edition.ts';
 import type { Edition } from '../../src/report/edition.ts';
+import type { LogData } from '../../src/log.ts';
 import { nightFacts } from '../../src/report/facts.ts';
 import { HOSTILE_LENGTH, temporaryDirectory, withinASecond } from '../helpers.ts';
 import { fillBigNight } from './big-night.ts';
@@ -399,6 +400,68 @@ test('the paper counts the fixes that SonarQube confirmed, and says what became 
     ['SonarQube fixes merged', 'merged repairs that SonarQube has not confirmed', 'merged repairs that did not solve their SonarQube issue'].map((name) => told[name]),
     [1, 1, 1],
   );
+});
+
+/** A made-up night for a human, with three jobs on its branch. */
+function nightForHuman(t: TestContext, verdict: LogData | null): MadeUpNight {
+  const night = openNight(t);
+  clockIn(night, '22:00', { confirmsFixes: true, merge: 'human', branch: 'inside-job/night-3', into: 'main', openIssues: 9 });
+  startJob(night, '22:10', { id: 'a', holes: [] });
+  mergeJob(night, '22:15', 'a', 1, []);
+  startJob(night, '22:20', { id: 'b', holes: [] });
+  mergeJob(night, '22:25', 'b', 3, []);
+  startJob(night, '22:30', { id: 'r', jobKind: 'renovate', title: 'Repair the door' });
+  mergeJob(night, '22:35', 'r', 4, []);
+  startJob(night, '22:40', { id: 'c' });
+  finishJob(night, '22:45', 'c', 'needs-human', 'Too hard.');
+  const pull = { number: 45, url: 'https://github.example/tiny-house/pull/45' };
+  night.at('22:46', 'inspector', 'opened', { kind: 'night-pull-request', ...pull, opened: true });
+  if (verdict !== null) {
+    const passed = { status: 'passed', issues: [], checksStatus: 'passed', mergeState: 'BLOCKED' };
+    night.at('05:59', 'inspector', 'verdict', { kind: 'night-verdict', ...pull, head: 'abcdef1234567', ...passed, ...verdict });
+  }
+  night.at('06:00', 'crew', 'clocked out', { kind: 'clock-out', reason: 'time', openIssues: 9 });
+  return night;
+}
+
+test('a night for a human begins "Needs you" with its one pull request, and says once where the work is', async (t) => {
+  const { html, markdown, bulletin } = await print(nightForHuman(t, {}));
+  const needs = section(html, 'needs-you').replaceAll('&#39;', "'");
+  assert.match(needs, /^Needs you Merge pull request 45 It holds 3 jobs: 2 alarms and 1 repair\. On its last commit, abcdef123, SonarQube's gate passed, and GitHub's checks passed\. Pull request #45\./);
+  assert.ok(needs.indexOf('Merge pull request 45') < needs.indexOf('Too hard.'));
+  const note = 'All this is on the branch of the night until you merge pull request 45.';
+  for (const text of [html, markdown, bulletin]) assert.equal(text.split(note).length, 2);
+  const confirmed = '1 repair is confirmed only after your merge, when SonarQube looks at the default branch.';
+  for (const text of [section(html, 'renovations'), section(html, 'weather'), markdown, bulletin]) assert.ok(text.includes(confirmed), text);
+  assert.match(section(html, 'renovations'), /None confirmed\./);
+  assert.match(section(html, 'weather'), /No SonarQube fix is confirmed yet\..*9 open issues on the default branch, which does not have the night&#39;s work yet\./);
+  assert.match(bulletin, /3 pull requests merged, with 0 SonarQube fixes among them\./);
+});
+
+test('a pull request of the night that did not pass, or got no answer, is one to look at, with the reason', async (t) => {
+  const cases: ReadonlyArray<readonly [LogData | null, RegExp]> = [
+    [{ status: 'failed' }, /SonarQube's gate failed, and GitHub's checks passed\./],
+    [{ issues: [{}, {}] }, /SonarQube's gate passed and it found 2 new issues, and GitHub's checks passed\./],
+    [{ status: 'none', checksStatus: 'failed' }, /SonarQube gave no verdict in time, and GitHub's checks failed\./],
+    [{ checksStatus: 'none' }, /and GitHub's checks gave no result in time\./],
+    [{ checksStatus: 'none', mergeState: 'DIRTY' }, /and GitHub found a conflict with main\./],
+    [null, /Nobody has asked SonarQube and GitHub about its last commit yet\./],
+  ];
+  for (const [verdict, reason] of cases) {
+    const needs = section((await print(nightForHuman(t, verdict))).html, 'needs-you').replaceAll('&#39;', "'");
+    assert.match(needs, /^Needs you Look at pull request 45 It holds 3 jobs/);
+    assert.match(needs, reason);
+  }
+});
+
+test('a pull request of the night that somebody has settled by now needs nobody', async (t) => {
+  for (const [state, note] of [['merged', /You merged pull request 45 while the crew was still at work/], ['closed', /Somebody closed pull request 45 .+ none of this is in main/]] as const) {
+    const night = nightForHuman(t, null);
+    night.at('06:01', 'crew', 'settled', { kind: 'night-decided', number: 45, state });
+    const { html } = await print(night);
+    assert.doesNotMatch(section(html, 'needs-you'), /pull request 45/);
+    assert.match(html, note);
+  }
 });
 
 test('a night whose only repair was not enough shows no fix', async (t) => {
