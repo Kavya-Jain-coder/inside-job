@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import type { WayIn } from '../../src/burglar/breakin.ts';
 import { findWaysIn } from '../../src/burglar/mutate.ts';
 import type { WorkOrder } from '../../src/coder.ts';
-import { hashText, nextStep, runJob, titleOf, whyWait } from '../../src/crew/job.ts';
+import { hashText, inText, nextStep, runJob, titleOf, whyWait } from '../../src/crew/job.ts';
 import type { JobPayload, JobTools } from '../../src/crew/job.ts';
 import { ALARM_COMMENT, House } from '../../src/house.ts';
 import { GitHubError } from '../../src/inspector/github.ts';
@@ -369,6 +369,32 @@ test('a condition that was turned round is told in words, not as two long lines'
   const body = town.github().pulls[0]?.body ?? '';
   assert.match(body, /^- `lib\/rules\.js:8` the condition `value < low` was turned round: both sides/m);
   assert.doesNotMatch(body, /!\(/);
+});
+
+test('text from outside is no markup, and what GitHub would link is in a code span', () => {
+  const all = '@octocat @() #12 GH-12 <b> &amp; | * \\ `';
+  assert.equal(inText(all), '`@octocat` @() `#12` `GH-12` &lt;b> &amp;amp; \\| \\* \\\\ \\`');
+  const cases = [
+    ['(@SonarSource/team), gh-12: Gh-12.', '(`@SonarSource/team`), `gh-12`: `Gh-12`.'],
+    ['octocat/Hello-World#12... #12, @octocat@octocat#12', '`octocat/Hello-World#12`... `#12`, `@octocat@octocat#12`'],
+    ['&#64;octocat &commat;octocat &#35;12', '&amp;`#64`;octocat &amp;commat;octocat &amp;`#35`;12'],
+    ['`#12` snake_case_@octocat', '\\``#12`\\` `snake_case_@octocat`'],
+    ['a@b.com C# #private #1a high-12 GH-1a snake_case', 'a@b.com C# #private #1a high-12 GH-1a snake\\_case'],
+  ] as const;
+  for (const [text, expected] of cases) assert.equal(inText(text), expected);
+  for (const sign of ['@', '#', '#1', 'gh-', '.', 'a/', '`']) withinASecond(() => inText(`${sign.repeat(HOSTILE_LENGTH)}!`));
+});
+
+test('the names of tests in the table of a pull request mention nobody and link to nothing', async (t) => {
+  const { town, tools, run } = await openJob(t, wire(SMALL_HOLES));
+  const work = tools.coder.work.bind(tools.coder);
+  t.mock.method(tools.coder, 'work', async (order: WorkOrder) => {
+    const result = await work(order);
+    return { ...result, verdicts: result.verdicts.map((verdict) => ({ ...verdict, test: '@octocat | @() of #12' })) };
+  });
+  assert.equal((await run())?.outcome, 'merged');
+  const body = town.github().pulls[0]?.body ?? '';
+  assert.match(body, /^\| `lib\/rules\.js:4` `<` became `<=` \| passed \| `@octocat` \\\| @\(\) of `#12` \|$/m);
 });
 
 test('the title of a renovation is the sentence of SonarQube, shortened at a word', () => {
