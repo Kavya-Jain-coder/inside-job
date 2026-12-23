@@ -232,7 +232,7 @@ function plainEdition(facts: Readonly<Record<string, string | number>>): Edition
 
 /** `bugsPlanted` becomes `Bugs planted`. */
 function inWords(name: string): string {
-  const words = name.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase();
+  const words = name.replaceAll(/([a-z\d])([A-Z])/g, '$1 $2').replaceAll(/[_-]+/g, ' ').toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
@@ -243,7 +243,7 @@ function shortened(findings: string): string {
 }
 
 function onOneLine(text: string): string {
-  return text.replace(/[\p{Cc}\s]+/gu, ' ').trim();
+  return text.replaceAll(/[\p{Cc}\s]+/gu, ' ').trim();
 }
 
 /** The mark is a hash of the text itself, so the text cannot contain it and end the block early. */

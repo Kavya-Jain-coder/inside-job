@@ -6,6 +6,7 @@ import { gone, send } from './plug/processes.ts';
 import { Site } from './plug/site.ts';
 import type { Night } from './plug/site.ts';
 import { KINDS, doneTwice, finishedSoFar, inWords } from './plug/twice.ts';
+import { dataOf, numberIn } from './report/read.ts';
 
 export type PlugTestOptions = Readonly<{
   /** Lets the real Tirion do the coding. */
@@ -117,8 +118,8 @@ class PlugTest {
   /** Follows the second start until every job has ended. */
   async #continue(night: Night, ledger: Ledger, second: string): Promise<void> {
     const restart = await this.#until(night, () => ledger.events().find(({ kind }) => kind === 'restart'));
-    const [number, of] = [detail(restart, 'number'), detail(restart, 'of')];
-    if (number === undefined) throw new Error('The new crew did not find the job that was under way.');
+    const [number, of] = [numberIn(dataOf(restart), 'number'), numberIn(dataOf(restart), 'of')];
+    if (number === null || of === null) throw new Error('The new crew did not find the job that was under way.');
     this.#say(`Picked up again at step ${number} of ${of}.`);
     await this.#until(night, () => jobNow(ledger, second).outcome ?? undefined);
     this.#say('Job 2 is finished.');

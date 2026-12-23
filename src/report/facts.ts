@@ -602,10 +602,17 @@ function lastLookOf(events: Events): LastLook | null {
   return { at: (survey ?? end).time };
 }
 
+function filesOf(event: LedgerEvent): string[] {
+  return textsIn(dataOf(event), 'files');
+}
+
+/** How many break-ins of the survey were on record when it started. */
+function knownAt(event: LedgerEvent): number {
+  return numberIn(dataOf(event), 'alreadyKnown') ?? 0;
+}
+
 function finishedSurveys(events: Events): Survey[] {
   const starts = ofKind(events, 'survey-started');
-  const filesOf = (event: LedgerEvent): string[] => textsIn(dataOf(event), 'files');
-  const knownAt = (event: LedgerEvent): number => numberIn(dataOf(event), 'alreadyKnown') ?? 0;
   const lastEnd = new Map<string, number>();
   return ofKind(events, 'survey-finished').flatMap((finish) => {
     const last = starts.findLast((event) => event.id < finish.id);
@@ -898,15 +905,17 @@ function commonIn(before: Events, jobs: readonly JobFacts[], failures: number): 
     return job === undefined ? [] : [{ reason: job.reason, step: steps.at(-1) ?? null, file: job.file }];
   });
   const last = failed.at(-1);
-  // Two reasons are the same when they differ only in their commits and numbers.
-  const outline = (reason: string | null): string | null =>
-    reason?.replaceAll(/\b(?=[a-f]*\d)[\da-f]{7,40}\b/g, 'commit').replaceAll(/\d+/g, 'number') ?? null;
   const same = (part: (job: (typeof failed)[number]) => string | null): boolean => new Set(failed.map(part)).size === 1;
   return {
     reason: same(({ reason }) => outline(reason)) ? (last?.reason ?? null) : null,
     step: same(({ step }) => step) ? (last?.step ?? null) : null,
     file: same(({ file }) => file) ? (last?.file ?? null) : null,
   };
+}
+
+/** Two reasons are the same when they differ only in their commits and numbers. */
+function outline(reason: string | null): string | null {
+  return reason?.replaceAll(/\b(?=[a-f]*\d)[\da-f]{7,40}\b/g, 'commit').replaceAll(/\d+/g, 'number') ?? null;
 }
 
 function gatesOf(events: Events): NightFacts['gates'] {

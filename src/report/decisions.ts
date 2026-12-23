@@ -43,7 +43,7 @@ export function decisions(facts: NightFacts): Decision[] {
 
 /** The one pull request that brings the night into the default branch. */
 function branchDecision({ branch }: NightFacts): Decision[] {
-  if (branch === null || branch.decided !== null) return [];
+  if (branch?.decided !== null) return [];
   const jobs = branch.alarms + branch.repairs;
   if (jobs === 0) return [];
   const { name, into, pullRequest, verdict } = branch;
@@ -53,7 +53,7 @@ function branchDecision({ branch }: NightFacts): Decision[] {
     const why = `${holds} The crew could not open a pull request for it.`;
     return [{ ...rest, title: `Look at the branch ${name}`, why, link: 'No pull request was opened' }];
   }
-  const isGood = verdict !== null && verdict.gate === 'passed' && verdict.newIssues === 0 && verdict.checks === 'passed';
+  const isGood = verdict?.gate === 'passed' && verdict.newIssues === 0 && verdict.checks === 'passed';
   const said =
     verdict === null
       ? 'Nobody has asked SonarQube and GitHub about its last commit yet.'

@@ -54,7 +54,8 @@ const SHORT_COMMIT = 9;
 /** The night's id keeps two nights of the same name apart, as in two folders or on two computers. */
 export function nightBranchName(runDir: string, id: string): string {
   const name = inSlug(basename(runDir));
-  return `${NIGHT_BRANCH}${name === '' ? '' : `${name}-`}${id.slice(0, 6)}`;
+  const nameFirst = name === '' ? '' : `${name}-`;
+  return `${NIGHT_BRANCH}${nameFirst}${id.slice(0, 6)}`;
 }
 
 /** The choice that was made at clock-in. Undefined when the crew merges into the default branch itself. */

@@ -50,7 +50,7 @@ type WorkbenchRecord = Readonly<{ base: string; gitDir?: string }>;
 const run = promisify(execFile);
 
 /** Longer than any git command that outlived the crew that started it needs to finish. */
-const LOCK_GRACE_MS = 5_000;
+const LOCK_GRACE_MS = 5000;
 const COMMAND_LIMITS = { timeout: 10 * 60_000, maxBuffer: 256 * 1024 * 1024 };
 const MODULES = 'node_modules';
 const INSTALLED = '.inside-job-installed';
@@ -59,7 +59,7 @@ const INSTALLED = '.inside-job-installed';
 const NO_TARGET_PROGRAMS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
 
 /** Set when the crew itself is started from a git hook; they would point git at the wrong repository. */
-const REPOSITORY_VARIABLES = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY'];
+const REPOSITORY_VARIABLES = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY']);
 
 /** The crew's own clone of the target, and the workbenches that branch off it. */
 export class House {
@@ -308,7 +308,8 @@ export async function alarmFile(workbench: Workbench, name: string): Promise<str
   // The file system may ignore case, so a name in other letters can be the same file.
   const atBase = new Map(files.map((file) => [file.toLowerCase(), file]));
   for (let number = 1; ; number += 1) {
-    const path = posix.join(folder, `${name}${number === 1 ? '' : `-${number}`}${ending}`);
+    const suffix = number === 1 ? '' : `-${number}`;
+    const path = posix.join(folder, `${name}${suffix}${ending}`);
     // The alarms of a function called `config` must not look like a config file, which nobody may change.
     if (!mayChange(path, [path])) continue;
     const there = atBase.get(path.toLowerCase());
@@ -594,7 +595,7 @@ function gitIn(workbench: Workbench, args: readonly string[], extra: NodeJS.Proc
 }
 
 function git(args: readonly string[], directory: string, extra: NodeJS.ProcessEnv = {}): Promise<string> {
-  const inherited = Object.entries(process.env).filter(([name]) => !REPOSITORY_VARIABLES.includes(name));
+  const inherited = Object.entries(process.env).filter(([name]) => !REPOSITORY_VARIABLES.has(name));
   const environment = { ...Object.fromEntries(inherited), GIT_TERMINAL_PROMPT: '0', ...extra };
   return execute('git', [...NO_TARGET_PROGRAMS, ...args], directory, environment);
 }
@@ -620,5 +621,5 @@ function explain(error: unknown): string {
 }
 
 function withoutPasswords(text: string): string {
-  return text.replace(/\/\/[^/\s@]+@/g, '//');
+  return text.replaceAll(/\/\/[^/\s@]+@/g, '//');
 }

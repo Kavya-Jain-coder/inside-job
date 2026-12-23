@@ -87,13 +87,13 @@ const MOST_OPEN = 1000;
 /** How `gh` words a lost connection, a busy GitHub and a rate limit. */
 const OUTAGE = /\bHTTP (?:429|5\d\d)\b|error connecting to |\b(?:Get|Post) "https:|rate limit/i;
 const NOT_FOUND = /\bHTTP (?:404|410)\b/;
-const CAN_WRITE = ['WRITE', 'MAINTAIN', 'ADMIN'];
+const CAN_WRITE = new Set(['WRITE', 'MAINTAIN', 'ADMIN']);
 /** The crew's own word on a commit, shown on its pull request next to SonarQube's. */
 export const PROOF_STATUS = 'inside-job/proof';
 /** GitHub refuses a longer one. */
 const LONGEST_DESCRIPTION = 140;
 const MERGE_LOOKS = 5;
-const MERGE_LOOK_MS = 2_000;
+const MERGE_LOOK_MS = 2000;
 const COMMAND_TIMEOUT_MS = 120_000;
 const LARGEST_OUTPUT = 32 * 1024 * 1024;
 const VIEW_FIELDS = 'number,url,state,headRefOid,baseRefName,mergeCommit,comments';
@@ -373,7 +373,7 @@ export class GitHub {
     if (nameWithOwner.toLowerCase() !== this.#repo.toLowerCase()) {
       throw new GitHubError(`Refused ${nameWithOwner}: the crew may only touch ${this.#repo}.`);
     }
-    if (!CAN_WRITE.includes(viewerPermission)) {
+    if (!CAN_WRITE.has(viewerPermission)) {
       throw new GitHubError(`Refused ${this.#repo}: the signed-in account cannot write to it.`);
     }
     this.#defaultBranch ??= defaultBranchRef?.name;
@@ -469,7 +469,7 @@ export class GitHub {
   }
 
   #withoutSecrets(text: string): string {
-    let cleaned = text.replace(/\/\/[^/@\s]+@/g, '//***@');
+    let cleaned = text.replaceAll(/\/\/[^/@\s]+@/g, '//***@');
     for (const secret of [this.#env['GH_TOKEN'], this.#env['GITHUB_TOKEN']]) {
       if (secret) cleaned = cleaned.replaceAll(secret, '***');
     }

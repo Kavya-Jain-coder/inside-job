@@ -162,8 +162,15 @@ const REWRITTEN =
   'An earlier repair of this night rewrote the line that SonarQube reported. Whether the issue is still there shows only after your merge, so nothing was changed.';
 
 /** How git and npm word a lost connection. The clients of GitHub and SonarQube mark their own. */
-const NETWORK_TROUBLE =
-  /could not resolve (?:host|proxy)|name resolution|failed to connect|couldn't connect|connection (?:timed out|reset|refused|closed)|operation timed out|network is (?:unreachable|down)|no route to host|early eof|hung up unexpectedly|returned error: (?:429|5\d\d)|ENOTFOUND|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN/i;
+const NETWORK_TROUBLE = [
+  /could not resolve (?:host|proxy)|name resolution/i,
+  /failed to connect|couldn't connect/i,
+  /connection (?:timed out|reset|refused|closed)|operation timed out/i,
+  /network is (?:unreachable|down)|no route to host/i,
+  /early eof|hung up unexpectedly/i,
+  /returned error: (?:429|5\d\d)/i,
+  /ENOTFOUND|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN/i,
+];
 
 /** Why an error is worth waiting out, or undefined when waiting cannot help. */
 export function whyWait(error: unknown): WaitReason | undefined {
@@ -172,7 +179,8 @@ export function whyWait(error: unknown): WaitReason | undefined {
   if (!(error instanceof Error) || error instanceof SurveyError) return undefined;
   const busy = error instanceof SonarError && (error.unreachable || error.status === 429 || (error.status ?? 0) >= 500);
   const outage = error instanceof GitHubError && error.outage;
-  return busy || outage || NETWORK_TROUBLE.test(error.message) ? 'connection' : undefined;
+  const isCutOff = NETWORK_TROUBLE.some((words) => words.test(error.message));
+  return busy || outage || isCutOff ? 'connection' : undefined;
 }
 
 /**
@@ -186,7 +194,8 @@ export function titleOf({ bugs, issue, doubted, ...place }: JobPayload, caught?:
     return shortAtWord(`Fix ${placeName(place)}${again}: ${sentence === '' ? issue.rule : sentence}`, LONGEST_TITLE);
   }
   const line = bugs[0]?.line;
-  const where = `in ${placeName(place)}${line === undefined ? '' : ` near line ${line}`}`;
+  const near = line === undefined ? '' : ` near line ${line}`;
+  const where = `in ${placeName(place)}${near}`;
   if (doubted !== undefined && caught === undefined) return `Doubt ${count(bugs.length, 'bug')} called harmless ${where}`;
   return `Catch ${count(caught ?? bugs.length, 'bug')} the tests missed ${where}`;
 }
@@ -498,11 +507,7 @@ class JobRun {
     const open = found.filter((bug) => missed.has(bug.key));
     if (issue === undefined) {
       this.#progress.bugs = open;
-      for (const bug of caught) {
-        const by = await alarmThatFailed(bench, outcomes.find(({ key }) => key === bug.key)?.output ?? '');
-        const message = `${describe(bug)} is caught by now${by === undefined ? '' : ` by ${by}`}, so it needs no alarm`;
-        this.#log('burglar', message, 'caught-by-now', { key: bug.key, ...(by === undefined ? {} : { by }) });
-      }
+      await this.#logCaughtByNow(bench, caught, outcomes);
       if (open.length === 0) {
         const gone = count(bugs.length - found.length, 'bug');
         return this.#end('harmless', `Nothing is left to wire: ${caught.length} caught by now, ${gone} not found again.`);
@@ -517,6 +522,16 @@ class JobRun {
       await this.#handOff('burglar', 'locksmith', `The tests catch ${score} in ${this.#place()}.`);
     }
     this.#save();
+  }
+
+  /** Says which alarm catches each of the bugs that got past the tests in the survey, when the output names one. */
+  async #logCaughtByNow(bench: Workbench, caught: readonly WayIn[], outcomes: readonly Confirmation[]): Promise<void> {
+    for (const bug of caught) {
+      const by = await alarmThatFailed(bench, outcomes.find(({ key }) => key === bug.key)?.output ?? '');
+      const byWhat = by === undefined ? '' : ` by ${by}`;
+      const message = `${describe(bug)} is caught by now${byWhat}, so it needs no alarm`;
+      this.#log('burglar', message, 'caught-by-now', { key: bug.key, ...(by === undefined ? {} : { by }) });
+    }
   }
 
   /** The issue as SonarQube reports it now. An earlier renovation can have solved or moved it. */
@@ -635,14 +650,14 @@ class JobRun {
   }
 
   async #task(bench: Workbench): Promise<string> {
-    const { bugs, alarm, issue, findings } = this.#progress;
+    const { bugs, alarm = '', issue, findings } = this.#progress;
     const text = this.#sourceIn(bench);
     const node = await supportedNode(bench);
     const earlier = findings === undefined ? {} : { findings };
     if (issue === undefined) {
       const { doubted } = this.#payload;
       const holes = bugs.map((bug) => ({ ...holeOf(bug, text), ...(doubted === undefined ? {} : { doubted: doubted[bug.key] ?? '' }) }));
-      return locksmithTask(holes, { file: alarm ?? '', node, ...earlier });
+      return locksmithTask(holes, { file: alarm, node, ...earlier });
     }
     const { file, function: name } = this.#payload;
     const place = functionNow(file, text, name, issue.line);
@@ -814,11 +829,11 @@ class JobRun {
     return this.#payload.doubted === undefined ? {} : { opinion: 2 };
   }
 
-  #logProof({ green, caught, stillOpen, problem }: Proof): void {
+  #logProof({ green, caught, stillOpen, problem = '' }: Proof): void {
     const { attempt, claims } = this.#progress;
     const names = caught.flatMap((key) => (claims[key]?.test ? [[key, claims[key].test] as const] : []));
     const result = `${caught.length} caught, ${stillOpen.length} still open`;
-    const message = green ? `the real code is green; ${result}` : `the real code is red: ${problem ?? ''}`;
+    const message = green ? `the real code is green; ${result}` : `the real code is red: ${problem}`;
     this.#log('burglar', message.slice(0, LONGEST_REASON), 'proof', {
       green,
       caught,
@@ -913,7 +928,8 @@ class JobRun {
     ];
     for (const check of checks.checks.filter(({ result }) => result === 'failed')) {
       const log = await this.#tools.github.failedLog(check);
-      findings.push(`GitHub's check "${check.name}" failed.${log === null ? '' : ` The end of its log:\n${log}`}`);
+      const endOfLog = log === null ? '' : ` The end of its log:\n${log}`;
+      findings.push(`GitHub's check "${check.name}" failed.${endOfLog}`);
     }
     const text = findings.join('\n');
     if (gate.status === 'failed') return { what: 'gate', findings: text };
@@ -1159,11 +1175,11 @@ export function functionNow(
   file: string,
   text: string,
   name: string | null,
-  line: number | undefined,
+  line = 1,
 ): FunctionPlace | undefined {
   try {
     const places = functionsIn(file, text).filter((place) => place.name === name);
-    const distance = ({ startLine }: FunctionPlace): number => Math.abs(startLine - (line ?? 1));
+    const distance = ({ startLine }: FunctionPlace): number => Math.abs(startLine - line);
     return places.toSorted((a, b) => distance(a) - distance(b))[0];
   } catch (error) {
     // An earlier try can have left a file that does not parse.
@@ -1190,7 +1206,8 @@ function shortCode(code: string): string {
 }
 
 function changeInCode(bug: WayIn): string {
-  return `${inCode(`${bug.file}:${bug.line}`)} ${sayChange(bug, (code) => inCode(shortCode(code)))}`;
+  const place = inCode(`${bug.file}:${bug.line}`);
+  return `${place} ${sayChange(bug, (code) => inCode(shortCode(code)))}`;
 }
 
 /** A code span for a table: a bar would end the cell, and the fence must be longer than any run of backticks inside. */
@@ -1198,7 +1215,8 @@ export function inCode(code: string): string {
   const longest = Math.max(0, ...(code.match(/`+/g) ?? []).map((run) => run.length));
   const fence = '`'.repeat(longest + 1);
   const space = longest === 0 ? '' : ' ';
-  return `${fence}${space}${code.replaceAll('|', String.raw`\|`)}${space}${fence}`;
+  const escaped = code.replaceAll('|', String.raw`\|`);
+  return `${fence}${space}${escaped}${space}${fence}`;
 }
 
 /** What GitHub links: `@octocat` and `@octocat/team`, `#12` also after the name of a repository, and `GH-12`. */

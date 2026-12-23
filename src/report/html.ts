@@ -22,7 +22,7 @@ const INVISIBLE = /[\p{Cc}\u200E\u200F\u2028-\u202E\u2066-\u2069]+/gu;
 
 /** Text on one line, without characters that could disguise it. */
 export function plain(text: string): string {
-  return text.replace(INVISIBLE, ' ').trim();
+  return text.replaceAll(INVISIBLE, ' ').trim();
 }
 
 /** Builds markup. Everything put into it is escaped, unless `html` made it. */
@@ -35,6 +35,6 @@ function print(value: Printable): string {
   if (value instanceof Html) return value.markup;
   if (typeof value === 'object') return value.map(print).join('');
   return String(value)
-    .replace(INVISIBLE, ' ')
-    .replace(/[&<>"']/g, (character) => ENTITIES[character] ?? character);
+    .replaceAll(INVISIBLE, ' ')
+    .replaceAll(/[&<>"']/g, (character) => ENTITIES[character] ?? character);
 }

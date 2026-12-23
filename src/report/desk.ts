@@ -66,7 +66,7 @@ function sentencesOf(paragraph: string): string[] {
 
 /** The paper prints no emoji. */
 function tidy(text: string): string {
-  return plain(text.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '')).replace(/\s+/g, ' ');
+  return plain(text.replaceAll(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '')).replaceAll(/\s+/g, ' ');
 }
 
 /** True when every number in the sentence, in digits or in words, is one of the facts. */
@@ -82,7 +82,7 @@ export function onlyKnownNumbers(sentence: string, facts: EditorFacts): boolean 
 }
 
 function wholePhrase(phrase: string): RegExp {
-  const literal = phrase.normalize('NFKC').replace(/[\\^$.*+?()[\]{}|/-]/g, String.raw`\$&`);
+  const literal = phrase.normalize('NFKC').replaceAll(/[\\^$.*+?()[\]{}|/-]/g, String.raw`\$&`);
   return new RegExp(String.raw`(?<![\p{L}\p{N}.,:])${literal}(?![\p{L}\p{N}]|[.,:]\p{N})`, 'gu');
 }
 
@@ -90,7 +90,7 @@ function wholePhrase(phrase: string): RegExp {
 function numbersInDigits(text: string): number[] {
   const found = text.match(/[$€£]?\p{N}[\p{N}\p{L}.,:/\u2044]*(?:\s?(?:%|per\s?cent))?/gu) ?? [];
   return found.map((token) => {
-    const number = withoutEnding(token, /[.,:/]/).replace(/(?<=\d),(?=\d{3}(?!\d))/g, '');
+    const number = withoutEnding(token, /[.,:/]/).replaceAll(/(?<=\d),(?=\d{3}(?!\d))/g, '');
     return /^\d+(?:\.\d+)?$/.test(number) ? Number(number) : Number.NaN;
   });
 }
@@ -114,15 +114,18 @@ const SCALES: ReadonlyMap<string, number> = new Map([
 ]);
 
 /** Shares and round figures. The facts hold none, so no sentence may claim one. */
-const VAGUE =
-  /\b(?:half|halves|thirds?|quarters?|fifths?|tenths?|dozens?|scores of|hundreds|thousands|millions?|billions?|double|triple|couple|pair|percentage)\b/i;
+const VAGUE = [
+  /\b(?:half|halves|thirds?|quarters?|fifths?|tenths?|percentage)\b/i,
+  /\b(?:dozens?|scores of|hundreds|thousands|millions?|billions?)\b/i,
+  /\b(?:double|triple|couple|pair)\b/i,
+];
 
 function numbersInWords(text: string): number[] {
-  if (VAGUE.test(text)) return [Number.NaN];
+  if (VAGUE.some((words) => words.test(text))) return [Number.NaN];
   const words = text
     .toLowerCase()
-    .replace(/\bno one\b/g, 'nobody')
-    .replace(/\b(hundred|thousand) and\b/g, '$1')
+    .replaceAll(/\bno one\b/g, 'nobody')
+    .replaceAll(/\b(hundred|thousand) and\b/g, '$1')
     .match(/\p{L}+|[.,:;]/gu);
   const found: number[] = [];
   let current: number | undefined;

@@ -264,7 +264,8 @@ function readFlags(args: readonly string[]): Readonly<{ fresh: boolean; flags: R
     return { fresh: fresh === true, flags: flags as Record<string, string | undefined> };
   } catch (error) {
     const problem = error instanceof Error ? error.message : String(error);
-    throw new ConfigError(`${problem}\nFlags: ${[...names, FRESH].map((name) => `--${name}`).join(', ')}.`, { cause: error });
+    const accepted = [...names, FRESH].map((name) => `--${name}`).join(', ');
+    throw new ConfigError(`${problem}\nFlags: ${accepted}.`, { cause: error });
   }
 }
 

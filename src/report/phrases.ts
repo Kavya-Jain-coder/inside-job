@@ -51,7 +51,7 @@ export function capital(text: string): string {
 
 /** Cuts text that would take over the page. A planted bug can be a whole condition, and a reason a whole error. */
 export function clip(text: string, longest: number): string {
-  const characters = [...text.replace(/\s+/g, ' ').trim()];
+  const characters = [...text.replaceAll(/\s+/g, ' ').trim()];
   return characters.length <= longest ? characters.join('') : `${characters.slice(0, longest - 1).join('').trimEnd()}\u2026`;
 }
 
@@ -101,8 +101,8 @@ export function createClock(timeZone?: string): Clock {
       return `${weekday} ${day} ${month} ${year}`;
     },
     minuteOfDay(when) {
-      const [hour, minute] = time(when).split(':').map(Number);
-      return (hour ?? 0) * 60 + (minute ?? 0);
+      const [hour = 0, minute = 0] = time(when).split(':').map(Number);
+      return hour * 60 + minute;
     },
   };
 }

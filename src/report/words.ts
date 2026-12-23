@@ -53,11 +53,15 @@ export function laterLookNote({ laterLooks, lastLook }: NightFacts, clock: Clock
   const [first] = laterLooks;
   const last = laterLooks.at(-1);
   if (first === undefined || last === undefined) return null;
-  const place = ({ file, function: name, at }: LaterLook): string => `${name ? `${name}() in ` : ''}${file} at ${clock.time(at)}`;
+  const place = ({ file, function: name, at }: LaterLook): string => {
+    const inFunction = name ? `${name}() in ` : '';
+    return `${inFunction}${file} at ${clock.time(at)}`;
+  };
+  const unit = laterLooks.some((look) => look.function) ? 'place' : 'file';
   const where =
     laterLooks.length <= MOST_LOOKS
       ? list(laterLooks.map(place))
-      : `${count(laterLooks.length, laterLooks.some((look) => look.function) ? 'place' : 'file')} between ${clock.time(first.at)} and ${clock.time(last.at)}`;
+      : `${count(laterLooks.length, unit)} between ${clock.time(first.at)} and ${clock.time(last.at)}`;
   return `“Missed now” counts the newest look at each file. The crew looked again at ${where}.`;
 }
 
@@ -68,11 +72,11 @@ export function storySoFar(facts: NightFacts): string | null {
   const { earlier } = facts;
   if (earlier === null || earlier.count === 0) return null;
   const tonight = facts.branch?.decided === 'closed' ? NOTHING : totalsOf(facts);
-  const [closed, fixes, merged] = (['closed', 'fixes', 'merged'] as const).map((part) => earlier.totals[part] + tonight[part]);
+  const [closed = 0, fixes = 0, merged = 0] = (['closed', 'fixes', 'merged'] as const).map((part) => earlier.totals[part] + tonight[part]);
   return (
     `The story so far, after ${figure(earlier.count + 1)} nights: ` +
-    `${count(closed ?? 0, 'bug no longer gets', 'bugs no longer get')} past the tests, ` +
-    `${count(fixes ?? 0, 'SonarQube fix is', 'SonarQube fixes are')} in, and ${count(merged ?? 0, 'pull request is', 'pull requests are')} merged.`
+    `${count(closed, 'bug no longer gets', 'bugs no longer get')} past the tests, ` +
+    `${count(fixes, 'SonarQube fix is', 'SonarQube fixes are')} in, and ${count(merged, 'pull request is', 'pull requests are')} merged.`
   );
 }
 
@@ -182,9 +186,10 @@ export function unconfirmedNote(facts: NightFacts): string {
   const waiting = pending(facts).length;
   if (waiting > 0) return pendingNote(waiting, facts.branch?.decided ?? null);
   const more = renovations(facts).length === 0 ? '' : 'more ';
+  const [one, many] = [`${more}repair is`, `${more}repairs are`];
   return said(
     unconfirmed(facts).length,
-    (n) => `${count(n, `${more}repair is`, `${more}repairs are`)} merged but unconfirmed: SonarQube had not looked at ${n === 1 ? 'it' : 'them'} again in time.`,
+    (n) => `${count(n, one, many)} merged but unconfirmed: SonarQube had not looked at ${n === 1 ? 'it' : 'them'} again in time.`,
   );
 }
 
@@ -297,7 +302,8 @@ const WAIT_REASONS: Readonly<Record<string, string>> = {
 function waitLines(waits: readonly Wait[]): string[] {
   return [...Map.groupBy(waits, (wait) => wait.why)].map(([why, group]) => {
     const ms = group.reduce((sum, wait) => sum + wait.ms, 0);
-    return `The crew waited ${duration(ms)} ${WAIT_REASONS[why] ?? `for this reason: ${why}`}.`;
+    const reason = WAIT_REASONS[why] ?? `for this reason: ${why}`;
+    return `The crew waited ${duration(ms)} ${reason}.`;
   });
 }
 

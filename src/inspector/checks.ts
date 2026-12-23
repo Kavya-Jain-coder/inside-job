@@ -56,7 +56,7 @@ const CAN_BE_MERGED = ['CLEAN', 'HAS_HOOKS'];
 /** `BLOCKED` is what GitHub calls a pull request that still lacks an approval, and that one is the human's to give. */
 const CAN_GO_TO_A_HUMAN = [...CAN_BE_MERGED, 'BLOCKED'];
 /** A conflict or an outdated branch needs a new commit, so waiting cannot help. */
-const NEEDS_A_NEW_COMMIT = ['DIRTY', 'BEHIND'];
+const NEEDS_A_NEW_COMMIT = new Set(['DIRTY', 'BEHIND']);
 const LOG_LINES = 60;
 
 export function noChecks(pullRequest: number, commit: string): CommitChecks {
@@ -79,7 +79,7 @@ export function checksOf(view: ChecksView, pullRequest: number, commit: string, 
 export function isSettled({ status, checks, mergeState }: CommitChecks, view: ChecksView): boolean {
   if (view.state !== 'OPEN' || status === 'passed') return true;
   if (status === 'failed') return !hasResult(checks, 'pending');
-  return NEEDS_A_NEW_COMMIT.includes(mergeState);
+  return NEEDS_A_NEW_COMMIT.has(mergeState);
 }
 
 /** The last lines of a job's log, without colours and time stamps, or null when it is empty. */

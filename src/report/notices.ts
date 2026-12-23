@@ -19,7 +19,7 @@ import {
 } from './words.ts';
 
 /** Discord refuses a longer message, so each line only gives a taste. */
-const LONGEST_NOTICE = 2_000;
+const LONGEST_NOTICE = 2000;
 const MOST_DECISIONS = 3;
 const MOST_IN_A_LINE = 2;
 const MOST_CORRECTIONS = 3;
@@ -40,10 +40,13 @@ export function morningMarkdown(parts: PageParts): string {
 function notice(parts: PageParts, shown: number): string {
   const { facts, copy, clock, auditCommand, sample } = parts;
   const { edition, shift, unattendedMs, bugs } = facts;
-  const forecast = weather(facts);
+  const { outlook, gate, issues } = weather(facts);
+  const forecast = `${outlook}. ${gate} ${issues}`;
   const notes = [laterLookNote(facts, clock), branchNote(facts)].filter((note) => note !== null);
+  const afterNumbers = notes.map((note) => ` ${safe(note)}`).join('');
+  const number = edition.known ? `, No. ${safe(edition.value)}` : '';
   const title = [
-    `The Morning After${edition.known ? `, No. ${safe(edition.value)}` : ''}`,
+    `The Morning After${number}`,
     shift.endedAt === null ? 'date not recorded' : clock.date(shift.endedAt),
     unattendedMs.known ? `the crew worked alone for ${duration(unattendedMs.value)}` : safe(unattendedMs.why),
   ];
@@ -55,9 +58,9 @@ function notice(parts: PageParts, shown: number): string {
     `- **Police blotter:** ${blotterLine(parts)}`,
     `- **Renovations:** ${someOf(renovations(facts).map((job) => job.title), noFixes(facts))}`,
     `- **Corrections:** ${correctionLine(parts)}`,
-    `- **Weather:** ${safe(`${forecast.outlook}. ${forecast.gate} ${forecast.issues}`)}`,
+    `- **Weather:** ${safe(forecast)}`,
     `- **Shift notes:** ${notesLine(parts)}.`,
-    `- **Big numbers:** ${figure(bugs.planted)} planted, ${known(bugs.missedBefore)} missed before the night, ${known(bugs.missedNow)} missed now.${notes.map((note) => ` ${safe(note)}`).join('')}`,
+    `- **Big numbers:** ${figure(bugs.planted)} planted, ${known(bugs.missedBefore)} missed before the night, ${known(bugs.missedNow)} missed now.${afterNumbers}`,
     `Check it: \`${auditCommand}\``,
   ];
   return `${lines.join('\n')}\n`;
@@ -71,11 +74,13 @@ function decisionLines({ facts, clock }: PageParts, shown: number): string[] {
   const waiting = decisions(facts);
   if (waiting.length === 0) return ['- **Needs you:** Nothing. Drink your coffee.'];
   const more = waiting.length - shown;
+  const onlyInPaper = more > 0 ? `, ${figure(more)} of them only in the paper` : '';
   return [
-    `- **Needs you:** ${count(waiting.length, 'decision')}${more > 0 ? `, ${figure(more)} of them only in the paper` : ''}`,
-    ...waiting
-      .slice(0, shown)
-      .map(({ title, why, url, link, since }) => `  - **${safe(title)}** ${waitingSince({ since }, clock)}${safe(why)} ${url ?? `${link}.`}`),
+    `- **Needs you:** ${count(waiting.length, 'decision')}${onlyInPaper}`,
+    ...waiting.slice(0, shown).map(({ title, why, url, link, since }) => {
+      const where = url ?? `${link}.`;
+      return `  - **${safe(title)}** ${waitingSince({ since }, clock)}${safe(why)} ${where}`;
+    }),
   ];
 }
 
@@ -109,14 +114,15 @@ function stateOf({ alarm, caughtByNow }: Hole): string {
 function someOf(entries: readonly string[], none: string): string {
   if (entries.length === 0) return `${none}.`;
   const more = entries.length - MOST_IN_A_LINE;
-  return `${entries.slice(0, MOST_IN_A_LINE).map(safe).join('; ')}${more > 0 ? `; and ${figure(more)} more in the paper` : ''}.`;
+  const shown = entries.slice(0, MOST_IN_A_LINE).map(safe).join('; ');
+  return more > 0 ? `${shown}; and ${figure(more)} more in the paper.` : `${shown}.`;
 }
 
 /** Text from outside cannot format the message, open a tag or call `@everyone`. */
 function safe(text: string): string {
   return plain(text)
-    .replace(/[\\`*_[\]~|]/g, String.raw`\$&`)
-    .replace(/[<@]/g, '$&\u200B');
+    .replaceAll(/[\\`*_[\]~|]/g, String.raw`\$&`)
+    .replaceAll(/[<@]/g, '$&\u200B');
 }
 
 /** The spoken version, about 30 seconds long. It holds no code and no names from the target. */
@@ -158,8 +164,9 @@ function mergesSpoken(facts: PageParts['facts']): string {
 }
 
 function correctionsSpoken([first = '', ...others]: readonly string[]): string {
+  if (others.length === 0) return `In corrections: ${first}`;
   const more = count(others.length, 'more correction is', 'more corrections are');
-  return `In corrections: ${first}${others.length === 0 ? '' : ` ${more} in print.`}`;
+  return `In corrections: ${first} ${more} in print.`;
 }
 
 function spokenDuration(ms: number): string {

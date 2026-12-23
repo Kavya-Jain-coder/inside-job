@@ -91,9 +91,9 @@ function masthead({ edition, shift, unattendedMs }: NightFacts, clock: Clock): H
 
 function lead(facts: NightFacts, copy: Copy, clock: Clock): Html {
   const { bugs } = facts;
-  const later = laterLookNote(facts, clock);
-  const story = storySoFar(facts);
-  const branch = branchNote(facts);
+  const notes = [laterLookNote(facts, clock), storySoFar(facts), branchNote(facts)].filter((note) => note !== null);
+  const underNumbers = notes.map((note) => html`<p class="later">${note}</p>
+`);
   const numbers: ReadonlyArray<readonly [string, Known<number>]> = [
     ['Bugs planted', { known: true, value: bugs.planted }],
     ['Missed before the night', bugs.missedBefore],
@@ -105,10 +105,7 @@ function lead(facts: NightFacts, copy: Copy, clock: Clock): Html {
 <dl class="numbers">
 ${numbers.map(([name, value]) => html`<div><dt>${name}</dt>${bigNumber(value)}</div>
 `)}</dl>
-${later === null ? null : html`<p class="later">${later}</p>
-`}${story === null ? null : html`<p class="later">${story}</p>
-`}${branch === null ? null : html`<p class="later">${branch}</p>
-`}</article>`;
+${underNumbers}</article>`;
 }
 
 function bigNumber(value: Known<number>): Html {
@@ -118,17 +115,19 @@ function bigNumber(value: Known<number>): Html {
 function needsYou(facts: NightFacts, clock: Clock): Html {
   const waiting = decisions(facts);
   const more = waiting.length - MOST_DECISIONS;
+  const moreBelow = more <= 0 ? null : html`<p><a href="#more-needs-you">and ${figure(more)} more below</a></p>
+`;
   return html`<section class="needs-you" aria-labelledby="needs-you">
 <h2 id="needs-you">Needs you</h2>
 ${waiting.length === 0 ? html`<p>Nothing. Drink your coffee.</p>` : html`<ol>
 ${waiting.slice(0, MOST_DECISIONS).map((decision) => decisionEntry(decision, clock))}</ol>`}
-${more <= 0 ? null : html`<p><a href="#more-needs-you">and ${figure(more)} more below</a></p>
-`}</section>`;
+${moreBelow}</section>`;
 }
 
 function decisionEntry({ title, why, holdsUp, url, link, section, since }: Decision, clock: Clock): Html {
   const where = section === null ? linked(url, link) : html`<a href="#${section}">The list is below</a>`;
-  return html`<li><strong>${title}</strong> ${waitingSince({ since }, clock)}${why} ${holdsUp === null ? '' : `${holdsUp} `}${where}.</li>
+  const consequence = holdsUp === null ? '' : `${holdsUp} `;
+  return html`<li><strong>${title}</strong> ${waitingSince({ since }, clock)}${why} ${consequence}${where}.</li>
 `;
 }
 
@@ -161,11 +160,14 @@ ${groups.map((group) => harmlessGroup(group, clock))}</details>
 function harmlessGroup({ file, name, holes }: HarmlessGroup, clock: Clock): Html {
   return html`<h3>${name} in ${file}</h3>
 <ul>
-${holes.map(
-  ({ line, harmless, opinions, harmlessSince, ...change }) =>
-    html`<li>Line ${line}: ${changeOf(change)}. ${opinions > 1 ? 'Said twice. ' : ''}${clip(harmless ?? '', LONGEST_TEXT)}${harmlessSince === null ? '' : ` Known since ${clock.date(harmlessSince)}.`}</li>
-`,
-)}</ul>
+${holes.map((hole) => harmlessEntry(hole, clock))}</ul>
+`;
+}
+
+function harmlessEntry({ line, harmless, opinions, harmlessSince, ...change }: Hole, clock: Clock): Html {
+  const twice = opinions > 1 ? 'Said twice. ' : '';
+  const since = harmlessSince === null ? '' : ` Known since ${clock.date(harmlessSince)}.`;
+  return html`<li>Line ${line}: ${changeOf(change)}. ${twice}${clip(harmless ?? '', LONGEST_TEXT)}${since}</li>
 `;
 }
 
@@ -223,7 +225,8 @@ ${items}</ul>`}
 
 function blotterEntry(hole: Hole, index: number, clock: Clock): Html {
   const time = hole.foundAt === null ? 'Time not recorded' : clock.time(hole.foundAt);
-  return html`<li><strong>${time}.</strong> ${placeOf(hole)}${hole.function === null ? '' : `, in ${hole.function}`}. Suspect ${deedOf(hole)} ${escapeLine(index, hole.tests)}. ${aftermath(hole, clock)}</li>
+  const room = hole.function === null ? '' : `, in ${hole.function}`;
+  return html`<li><strong>${time}.</strong> ${placeOf(hole)}${room}. Suspect ${deedOf(hole)} ${escapeLine(index, hole.tests)}. ${aftermath(hole, clock)}</li>
 `;
 }
 
@@ -241,7 +244,9 @@ function deedOf(hole: Hole): Html {
 function aftermath(hole: Hole, clock: Clock): Html {
   const { alarm, caughtByNow, harmless } = hole;
   if (alarm !== null) {
-    const when = `${alarm.at === null ? '' : ` at ${clock.time(alarm.at)}`}${wasDoubted(hole) ? ', after a second opinion on a first “harmless”' : ''}`;
+    const time = alarm.at === null ? '' : ` at ${clock.time(alarm.at)}`;
+    const doubt = wasDoubted(hole) ? ', after a second opinion on a first “harmless”' : '';
+    const when = `${time}${doubt}`;
     if (alarm.test === null) return html`Alarm fitted${when}: the test that catches it is in ${linkTo(alarm.pullRequest)}.`;
     return html`Alarm fitted${when}: caught by <q>${clip(alarm.test, LONGEST_TEXT)}</q> in ${linkTo(alarm.pullRequest)}.`;
   }
@@ -258,14 +263,16 @@ function aftermath(hole: Hole, clock: Clock): Html {
 function renovationNews(facts: NightFacts): Html {
   const merged = renovations(facts);
   const more = merged.length - MOST_RENOVATIONS;
+  const moreFixes = more <= 0 ? null : html`<p class="more">and ${count(more, 'more fix', 'more fixes')}.</p>
+`;
   const note = unconfirmedNote(facts);
+  const notConfirmed = note === '' ? null : html`<p class="more">${note}</p>
+`;
   return html`<section aria-labelledby="renovations">
 <h2 id="renovations">Renovations</h2>
 ${merged.length === 0 ? html`<p>${noFixes(facts)}.</p>` : html`<ul class="columns">
 ${merged.slice(0, MOST_RENOVATIONS).map(renovation)}</ul>`}
-${more <= 0 ? null : html`<p class="more">and ${count(more, 'more fix', 'more fixes')}.</p>
-`}${note === '' ? null : html`<p class="more">${note}</p>
-`}</section>`;
+${moreFixes}${notConfirmed}</section>`;
 }
 
 function renovation({ title, file, issue, pullRequest }: JobFacts): Html {
@@ -273,15 +280,19 @@ function renovation({ title, file, issue, pullRequest }: JobFacts): Html {
   const said = issue?.message ?? null;
   // The title already holds SonarQube's sentence, unless it was too long for one or the night is an older one.
   const message = said !== null && title.includes(said.replace(/\.$/, '')) ? null : said;
-  return html`<li><strong>${title}.</strong> ${file === null ? '' : `${file}. `}${rule === null ? 'The ledger does not name the rule.' : html`Rule <code>${rule}</code>.`} ${message === null ? '' : html`SonarQube had said: <q>${clip(message, LONGEST_TEXT)}</q> `}Merged in ${linkTo(pullRequest)}.</li>
+  const where = file === null ? '' : `${file}. `;
+  const broken = rule === null ? 'The ledger does not name the rule.' : html`Rule <code>${rule}</code>.`;
+  const complaint = message === null ? '' : html`SonarQube had said: <q>${clip(message, LONGEST_TEXT)}</q> `;
+  return html`<li><strong>${title}.</strong> ${where}${broken} ${complaint}Merged in ${linkTo(pullRequest)}.</li>
 `;
 }
 
 function correctionNotes(facts: NightFacts, copy: Copy, clock: Clock): Html {
+  const lines = corrections(facts, copy, clock).map((line) => html`<p>${line}</p>
+`);
   return html`<section aria-labelledby="corrections">
 <h2 id="corrections">Corrections</h2>
-${corrections(facts, copy, clock).map((line) => html`<p>${line}</p>
-`)}</section>`;
+${lines}</section>`;
 }
 
 function weatherReport(facts: NightFacts): Html {

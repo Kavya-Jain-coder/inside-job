@@ -62,5 +62,7 @@ function fromHere(directory: string): string {
 }
 
 function shellWord(text: string): string {
-  return /^[\w./<>-]+$/.test(text) ? text : `'${text.replaceAll("'", String.raw`'\''`)}'`;
+  if (/^[\w./<>-]+$/.test(text)) return text;
+  const escaped = text.replaceAll("'", String.raw`'\''`);
+  return `'${escaped}'`;
 }
