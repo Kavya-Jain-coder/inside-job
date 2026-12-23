@@ -957,7 +957,6 @@ class Shift {
 
   #planAfterLastLook(files: readonly SurveyedFile[]): void {
     const jobs = this.#ledger.jobs();
-    const isSettled = ({ state, outcome }: Job): boolean => outcome === 'needs-human' || (outcome === null && state === 'running');
     const settled = jobs.filter((job) => job.kind === 'wire' && isSettled(job)).flatMap((job) => (job.payload as JobPayload).bugs);
     const recalled = files.map((file) => withPast(file, this.#past, this.#ledger));
     const ids = this.#queueJobs(jobsAfterLastLook(recalled, [...this.#calledHarmless(), ...settled], this.#night));
@@ -1189,6 +1188,11 @@ function nightNumber(runDir: string): number | string {
 
 function withRepair(issue: SonarIssue, { number, url }: LastWord): SonarIssue {
   return { ...issue, repaired: { number, url } };
+}
+
+/** A last look plans no new job for its holes: it waits for the human, or it is still under way. */
+function isSettled({ state, outcome }: Job): boolean {
+  return outcome === 'needs-human' || (outcome === null && state === 'running');
 }
 
 function lookName(job: string): string {
