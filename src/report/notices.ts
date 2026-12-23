@@ -11,7 +11,10 @@ import {
   laterLookNote,
   noFixes,
   placeOf,
+  quietBlotter,
   renovations,
+  sentBackLines,
+  sentBackSpoken,
   shiftNotes,
   unconfirmedNote,
   waitingSince,
@@ -103,7 +106,7 @@ function blotterLine({ facts, clock }: PageParts): string {
     const time = hole.foundAt === null ? '' : `${clock.time(hole.foundAt)} `;
     return `${time}${placeOf(hole)}, ${sayChange(hole, (code) => clip(code, LONGEST_CODE))} (${stateOf(hole)})`;
   });
-  return someOf(entries, 'No break-ins');
+  return entries.length === 0 ? safe(quietBlotter(facts)) : someOf(entries, '');
 }
 
 function stateOf({ alarm, caughtByNow }: Hole): string {
@@ -139,7 +142,7 @@ export function bulletin({ facts, copy, clock, sample }: PageParts): string {
     mergesSpoken(facts),
     ...(branch === null ? [] : [branch]),
     waiting === 0 ? 'Nothing needs you.' : `${count(waiting, 'decision needs you', 'decisions need you')}.`,
-    correctionsSpoken(corrections(facts, copy, clock)),
+    correctionsSpoken(facts, corrections(facts, copy, clock)),
     `The weather at SonarQube: ${weather(facts).outlook.toLowerCase()}.`,
     `The details are in the paper. ${waiting === 0 ? 'Drink your coffee.' : 'Have a coffee first.'}`,
   ];
@@ -163,7 +166,8 @@ function mergesSpoken(facts: PageParts['facts']): string {
   return `${among} ${unconfirmedNote(facts)}`.trim();
 }
 
-function correctionsSpoken([first = '', ...others]: readonly string[]): string {
+function correctionsSpoken(facts: PageParts['facts'], [printed = '', ...others]: readonly string[]): string {
+  const first = sentBackLines(facts).includes(printed) ? sentBackSpoken(facts) : printed;
   if (others.length === 0) return `In corrections: ${first}`;
   const more = count(others.length, 'more correction is', 'more corrections are');
   return `In corrections: ${first} ${more} in print.`;

@@ -16,6 +16,7 @@ import {
   laterLookNote,
   noFixes,
   placeOf,
+  quietBlotter,
   renovations,
   shiftNotes,
   storySoFar,
@@ -243,11 +244,10 @@ function entry(kind: string, name: string): Html {
 
 function blotter(facts: NightFacts, clock: Clock): Html {
   const best = bestBreakIns(facts);
-  const quiet = facts.bugs.planted === 0 ? 'Nobody tried a door last night.' : 'Every planted bug was caught in the act.';
   const items = best.map((hole, index) => blotterEntry(hole, index, clock));
   return html`<section aria-labelledby="blotter">
 <h2 id="blotter">Police blotter</h2>
-${best.length === 0 ? html`<p>${quiet}</p>` : html`<ul class="columns">
+${best.length === 0 ? html`<p>${quietBlotter(facts)}</p>` : html`<ul class="columns">
 ${items}</ul>`}
 </section>`;
 }

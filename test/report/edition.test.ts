@@ -444,6 +444,119 @@ test('the paper counts the fixes that SonarQube confirmed, and says what became 
   );
 });
 
+/** Prints the paper, and tells what the Night Editor was given. */
+async function printAndTell(night: MadeUpNight): Promise<Edition & { told: EditorFacts }> {
+  let told: EditorFacts = {};
+  const edition = await print(night, (facts) => {
+    told = facts;
+    return Promise.reject(new Error('no copy'));
+  });
+  return { ...edition, told };
+}
+
+function calledBefore(night: MadeUpNight, time: string, keys: readonly string[]): void {
+  const bugs = keys.map((key) => ({ key, reason: 'Never read.', since: '2026-12-20T02:00:00Z', opinion: 2 }));
+  night.at(time, 'scout', 'known', { kind: 'harmless-before', file: 'lib/door.js', bugs });
+}
+
+/** A made-up night in which every missed bug had been called harmless before, and one repair was merged and confirmed. */
+function nightOfRepairs(t: TestContext): MadeUpNight {
+  const night = openNight(t);
+  clockIn(night, '22:00', { confirmsFixes: true, openIssues: 9 });
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], [{ key: 'a' }, { key: 'b', original: '&&', replacement: '||' }], 5);
+  calledBefore(night, '22:03', ['a', 'b']);
+  startJob(night, '22:10', { id: 'r', jobKind: 'renovate' });
+  mergeJob(night, '22:20', 'r', 1, []);
+  night.at('22:21', 'inspector', 'asked', { kind: 'last-word', renovation: 'r', number: 1, gone: true });
+  return night;
+}
+
+const KNOWN_HARMLESS = 'missed bugs that an earlier night had already called harmless';
+const ALARMS = 'missed bugs that now set off an alarm';
+const LEAD = 'the lead story';
+
+test('a night that fitted no alarm and merged repairs leads with the repairs', async (t) => {
+  const night = nightOfRepairs(t);
+  night.at('23:00', 'crew', 'clocked out', { kind: 'clock-out', reason: 'time', openIssues: 8 });
+  const { html, told } = await printAndTell(night);
+  const lead = html.replaceAll('&#39;', "'");
+  assert.match(lead, /<h2>A night of repairs: 1 SonarQube issue fixed<\/h2>/);
+  assert.match(lead, /The crew merged 1 repair, and SonarQube no longer reports that issue\. SonarQube's total went from 9 to 8 open issues, 1 fewer\. The crew planted 7 small bugs, and the tests missed 2, which an earlier night had already called harmless\./);
+  assert.match(String(told[LEAD]), /^the repairs/);
+  assert.deepEqual([told['SonarQube fixes merged'], told[KNOWN_HARMLESS]], [1, 2]);
+  for (const name of [ALARMS, 'planned kills', 'crashes the crew recovered from']) assert.ok(!(name in told), name);
+});
+
+test('an alarm keeps the burglar in the lead, and so does a repair that SonarQube did not confirm', async (t) => {
+  const wired = nightOfRepairs(t);
+  surveyFiles(wired, ['22:30', '22:31'], ['lib/roof.js'], [{ key: 'c', file: 'lib/roof.js' }]);
+  const before = await printAndTell(wired);
+  assert.equal(before.told[ALARMS], 0, 'a hole without an alarm is worth a zero');
+  assert.match(before.html, /the tests missed 3 before the night, and 3 would still go unnoticed\. An earlier night had already called 2 of those harmless\./);
+  startJob(wired, '22:40', { id: 'w', holes: ['c'] });
+  mergeJob(wired, '22:50', 'w', 2, ['c']);
+  const { html, told } = await printAndTell(wired);
+  assert.match(html, /<h2>Burglar gets in 3 times; 1 of those doors now has an alarm<\/h2>/);
+  assert.deepEqual([told[LEAD], told[ALARMS]], [undefined, 1]);
+
+  const survived = nightOfRepairs(t);
+  survived.at('22:30', 'inspector', 'asked again', { kind: 'last-word', renovation: 'r', number: 1, gone: false });
+  assert.match((await print(survived)).html, /<h2>Burglar gets in 2 times; all of it known to be harmless<\/h2>/);
+});
+
+const SENT_BACK = 'repairs that passed every test but were refused, because planted bugs that the tests used to catch got past them';
+
+/** A made-up renovation whose first try let bug `x` past, although every test was green. */
+function sendBack(night: MadeUpNight, minute: number, id: string): void {
+  const proof = { kind: 'proof', job: id, green: true, attempt: 1 };
+  startJob(night, `22:${minute}`, { id, jobKind: 'renovate', function: id });
+  night.at(`22:${minute}`, 'burglar', 'before', { ...proof, caught: ['x', 'y'], stillOpen: [] });
+  night.at(`22:${minute + 1}`, 'burglar', 'after', { ...proof, caught: ['y'], stillOpen: ['x'] });
+}
+
+test('a repair that was sent back is told with its end, and is no failed proof', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  sendBack(night, 10, 'knock');
+  night.at('22:12', 'burglar', 'after', { kind: 'proof', job: 'knock', green: true, caught: ['x', 'y'], stillOpen: [], attempt: 2 });
+  openPullRequest(night, '22:13', 'knock', 7);
+  night.at('22:14', 'inspector', 'merged', { kind: 'merged', job: 'knock', number: 7 });
+  const first = await printAndTell(night);
+  const story = "Tirion's first try at repairing knock() passed every test, but 1 planted bug that the tests used to catch got past them. The crew sent it back, and the next try was merged in pull request #7.";
+  assert.ok(section(first.html, 'corrections').replaceAll('&#39;', "'").includes(story));
+  assert.doesNotMatch(first.html, /proofs? failed/);
+  assert.match(first.bulletin, /In corrections: 1 repair passed every test but let planted bugs past, so the crew refused it\./);
+  assert.doesNotMatch(first.bulletin, /knock/);
+  assert.equal(first.told[SENT_BACK], 1);
+
+  sendBack(night, 20, 'swing');
+  finishJob(night, '22:23', 'swing', 'needs-human', 'Three tries.');
+  sendBack(night, 30, 'creak');
+  sendBack(night, 40, 'latch');
+  const { html, told } = await printAndTell(night);
+  const corrections = section(html, 'corrections');
+  assert.match(corrections, /swing\(\) passed every test, .+ in the end it left the job to you\. The same happened to 2 more repairs\./);
+  assert.doesNotMatch(corrections, /creak|proofs? failed/);
+  assert.equal(told[SENT_BACK], 4);
+});
+
+test('the blotter leaves out what an earlier night called harmless, and has what only a later look found', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], [{ key: 'a' }, { key: 'b', original: '&&', replacement: '||' }]);
+  calledBefore(night, '22:03', ['a', 'b']);
+  const quiet = 'Nothing new: 2 bugs that got past the tests are left out, because an earlier night had called them harmless.';
+  const nothing = await print(night);
+  assert.ok(section(nothing.html, 'blotter').endsWith(quiet));
+  assert.ok(nothing.markdown.includes(`**Police blotter:** ${quiet}\n`));
+
+  surveyFiles(night, ['23:01', '23:02'], ['lib/door.js'], [{ key: 'a2', line: 14 }, { key: 'new', line: 30, function: 'findKey' }]);
+  surveyFiles(night, ['23:11', '23:12'], ['lib/door.js'], [{ key: 'a3', line: 15 }, { key: 'new2', line: 31, function: 'findKey' }]);
+  const blotter = section((await print(night)).html, 'blotter');
+  assert.match(blotter, /23:02\. lib\/door\.js, line 30, in findKey\./);
+  assert.equal(blotter.match(/Suspect/g)?.length, 1);
+});
+
 /** A made-up night for a human, with three jobs on its branch. */
 function nightForHuman(t: TestContext, verdict: LogData | null): MadeUpNight {
   const night = openNight(t);

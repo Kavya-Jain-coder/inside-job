@@ -296,6 +296,32 @@ test('a bug called harmless stays open without failing the proof', (t) => {
   assert.equal(nightFacts(night.ledger).mishaps.failedProofs, 1);
 });
 
+test('a bug that an earlier night called harmless stays open without failing the proof either', (t) => {
+  const night = openNight(t);
+  const proof = { kind: 'proof', job: 'r', green: true, attempt: 1 };
+  night.at('22:01', 'scout', 'known', { kind: 'harmless-before', file: 'lib/door.js', bugs: [{ key: 'old', reason: 'Never read.' }] });
+  startJob(night, '22:09', { id: 'r', jobKind: 'renovate' });
+  night.at('22:10', 'burglar', 'proved', { ...proof, caught: ['a'], stillOpen: ['old'] });
+  assert.equal(nightFacts(night.ledger).mishaps.failedProofs, 0);
+  night.at('22:20', 'burglar', 'red', { ...proof, green: false, caught: [], stillOpen: [] });
+  assert.equal(nightFacts(night.ledger).mishaps.failedProofs, 1);
+});
+
+test('the tries of a repair that let bugs past count once each, also when a killed crew logged one twice', (t) => {
+  const night = openNight(t);
+  const prove = (time: string, attempt: number, caught: readonly string[], stillOpen: readonly string[]): void =>
+    night.at(time, 'burglar', 'proof', { kind: 'proof', job: 'r', green: true, caught, stillOpen, attempt });
+  startJob(night, '22:09', { id: 'r', jobKind: 'renovate' });
+  prove('22:10', 1, ['a', 'b', 'c'], []);
+  prove('22:11', 1, ['b', 'c'], ['a']);
+  prove('22:12', 1, ['b', 'c'], ['a']);
+  prove('22:13', 2, ['c'], ['a', 'b']);
+  prove('22:14', 4, ['a', 'b', 'c'], []);
+  const { sentBack, mishaps } = nightFacts(night.ledger);
+  assert.deepEqual(sentBack.map(({ job, ...story }) => [job.id, story]), [['r', { bugs: 2, tries: 2, isFirstTry: false, isNextTheLast: false }]]);
+  assert.equal(mishaps.failedProofs, 0);
+});
+
 test('only the last verdict on a pull request is its state', (t) => {
   const night = openNight(t);
   gate(night, '22:10', 'a', 1, 'failed');

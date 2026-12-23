@@ -1,14 +1,51 @@
-import { decisions } from './decisions.ts';
+import { decisions, functionName } from './decisions.ts';
 import type { Decision } from './decisions.ts';
 import type { EditorFacts, Template } from './desk.ts';
-import { isFix, totalsOf } from './facts.ts';
-import type { Hole, JobFacts, LaterLook, NightBranch, NightFacts, Rest, Restart, Totals, Wait } from './facts.ts';
+import { isFix, setsOffAlarm, totalsOf } from './facts.ts';
+import type { Hole, JobFacts, LaterLook, NightBranch, NightFacts, Rest, Restart, SentBack, Totals, Wait } from './facts.ts';
 import { clip, count, dollars, duration, figure, list, listSome, pullRequestName, times } from './phrases.ts';
 import type { Clock } from './phrases.ts';
 
 /** The template sentences. Every number in them comes from the facts. */
 
-export function leadTemplate({ bugs, holes }: NightFacts): Template {
+export function leadTemplate(facts: NightFacts): Template {
+  return isNightOfRepairs(facts) ? repairsTemplate(facts) : burglarTemplate(facts);
+}
+
+/** A night that fitted no alarm and merged repairs that count. Then the repairs are the news. */
+function isNightOfRepairs(facts: NightFacts): boolean {
+  return totalsOf(facts).closed === 0 && renovations(facts).length > 0;
+}
+
+function repairsTemplate(facts: NightFacts): Template {
+  const { before, after } = facts.openIssues;
+  const fixed = renovations(facts);
+  // An older ledger does not say what SonarQube thought of the repairs afterwards.
+  const isConfirmed = fixed.every(({ lastWord }) => lastWord === 'gone');
+  const those = fixed.length === 1 ? 'that issue' : 'those issues';
+  const confirmed = isConfirmed ? `, and SonarQube no longer reports ${those}` : '';
+  const merged = `The crew merged ${count(fixed.length, 'repair')}${confirmed}.`;
+  const total = before === null || after === null ? '' : issuesMoved(before, after);
+  return {
+    headline: `A night of repairs: ${count(fixed.length, 'SonarQube issue')} fixed`,
+    sentence: [merged, total, bugsBesideRepairs(facts)].filter((part) => part !== '').join(' '),
+  };
+}
+
+function bugsBesideRepairs({ bugs, knownHarmless }: NightFacts): string {
+  const { missedBefore, missedNow } = bugs;
+  if (!missedBefore.known || !missedNow.known) return '';
+  const planted = `The crew planted ${count(bugs.planted, 'small bug')}`;
+  const missed = missedBefore.value;
+  if (missed === 0) return `${planted}, and the tests caught all of them in the first look.`;
+  if (knownHarmless === missed) {
+    return `${planted}, and the tests missed ${figure(missed)}, which an earlier night had already called harmless.`;
+  }
+  const known = said(knownHarmless, (n) => ` An earlier night had already called ${figure(n)} of those harmless.`);
+  return `${planted}; the tests missed ${figure(missed)} before the night, and ${figure(missedNow.value)} would still go unnoticed.${known}`;
+}
+
+function burglarTemplate({ bugs, holes, knownHarmless }: NightFacts): Template {
   const { planted, wired } = bugs;
   if (!bugs.missedBefore.known || !bugs.missedNow.known) {
     return { headline: 'Quiet night: nobody tried a door', sentence: 'The crew planted no bugs, so this paper cannot say how good the tests are.' };
@@ -29,7 +66,7 @@ export function leadTemplate({ bugs, holes }: NightFacts): Template {
     };
   }
   return {
-    headline: `Burglar gets in ${times(missed)}; ${doors(missed, wired)}`,
+    headline: `Burglar gets in ${times(missed)}; ${knownHarmless === missed ? 'all of it known to be harmless' : doors(missed, wired)}`,
     sentence:
       `The crew planted ${count(planted, 'small bug')}; the tests missed ${figure(missed)} before the night, ` +
       `${figure(wired)} of those now set off an alarm, and ${figure(bugs.missedNow.value)} would still go unnoticed.`,
@@ -109,8 +146,13 @@ export function waitingSince({ since }: Pick<Decision, 'since'>, clock: Clock): 
 
 /** What the Night Editor is told. A number that is not known is not mentioned. */
 export function editorFacts(facts: NightFacts, clock: Clock): EditorFacts {
-  const { bugs, unattendedMs, repo, shift, tests, openIssues } = facts;
+  const { bugs, unattendedMs, repo, shift, tests, openIssues, knownHarmless } = facts;
+  const fixes = renovations(facts).length;
+  const triedToFix = facts.jobs.some(({ kind }) => kind === 'renovate');
+  const hadHoles = bugs.missedBefore.known && bugs.missedBefore.value > knownHarmless;
   return {
+    ...(isNightOfRepairs(facts) ? { 'the lead story': 'the repairs, because the night fitted no alarm' } : {}),
+    ...(triedToFix ? { 'SonarQube fixes merged': fixes } : {}),
     ...(repo === null ? {} : { repository: repo }),
     ...(shift.endedAt === null ? {} : { date: clock.date(shift.endedAt) }),
     ...(unattendedMs.known ? { 'time the crew worked alone': duration(unattendedMs.value) } : {}),
@@ -120,16 +162,22 @@ export function editorFacts(facts: NightFacts, clock: Clock): EditorFacts {
     'bugs planted': bugs.planted,
     'bugs the tests caught': bugs.caught,
     ...(bugs.missedBefore.known ? { 'bugs the tests missed before the night': bugs.missedBefore.value } : {}),
+    ...factAbove0('missed bugs that an earlier night had already called harmless', knownHarmless),
     ...(bugs.missedNow.known ? { 'bugs the tests still miss now': bugs.missedNow.value } : {}),
-    'missed bugs that now set off an alarm': bugs.wired,
-    'SonarQube fixes merged': renovations(facts).length,
+    ...(hadHoles || bugs.wired > 0 ? { 'missed bugs that now set off an alarm': bugs.wired } : {}),
+    ...factAbove0('repairs that passed every test but were refused, because planted bugs that the tests used to catch got past them', facts.sentBack.length),
     ...(unconfirmed(facts).length === 0 ? {} : { 'merged repairs that SonarQube has not confirmed': unconfirmed(facts).length }),
     ...branchFacts(facts),
     ...(survived(facts).length === 0 ? {} : { 'merged repairs that did not solve their SonarQube issue': survived(facts).length }),
     'decisions waiting for a human': decisions(facts).length,
-    'crashes the crew recovered from': crashes(facts).length,
-    'planned kills': facts.drills.length,
+    ...factAbove0('crashes the crew recovered from', crashes(facts).length),
+    ...factAbove0('planned kills', facts.drills.length),
   };
+}
+
+/** For a fact that says nothing when it is zero. */
+function factAbove0(name: string, value: number): EditorFacts {
+  return value === 0 ? {} : { [name]: value };
 }
 
 function branchFacts(facts: NightFacts): EditorFacts {
@@ -219,7 +267,8 @@ export function bestBreakIns(facts: NightFacts): Hole[] {
   };
   const alarmFirst = (a: Hole, b: Hole): number => worth(b) - worth(a);
   // A hole that a later look found again was already in the paper under its first key.
-  const candidates = facts.holes.filter((hole) => hole.look === 0 || hole.alarm !== null);
+  const isNew = ({ look, isRepeat }: Hole): boolean => look === 0 || (look !== null && !isRepeat);
+  const candidates = facts.holes.filter((hole) => (isNew(hole) || hole.alarm !== null) && !isOldNews(hole));
   const rooms = Map.groupBy(candidates, (hole) => JSON.stringify([hole.file, hole.function]));
   return [...rooms.values()]
     .flatMap((room) => room.toSorted(alarmFirst).map((hole, turn) => ({ hole, turn })))
@@ -227,6 +276,20 @@ export function bestBreakIns(facts: NightFacts): Hole[] {
     .slice(0, MOST_BREAK_INS)
     .map(({ hole }) => hole)
     .toSorted((a, b) => (a.foundAt ?? '').localeCompare(b.foundAt ?? ''));
+}
+
+/** An earlier night had called it harmless, and nothing has shown otherwise since. */
+function isOldNews(hole: Hole): boolean {
+  return hole.calledBefore && !setsOffAlarm(hole);
+}
+
+/** Said where there is no break-in to tell of. */
+export function quietBlotter({ bugs, holes }: NightFacts): string {
+  if (bugs.planted === 0) return 'Nobody tried a door last night.';
+  const old = holes.filter((hole) => isOldNews(hole) && !hole.isRepeat).length;
+  if (old === 0) return 'Every planted bug was caught in the act.';
+  const [were, them] = old === 1 ? ['is', 'it'] : ['are', 'them'];
+  return `Nothing new: ${count(old, 'bug')} that got past the tests ${were} left out, because an earlier night had called ${them} harmless.`;
 }
 
 /** Tirion called it harmless, and then a second opinion found a test that catches it. */
@@ -251,6 +314,7 @@ export function corrections(facts: NightFacts, desk: Readonly<{ cut: number; edi
   const wrong = [
     ...processTroubles(facts, clock),
     ...restLines(facts.rests, clock),
+    ...sentBackLines(facts),
     ...jobTroubles(facts),
     limitLine(facts),
     survivorLine(survived(facts)),
@@ -327,6 +391,45 @@ function commonGround({ reason, step, file }: Rest['common']): string {
   if (reason !== null) return `They failed for the same reason${where}: “${clip(reason, LONGEST_REASON)}”`;
   if (step !== null) return `All of them stopped at the step “${step}”${where}.`;
   return file === null ? 'The ledger shows nothing that they had in common.' : `All of them were in ${file}.`;
+}
+
+const MOST_SENT_BACK = 2;
+
+/** Repairs that looked good to every test, and were not. */
+export function sentBackLines({ sentBack }: NightFacts): string[] {
+  return [
+    ...sentBack.slice(0, MOST_SENT_BACK).map(sentBackStory),
+    said(Math.max(0, sentBack.length - MOST_SENT_BACK), (n) => `The same happened to ${count(n, 'more repair')}.`),
+  ].filter((line) => line !== '');
+}
+
+/** For the bulletin, which holds no names from the target. */
+export function sentBackSpoken({ sentBack }: NightFacts): string {
+  const [passed, them] = sentBack.length === 1 ? ['1 repair', 'it'] : [`${figure(sentBack.length)} repairs`, 'them'];
+  return `${passed} passed every test but let planted bugs past, so the crew refused ${them}.`;
+}
+
+function sentBackStory(story: SentBack): string {
+  const { job, bugs, tries, isFirstTry } = story;
+  const several = tries === 1 ? 'One' : figure(tries);
+  const tried = isFirstTry ? "Tirion's first try" : `${several} of Tirion's tries`;
+  const got = `${count(bugs, 'planted bug')} that the tests used to catch got past them`;
+  return `${tried} at repairing ${functionName(job)} passed every test, but ${got}. ${endOfStory(story)}`;
+}
+
+function endOfStory({ job, isNextTheLast }: SentBack): string {
+  switch (job.outcome) {
+    case 'merged': {
+      const where = pullRequestName(job.pullRequest ?? { number: null, url: null });
+      return `The crew sent it back, and ${isNextTheLast ? 'the next' : 'a later'} try was merged in ${where}.`;
+    }
+    case 'needs-human':
+      return 'The crew refused that, and in the end it left the job to you.';
+    case 'unfinished':
+      return 'The crew refused that, and the shift ended before the job did.';
+    default:
+      return 'The crew refused that, and later the job was no longer needed.';
+  }
 }
 
 function jobTroubles(facts: NightFacts): string[] {
