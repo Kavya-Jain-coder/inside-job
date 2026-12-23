@@ -171,7 +171,7 @@ export class Past {
     }
     return new Map(
       [...newest].flatMap(([key, job]): Array<[string, string]> => {
-        if (job === undefined || job.payload.file !== file || this.#merged.has(job.id)) return [];
+        if (job?.payload.file !== file || this.#merged.has(job.id)) return [];
         const { payload } = job;
         const place = functionNow(file, text, payload.function, payload.issue?.line);
         return place !== undefined && isUnchanged(payload, text, place) ? [[key, job.id]] : [];
