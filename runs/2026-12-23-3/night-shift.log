@@ -1,0 +1,380 @@
+2026-12-23 16:35:17  crew       Starting night 2026-12-23-3.
+2026-12-23 16:35:25  crew       clocks in to work on Kavya-Jain-coder/picomatch at bede67ee3
+2026-12-23 16:35:25  crew       knows 4 earlier nights
+2026-12-23 16:35:28  burglar    picks lib/constants.js, lib/utils.js, lib/picomatch.js, lib/scan.js, lib/parse.js, index.js for tonight's round 1
+2026-12-23 16:35:29  burglar    casing lib/constants.js, lib/utils.js, lib/picomatch.js, lib/scan.js, lib/parse.js, index.js: 1942 ways in, 0 already known
+2026-12-23 16:35:49  burglar    got in at lib/scan.js:105
+2026-12-23 16:35:49  burglar    got in at lib/scan.js:110
+2026-12-23 16:35:52  burglar    got in at lib/scan.js:164
+2026-12-23 16:35:55  burglar    got in at lib/scan.js:193
+2026-12-23 16:35:55  burglar    got in at lib/scan.js:198
+2026-12-23 16:35:55  burglar    got in at lib/scan.js:202
+2026-12-23 16:35:57  burglar    got in at lib/scan.js:220
+2026-12-23 16:35:57  burglar    got in at lib/scan.js:230
+2026-12-23 16:35:58  burglar    got in at lib/scan.js:238
+2026-12-23 16:36:00  burglar    got in at lib/scan.js:259
+2026-12-23 16:36:01  burglar    got in at lib/scan.js:272
+2026-12-23 16:36:02  burglar    got in at lib/scan.js:277
+2026-12-23 16:36:03  burglar    got in at lib/scan.js:287
+2026-12-23 16:36:03  burglar    got in at lib/scan.js:297
+2026-12-23 16:36:13  burglar    got in at lib/parse.js:111
+2026-12-23 16:36:19  burglar    got in at lib/parse.js:131
+2026-12-23 16:36:19  burglar    got in at lib/parse.js:131
+2026-12-23 16:36:21  burglar    got in at lib/parse.js:145
+2026-12-23 16:36:23  burglar    got in at lib/parse.js:155
+2026-12-23 16:36:23  burglar    got in at lib/parse.js:161
+2026-12-23 16:36:27  burglar    got in at lib/parse.js:174
+2026-12-23 16:36:28  burglar    got in at lib/parse.js:184
+2026-12-23 16:36:30  burglar    got in at lib/parse.js:189
+2026-12-23 16:36:32  burglar    got in at lib/parse.js:198
+2026-12-23 16:36:33  burglar    got in at lib/parse.js:203
+2026-12-23 16:36:34  burglar    got in at lib/parse.js:212
+2026-12-23 16:37:06  burglar    got in at lib/parse.js:463
+2026-12-23 16:37:07  burglar    got in at lib/parse.js:467
+2026-12-23 16:37:07  burglar    got in at lib/parse.js:472
+2026-12-23 16:37:08  burglar    got in at lib/parse.js:472
+2026-12-23 16:37:12  burglar    got in at lib/parse.js:496
+2026-12-23 16:37:16  burglar    got in at lib/parse.js:524
+2026-12-23 16:37:29  burglar    got in at lib/parse.js:691
+2026-12-23 16:37:45  burglar    got in at lib/parse.js:915
+2026-12-23 16:37:45  burglar    got in at lib/parse.js:915
+2026-12-23 16:37:47  burglar    got in at lib/parse.js:952
+2026-12-23 16:37:47  burglar    got in at lib/parse.js:951
+2026-12-23 16:37:47  burglar    got in at lib/parse.js:952
+2026-12-23 16:37:49  burglar    got in at lib/parse.js:1003
+2026-12-23 16:37:49  burglar    got in at lib/parse.js:1003
+2026-12-23 16:38:03  burglar    got in at lib/parse.js:1138
+2026-12-23 16:38:12  burglar    got in at lib/parse.js:1166
+2026-12-23 16:38:14  burglar    got in at lib/parse.js:1186
+2026-12-23 16:38:23  burglar    got in at lib/parse.js:1215
+2026-12-23 16:38:33  burglar    got in at lib/parse.js:1329
+2026-12-23 16:38:34  burglar    got in at lib/parse.js:1329
+2026-12-23 16:38:35  burglar    got in at lib/parse.js:1369
+2026-12-23 16:38:37  burglar    planted 1942: 1858 caught, 47 got away, 37 timed out
+2026-12-23 16:38:38  scout      asks nobody again about 14 bugs in lib/scan.js that an earlier night called harmless
+2026-12-23 16:38:58  scout      asks nobody again about 33 bugs in lib/parse.js that an earlier night called harmless
+2026-12-23 16:39:15  scout      leaves javascript:S7780 at lib/constants.js:3 alone. No bug can be planted around it, so nothing would notice a mistake.
+2026-12-23 16:39:15  scout      leaves javascript:S7780 at lib/constants.js:12 alone. No bug can be planted around it, so nothing would notice a mistake.
+2026-12-23 16:39:15  scout      leaves javascript:S7780 at lib/constants.js:13 alone. No bug can be planted around it, so nothing would notice a mistake.
+2026-12-23 16:39:15  scout      leaves javascript:S7780 at lib/constants.js:14 alone. No bug can be planted around it, so nothing would notice a mistake.
+2026-12-23 16:39:15  scout      leaves javascript:S7780 at lib/constants.js:15 alone. No bug can be planted around it, so nothing would notice a mistake.
+2026-12-23 16:39:15  scout      leaves javascript:S7780 at lib/constants.js:77 alone. No bug can be planted around it, so nothing would notice a mistake.
+2026-12-23 16:39:15  scout      leaves javascript:S7780 at lib/constants.js:78 alone. No bug can be planted around it, so nothing would notice a mistake.
+2026-12-23 16:39:15  scout      leaves javascript:S7780 at lib/constants.js:79 alone. No bug can be planted around it, so nothing would notice a mistake.
+2026-12-23 16:39:15  scout      leaves javascript:S7780 at lib/constants.js:81 alone. No bug can be planted around it, so nothing would notice a mistake.
+2026-12-23 16:39:15  scout      leaves javascript:S7780 at lib/constants.js:83 alone. No bug can be planted around it, so nothing would notice a mistake.
+2026-12-23 16:39:15  scout      leaves javascript:S7780 at lib/constants.js:85 alone. No bug can be planted around it, so nothing would notice a mistake.
+2026-12-23 16:39:15  scout      leaves javascript:S8786 at lib/constants.js:102 alone. No bug can be planted around it, so nothing would notice a mistake.
+2026-12-23 16:39:15  scout      leaves javascript:S7780 at lib/utils.js:14 alone. No bug can be planted around it, so nothing would notice a mistake.
+2026-12-23 16:39:15  crew       leaves a job to the human: Fix scan(): Refactor this function to reduce its Cognitive Complexity from 208 to the 15 allowed
+2026-12-23 16:39:15  crew       Fix scan(): Refactor this function to reduce its Cognitive Complexity from 208 to the 15 allowed: needs-human. The complexity of scan() is 208. Above 60 the crew only adds tests, so its SonarQube issues are yours.
+2026-12-23 16:39:15  scout      leaves javascript:S7758 at lib/scan.js:78 alone. The complexity of scan() is 208. Above 60 the crew only adds tests, so its SonarQube issues are yours.
+2026-12-23 16:39:15  scout      leaves javascript:S7758 at lib/scan.js:81 alone. The complexity of scan() is 208. Above 60 the crew only adds tests, so its SonarQube issues are yours.
+2026-12-23 16:39:15  scout      leaves javascript:S4165 at lib/scan.js:202 alone. The complexity of scan() is 208. Above 60 the crew only adds tests, so its SonarQube issues are yours.
+2026-12-23 16:39:15  scout      leaves javascript:S7758 at lib/scan.js:327 alone. The complexity of scan() is 208. Above 60 the crew only adds tests, so its SonarQube issues are yours.
+2026-12-23 16:39:15  scout      8 jobs planned: 8 functions with SonarQube issues first
+2026-12-23 16:39:15  crew       takes a job: Fix analyzeRepeatedExtglob(): Refactor this function to reduce its Cognitive Complexity from 16 to…
+2026-12-23 16:39:15  burglar    starts step 1 of 9, case
+2026-12-23 16:39:37  burglar    hands over to the locksmith: The tests catch 40 of 40 bugs in analyzeRepeatedExtglob().
+2026-12-23 16:39:37  burglar    finished step 1 of 9, case
+2026-12-23 16:39:37  locksmith  starts step 2 of 9, fit
+2026-12-23 16:39:37  locksmith  hands over to the burglar: Every alarm in analyzeRepeatedExtglob() is in place, so there is nothing to wire.
+2026-12-23 16:39:37  locksmith  finished step 2 of 9, fit
+2026-12-23 16:39:37  burglar    starts step 3 of 9, prove
+2026-12-23 16:39:50  burglar    the real code is green; 40 caught, 0 still open
+2026-12-23 16:39:50  burglar    hands over to the renovator: The check is green and 40 bugs set off an alarm.
+2026-12-23 16:39:50  burglar    finished step 3 of 9, prove
+2026-12-23 16:39:50  renovator  starts step 4 of 9, renovate
+2026-12-23 16:40:42  renovator  Tirion worked 50 s on try 1: done
+2026-12-23 16:40:42  renovator  hands over to the burglar: Try 1 is in the workbench, ready to be tested.
+2026-12-23 16:40:42  renovator  finished step 4 of 9, renovate
+2026-12-23 16:40:42  burglar    starts step 5 of 9, prove-again
+2026-12-23 16:40:50  burglar    22 of 40 bugs can be planted again in the new code
+2026-12-23 16:40:59  burglar    the real code is green; 22 caught, 0 still open
+2026-12-23 16:40:59  burglar    hands over to the inspector: 22 of 22 planted bugs caught, and the check is green.
+2026-12-23 16:40:59  burglar    finished step 5 of 9, prove-again
+2026-12-23 16:40:59  inspector  starts step 6 of 9, open
+2026-12-23 16:41:09  inspector  pull request 149 is at 03f037247: https://github.com/Kavya-Jain-coder/picomatch/pull/149
+2026-12-23 16:41:09  inspector  finished step 6 of 9, open
+2026-12-23 16:41:09  inspector  starts step 7 of 9, gate
+2026-12-23 16:41:34  inspector  SonarQube's gate for 03f037247: passed, 0 issues
+2026-12-23 16:41:50  inspector  GitHub's checks for 03f037247: passed
+2026-12-23 16:41:50  inspector  finished step 7 of 9, gate
+2026-12-23 16:41:50  inspector  starts step 8 of 9, merge
+2026-12-23 16:41:57  inspector  merged pull request 149 as d02d5e56b
+2026-12-23 16:41:57  inspector  finished step 8 of 9, merge
+2026-12-23 16:41:57  crew       starts step 9 of 9, close
+2026-12-23 16:41:57  crew       finished step 9 of 9, close
+2026-12-23 16:41:57  crew       Fix analyzeRepeatedExtglob(): Refactor this function to reduce its Cognitive Complexity from 16 to…: merged. 22 of 22 planted bugs caught, and the gate and the checks passed.
+2026-12-23 16:42:25  inspector  SonarQube no longer reports the issue that pull request 149 was for
+2026-12-23 16:42:29  inspector  told pull request 149 what SonarQube says now
+2026-12-23 16:42:32  burglar    casing lib/parse.js: 44 ways in, 0 already known
+2026-12-23 16:42:35  burglar    planted 44: 44 caught, 0 got away, 0 timed out
+2026-12-23 16:42:37  scout      after "Fix analyzeRepeatedExtglob(): Refactor this function to reduce its Cognitive Complexity from 16 to…": 1 more to do there first
+2026-12-23 16:42:37  crew       takes a job: Fix analyzeRepeatedExtglob(): Use `.includes()` instead of `.some()` when checking value existence
+2026-12-23 16:42:37  burglar    starts step 1 of 9, case
+2026-12-23 16:42:42  burglar    hands over to the locksmith: The tests catch 18 of 18 bugs in analyzeRepeatedExtglob().
+2026-12-23 16:42:42  burglar    finished step 1 of 9, case
+2026-12-23 16:42:42  locksmith  starts step 2 of 9, fit
+2026-12-23 16:42:42  locksmith  hands over to the burglar: Every alarm in analyzeRepeatedExtglob() is in place, so there is nothing to wire.
+2026-12-23 16:42:42  locksmith  finished step 2 of 9, fit
+2026-12-23 16:42:42  burglar    starts step 3 of 9, prove
+2026-12-23 16:42:44  burglar    the real code is green; 18 caught, 0 still open
+2026-12-23 16:42:44  burglar    hands over to the renovator: The check is green and 18 bugs set off an alarm.
+2026-12-23 16:42:44  burglar    finished step 3 of 9, prove
+2026-12-23 16:42:44  renovator  starts step 4 of 9, renovate
+2026-12-23 16:43:06  renovator  Tirion worked 22 s on try 1: done
+2026-12-23 16:43:06  renovator  hands over to the burglar: Try 1 is in the workbench, ready to be tested.
+2026-12-23 16:43:06  renovator  finished step 4 of 9, renovate
+2026-12-23 16:43:06  burglar    starts step 5 of 9, prove-again
+2026-12-23 16:43:09  burglar    18 of 18 bugs can be planted again in the new code
+2026-12-23 16:43:12  burglar    the real code is green; 18 caught, 0 still open
+2026-12-23 16:43:12  burglar    hands over to the inspector: 18 of 18 planted bugs caught, and the check is green.
+2026-12-23 16:43:12  burglar    finished step 5 of 9, prove-again
+2026-12-23 16:43:12  inspector  starts step 6 of 9, open
+2026-12-23 16:43:21  inspector  pull request 150 is at adb1dd1cb: https://github.com/Kavya-Jain-coder/picomatch/pull/150
+2026-12-23 16:43:21  inspector  finished step 6 of 9, open
+2026-12-23 16:43:21  inspector  starts step 7 of 9, gate
+2026-12-23 16:43:45  inspector  SonarQube's gate for adb1dd1cb: passed, 0 issues
+2026-12-23 16:43:57  inspector  GitHub's checks for adb1dd1cb: passed
+2026-12-23 16:43:57  inspector  finished step 7 of 9, gate
+2026-12-23 16:43:57  inspector  starts step 8 of 9, merge
+2026-12-23 16:44:04  inspector  merged pull request 150 as 15f2a3b11
+2026-12-23 16:44:04  inspector  finished step 8 of 9, merge
+2026-12-23 16:44:04  crew       starts step 9 of 9, close
+2026-12-23 16:44:04  crew       finished step 9 of 9, close
+2026-12-23 16:44:04  crew       Fix analyzeRepeatedExtglob(): Use `.includes()` instead of `.some()` when checking value existence: merged. 18 of 18 planted bugs caught, and the gate and the checks passed.
+2026-12-23 16:44:45  inspector  SonarQube no longer reports the issue that pull request 150 was for
+2026-12-23 16:44:48  inspector  told pull request 150 what SonarQube says now
+2026-12-23 16:44:50  burglar    casing lib/parse.js: 18 ways in, 0 already known
+2026-12-23 16:44:52  burglar    planted 18: 18 caught, 0 got away, 0 timed out
+2026-12-23 16:44:53  scout      after "Fix analyzeRepeatedExtglob(): Use `.includes()` instead of `.some()` when checking value existence": nothing follows
+2026-12-23 16:44:53  crew       takes a job: Fix parseRepeatedExtglob(): Refactor this function to reduce its Cognitive Complexity from 33 to…
+2026-12-23 16:44:53  burglar    starts step 1 of 9, case
+2026-12-23 16:45:25  burglar    hands over to the locksmith: The tests catch 67 of 73 bugs in parseRepeatedExtglob().
+2026-12-23 16:45:25  burglar    finished step 1 of 9, case
+2026-12-23 16:45:25  locksmith  starts step 2 of 9, fit
+2026-12-23 16:45:26  locksmith  hands over to the burglar: Every alarm in parseRepeatedExtglob() is in place, so there is nothing to wire.
+2026-12-23 16:45:26  locksmith  finished step 2 of 9, fit
+2026-12-23 16:45:26  burglar    starts step 3 of 9, prove
+2026-12-23 16:45:31  burglar    the real code is green; 67 caught, 6 still open
+2026-12-23 16:45:31  burglar    hands over to the renovator: The check is green and 67 bugs set off an alarm.
+2026-12-23 16:45:31  burglar    finished step 3 of 9, prove
+2026-12-23 16:45:31  renovator  starts step 4 of 9, renovate
+2026-12-23 16:46:47  renovator  Tirion worked 74 s on try 1: done
+2026-12-23 16:46:47  renovator  hands over to the burglar: Try 1 is in the workbench, ready to be tested.
+2026-12-23 16:46:47  renovator  finished step 4 of 9, renovate
+2026-12-23 16:46:47  burglar    starts step 5 of 9, prove-again
+2026-12-23 16:46:56  burglar    27 of 67 bugs can be planted again in the new code
+2026-12-23 16:47:04  burglar    the real code is green; 26 caught, 1 still open
+2026-12-23 16:47:16  inspector  try 1 did not pass (proof); it goes back to Tirion
+2026-12-23 16:47:16  inspector  hands over to the renovator: The proof check refused the result. The tests used to catch a planted bug at lib/parse.js:214, where the value 1 is changed to 2, and after your change they miss it. Find out what in your change stopped the tests from noticing that value. If you changed the code around lib/parse.js:214, make sure its behaviour is the same as before and that the existing tests still reach it. If you changed a test, restore the assertion that depended on this value. If the bug is still missed, add or strengthen
+2026-12-23 16:48:06  renovator  Tirion worked 49 s on try 2: done
+2026-12-23 16:48:06  renovator  hands over to the burglar: Try 2 is in the workbench, ready to be tested.
+2026-12-23 16:48:12  burglar    31 of 67 bugs can be planted again in the new code
+2026-12-23 16:48:15  burglar    the real code is green; 31 caught, 0 still open
+2026-12-23 16:48:15  burglar    hands over to the inspector: 31 of 31 planted bugs caught, and the check is green.
+2026-12-23 16:48:15  burglar    finished step 5 of 9, prove-again
+2026-12-23 16:48:15  inspector  starts step 6 of 9, open
+2026-12-23 16:48:27  inspector  pull request 151 is at 474ac030e: https://github.com/Kavya-Jain-coder/picomatch/pull/151
+2026-12-23 16:48:27  inspector  finished step 6 of 9, open
+2026-12-23 16:48:27  inspector  starts step 7 of 9, gate
+2026-12-23 16:49:03  inspector  SonarQube's gate for 474ac030e: passed, 0 issues
+2026-12-23 16:49:04  inspector  GitHub's checks for 474ac030e: passed
+2026-12-23 16:49:04  inspector  finished step 7 of 9, gate
+2026-12-23 16:49:04  inspector  starts step 8 of 9, merge
+2026-12-23 16:49:10  inspector  merged pull request 151 as 3d5dc6c46
+2026-12-23 16:49:10  inspector  finished step 8 of 9, merge
+2026-12-23 16:49:10  crew       starts step 9 of 9, close
+2026-12-23 16:49:10  crew       finished step 9 of 9, close
+2026-12-23 16:49:10  crew       Fix parseRepeatedExtglob(): Refactor this function to reduce its Cognitive Complexity from 33 to…: merged. 31 of 31 planted bugs caught, and the gate and the checks passed.
+2026-12-23 16:49:53  inspector  SonarQube no longer reports the issue that pull request 151 was for
+2026-12-23 16:49:56  inspector  told pull request 151 what SonarQube says now
+2026-12-23 16:49:59  burglar    casing lib/parse.js: 75 ways in, 0 already known
+2026-12-23 16:49:59  burglar    got in at lib/parse.js:169
+2026-12-23 16:50:02  burglar    got in at lib/parse.js:201
+2026-12-23 16:50:04  burglar    planted 75: 72 caught, 2 got away, 1 timed out
+2026-12-23 16:50:06  scout      after "Fix parseRepeatedExtglob(): Refactor this function to reduce its Cognitive Complexity from 33 to…": 2 more to do there first
+2026-12-23 16:50:06  crew       takes a job: Catch 1 bug the tests missed in findUnquotedIndex() near line 169
+2026-12-23 16:50:06  burglar    starts step 1 of 7, case
+2026-12-23 16:50:10  burglar    hands over to the locksmith: 1 bug got past the tests in findUnquotedIndex().
+2026-12-23 16:50:10  burglar    finished step 1 of 7, case
+2026-12-23 16:50:10  locksmith  starts step 2 of 7, fit
+2026-12-23 16:50:31  locksmith  Tirion worked 20 s on try 1: done
+2026-12-23 16:50:31  locksmith  hands over to the burglar: Try 1 is in the workbench, ready to be tested.
+2026-12-23 16:50:31  locksmith  finished step 2 of 7, fit
+2026-12-23 16:50:31  burglar    starts step 3 of 7, prove
+2026-12-23 16:50:36  burglar    the real code is green; 0 caught, 1 still open
+2026-12-23 16:50:36  locksmith  calls lib/parse.js:169 < became <= harmless: The extra iteration reads input[input.length], which is undefined. That is not a backslash or a quote, and the only test callback (findClosingParen) returns false for it, so the function still returns undefined. The callback's counters are local and discarded. This assumes nobody has added numeric properties to String.prototype.
+2026-12-23 16:50:36  burglar    finished step 3 of 7, prove
+2026-12-23 16:50:36  crew       starts step 7 of 7, close
+2026-12-23 16:50:36  crew       finished step 7 of 7, close
+2026-12-23 16:50:36  crew       Catch 1 bug the tests missed in findUnquotedIndex() near line 169: harmless. Tirion gave a reason why 1 bug cannot change anything. Please confirm.
+2026-12-23 16:50:36  crew       takes a job: Catch 1 bug the tests missed in findClosingParen() near line 201
+2026-12-23 16:50:36  burglar    starts step 1 of 7, case
+2026-12-23 16:50:40  burglar    hands over to the locksmith: 1 bug got past the tests in findClosingParen().
+2026-12-23 16:50:40  burglar    finished step 1 of 7, case
+2026-12-23 16:50:40  locksmith  starts step 2 of 7, fit
+2026-12-23 16:50:57  locksmith  Tirion worked 16 s on try 1: done
+2026-12-23 16:50:57  locksmith  hands over to the burglar: Try 1 is in the workbench, ready to be tested.
+2026-12-23 16:50:57  locksmith  finished step 2 of 7, fit
+2026-12-23 16:50:57  burglar    starts step 3 of 7, prove
+2026-12-23 16:51:00  burglar    the real code is green; 0 caught, 1 still open
+2026-12-23 16:51:00  locksmith  calls lib/parse.js:201 return false; was left out harmless: The statement is the fall-through return of the callback findClosingParen passes to findUnquotedIndex. Without it the callback returns undefined instead of false, and its only consumer, `if (!quoted && test(ch))`, checks truthiness alone, so no input can produce a different result.
+2026-12-23 16:51:00  burglar    finished step 3 of 7, prove
+2026-12-23 16:51:00  crew       starts step 7 of 7, close
+2026-12-23 16:51:00  crew       finished step 7 of 7, close
+2026-12-23 16:51:00  crew       Catch 1 bug the tests missed in findClosingParen() near line 201: harmless. Tirion gave a reason why 1 bug cannot change anything. Please confirm.
+2026-12-23 16:51:00  crew       takes a job: Fix extglobClose(): Refactor this function to reduce its Cognitive Complexity from 24 to the 15…
+2026-12-23 16:51:00  burglar    starts step 1 of 9, case
+2026-12-23 16:51:11  burglar    hands over to the locksmith: The tests catch 53 of 53 bugs in extglobClose().
+2026-12-23 16:51:11  burglar    finished step 1 of 9, case
+2026-12-23 16:51:11  locksmith  starts step 2 of 9, fit
+2026-12-23 16:51:11  locksmith  hands over to the burglar: Every alarm in extglobClose() is in place, so there is nothing to wire.
+2026-12-23 16:51:11  locksmith  finished step 2 of 9, fit
+2026-12-23 16:51:11  burglar    starts step 3 of 9, prove
+2026-12-23 16:51:12  burglar    the real code is green; 53 caught, 0 still open
+2026-12-23 16:51:12  burglar    hands over to the renovator: The check is green and 53 bugs set off an alarm.
+2026-12-23 16:51:12  burglar    finished step 3 of 9, prove
+2026-12-23 16:51:12  renovator  starts step 4 of 9, renovate
+2026-12-23 16:51:52  renovator  Tirion worked 39 s on try 1: done
+2026-12-23 16:51:52  renovator  hands over to the burglar: Try 1 is in the workbench, ready to be tested.
+2026-12-23 16:51:52  renovator  finished step 4 of 9, renovate
+2026-12-23 16:51:52  burglar    starts step 5 of 9, prove-again
+2026-12-23 16:51:58  burglar    28 of 53 bugs can be planted again in the new code
+2026-12-23 16:52:01  burglar    the real code is green; 28 caught, 0 still open
+2026-12-23 16:52:01  burglar    hands over to the inspector: 28 of 28 planted bugs caught, and the check is green.
+2026-12-23 16:52:01  burglar    finished step 5 of 9, prove-again
+2026-12-23 16:52:01  inspector  starts step 6 of 9, open
+2026-12-23 16:52:12  inspector  pull request 152 is at a463994c7: https://github.com/Kavya-Jain-coder/picomatch/pull/152
+2026-12-23 16:52:12  inspector  finished step 6 of 9, open
+2026-12-23 16:52:12  inspector  starts step 7 of 9, gate
+2026-12-23 16:52:46  inspector  SonarQube's gate for a463994c7: passed, 0 issues
+2026-12-23 16:52:47  inspector  GitHub's checks for a463994c7: passed
+2026-12-23 16:52:47  inspector  finished step 7 of 9, gate
+2026-12-23 16:52:47  inspector  starts step 8 of 9, merge
+2026-12-23 16:52:53  inspector  merged pull request 152 as c9e431e05
+2026-12-23 16:52:53  inspector  finished step 8 of 9, merge
+2026-12-23 16:52:53  crew       starts step 9 of 9, close
+2026-12-23 16:52:53  crew       finished step 9 of 9, close
+2026-12-23 16:52:53  crew       Fix extglobClose(): Refactor this function to reduce its Cognitive Complexity from 24 to the 15…: merged. 28 of 28 planted bugs caught, and the gate and the checks passed.
+2026-12-23 16:53:29  inspector  SonarQube no longer reports the issue that pull request 152 was for
+2026-12-23 16:53:32  inspector  told pull request 152 what SonarQube says now
+2026-12-23 16:53:35  burglar    casing lib/parse.js: 56 ways in, 0 already known
+2026-12-23 16:53:39  burglar    planted 56: 56 caught, 0 got away, 0 timed out
+2026-12-23 16:53:41  scout      after "Fix extglobClose(): Refactor this function to reduce its Cognitive Complexity from 24 to the 15…": 1 more to do there first
+2026-12-23 16:53:41  crew       takes a job: Fix extglobClose(): Extract this nested ternary operation into an independent statement
+2026-12-23 16:53:41  burglar    starts step 1 of 9, case
+2026-12-23 16:53:46  burglar    hands over to the locksmith: The tests catch 18 of 18 bugs in extglobClose().
+2026-12-23 16:53:46  burglar    finished step 1 of 9, case
+2026-12-23 16:53:46  locksmith  starts step 2 of 9, fit
+2026-12-23 16:53:46  locksmith  hands over to the burglar: Every alarm in extglobClose() is in place, so there is nothing to wire.
+2026-12-23 16:53:46  locksmith  finished step 2 of 9, fit
+2026-12-23 16:53:46  burglar    starts step 3 of 9, prove
+2026-12-23 16:53:48  burglar    the real code is green; 18 caught, 0 still open
+2026-12-23 16:53:48  burglar    hands over to the renovator: The check is green and 18 bugs set off an alarm.
+2026-12-23 16:53:48  burglar    finished step 3 of 9, prove
+2026-12-23 16:53:48  renovator  starts step 4 of 9, renovate
+2026-12-23 16:54:12  renovator  Tirion worked 24 s on try 1: done
+2026-12-23 16:54:12  renovator  hands over to the burglar: Try 1 is in the workbench, ready to be tested.
+2026-12-23 16:54:12  renovator  finished step 4 of 9, renovate
+2026-12-23 16:54:12  burglar    starts step 5 of 9, prove-again
+2026-12-23 16:54:15  burglar    18 of 18 bugs can be planted again in the new code
+2026-12-23 16:54:17  burglar    the real code is green; 18 caught, 0 still open
+2026-12-23 16:54:17  burglar    hands over to the inspector: 18 of 18 planted bugs caught, and the check is green.
+2026-12-23 16:54:17  burglar    finished step 5 of 9, prove-again
+2026-12-23 16:54:17  inspector  starts step 6 of 9, open
+2026-12-23 16:54:27  inspector  pull request 153 is at 1d96d0c88: https://github.com/Kavya-Jain-coder/picomatch/pull/153
+2026-12-23 16:54:27  inspector  finished step 6 of 9, open
+2026-12-23 16:54:27  inspector  starts step 7 of 9, gate
+2026-12-23 16:55:02  inspector  SonarQube's gate for 1d96d0c88: passed, 0 issues
+2026-12-23 16:55:03  inspector  GitHub's checks for 1d96d0c88: passed
+2026-12-23 16:55:03  inspector  finished step 7 of 9, gate
+2026-12-23 16:55:03  inspector  starts step 8 of 9, merge
+2026-12-23 16:55:12  inspector  merged pull request 153 as 7a26e9f7a
+2026-12-23 16:55:12  inspector  finished step 8 of 9, merge
+2026-12-23 16:55:12  crew       starts step 9 of 9, close
+2026-12-23 16:55:12  crew       finished step 9 of 9, close
+2026-12-23 16:55:12  crew       Fix extglobClose(): Extract this nested ternary operation into an independent statement: merged. 18 of 18 planted bugs caught, and the gate and the checks passed.
+2026-12-23 16:55:51  inspector  SonarQube no longer reports the issue that pull request 153 was for
+2026-12-23 16:55:54  inspector  told pull request 153 what SonarQube says now
+2026-12-23 16:55:57  burglar    casing lib/parse.js: 18 ways in, 0 already known
+2026-12-23 16:55:58  burglar    planted 18: 18 caught, 0 got away, 0 timed out
+2026-12-23 16:56:00  scout      after "Fix extglobClose(): Extract this nested ternary operation into an independent statement": 1 more to do there first
+2026-12-23 16:56:00  crew       takes a job: Fix extglobClose(): Extract this nested ternary operation into an independent statement
+2026-12-23 16:56:00  burglar    starts step 1 of 9, case
+2026-12-23 16:56:02  burglar    finished step 1 of 9, case
+2026-12-23 16:56:02  crew       starts step 9 of 9, close
+2026-12-23 16:56:02  crew       finished step 9 of 9, close
+2026-12-23 16:56:02  crew       Fix extglobClose(): Extract this nested ternary operation into an independent statement: harmless. SonarQube no longer reports this issue, so nothing was changed.
+2026-12-23 16:56:03  scout      after "Fix extglobClose(): Extract this nested ternary operation into an independent statement": nothing follows
+2026-12-23 16:56:03  crew       takes a job: Fix splitTopLevel(): Refactor this function to reduce its Cognitive Complexity from 26 to the 15…
+2026-12-23 16:56:03  burglar    starts step 1 of 9, case
+2026-12-23 16:56:12  burglar    hands over to the locksmith: The tests catch 62 of 62 bugs in splitTopLevel().
+2026-12-23 16:56:12  burglar    finished step 1 of 9, case
+2026-12-23 16:56:12  locksmith  starts step 2 of 9, fit
+2026-12-23 16:56:12  locksmith  hands over to the burglar: Every alarm in splitTopLevel() is in place, so there is nothing to wire.
+2026-12-23 16:56:12  locksmith  finished step 2 of 9, fit
+2026-12-23 16:56:12  burglar    starts step 3 of 9, prove
+2026-12-23 16:56:14  burglar    the real code is green; 62 caught, 0 still open
+2026-12-23 16:56:14  burglar    hands over to the renovator: The check is green and 62 bugs set off an alarm.
+2026-12-23 16:56:14  burglar    finished step 3 of 9, prove
+2026-12-23 16:56:14  renovator  starts step 4 of 9, renovate
+2026-12-23 16:56:49  renovator  Tirion worked 35 s on try 1: done
+2026-12-23 16:56:50  renovator  hands over to the burglar: Try 1 is in the workbench, ready to be tested.
+2026-12-23 16:56:50  renovator  finished step 4 of 9, renovate
+2026-12-23 16:56:50  burglar    starts step 5 of 9, prove-again
+2026-12-23 16:56:55  burglar    26 of 62 bugs can be planted again in the new code
+2026-12-23 16:56:57  burglar    the real code is green; 26 caught, 0 still open
+2026-12-23 16:56:57  burglar    hands over to the inspector: 26 of 26 planted bugs caught, and the check is green.
+2026-12-23 16:56:57  burglar    finished step 5 of 9, prove-again
+2026-12-23 16:56:57  inspector  starts step 6 of 9, open
+2026-12-23 16:57:08  inspector  pull request 154 is at 820e03b84: https://github.com/Kavya-Jain-coder/picomatch/pull/154
+2026-12-23 16:57:08  inspector  finished step 6 of 9, open
+2026-12-23 16:57:08  inspector  starts step 7 of 9, gate
+2026-12-23 16:57:33  inspector  SonarQube's gate for 820e03b84: passed, 0 issues
+2026-12-23 16:57:45  inspector  GitHub's checks for 820e03b84: passed
+2026-12-23 16:57:45  inspector  finished step 7 of 9, gate
+2026-12-23 16:57:46  inspector  starts step 8 of 9, merge
+2026-12-23 16:57:52  inspector  merged pull request 154 as c185c50aa
+2026-12-23 16:57:52  inspector  finished step 8 of 9, merge
+2026-12-23 16:57:52  crew       starts step 9 of 9, close
+2026-12-23 16:57:52  crew       finished step 9 of 9, close
+2026-12-23 16:57:52  crew       Fix splitTopLevel(): Refactor this function to reduce its Cognitive Complexity from 26 to the 15…: merged. 26 of 26 planted bugs caught, and the gate and the checks passed.
+2026-12-23 16:58:30  inspector  SonarQube no longer reports the issue that pull request 154 was for
+2026-12-23 16:58:33  inspector  told pull request 154 what SonarQube says now
+2026-12-23 16:58:36  burglar    casing lib/parse.js: 54 ways in, 0 already known
+2026-12-23 16:58:38  burglar    planted 54: 54 caught, 0 got away, 0 timed out
+2026-12-23 16:58:40  scout      after "Fix splitTopLevel(): Refactor this function to reduce its Cognitive Complexity from 26 to the 15…": nothing follows
+2026-12-23 16:58:40  crew       takes a job: Fix parse(): Refactor this function to reduce its Cognitive Complexity from 380 to the 15 allowed
+2026-12-23 16:58:40  burglar    starts step 1 of 9, case
+2026-12-23 16:58:40  crew       Asked to stop. The crew finishes its current step first.
+2026-12-23 16:58:51  burglar    lib/parse.js:540 1 became 2 cannot be found in today's code, so it is dropped
+2026-12-23 16:58:51  burglar    lib/parse.js:545 analysis.safeOutput ? (token.output ? '' : ONE_CHAR) + (o... became analysis.safeOutput ? undefined : (token.output ? '' : ON... cannot be found in today's code, so it is dropped
+2026-12-23 16:58:52  burglar    lib/parse.js:546 token.output ? '' : ONE_CHAR became token.output ? ONE_CHAR : '' cannot be found in today's code, so it is dropped
+2026-12-23 16:58:52  burglar    lib/parse.js:546 opts.capture ? `(${analysis.safeOutput})` : analysis.safe... became opts.capture ? analysis.safeOutput : `(${analysis.safeOut... cannot be found in today's code, so it is dropped
+2026-12-23 16:58:52  burglar    lib/parse.js:550 open.type = 'text'; was left out cannot be found in today's code, so it is dropped
+2026-12-23 16:58:52  burglar    lib/parse.js:551 open.value = literal; was left out cannot be found in today's code, so it is dropped
+2026-12-23 16:58:52  burglar    lib/parse.js:552 open.output = safeOutput || utils.escapeRegex(literal); was left out cannot be found in today's code, so it is dropped
+2026-12-23 16:58:52  burglar    lib/parse.js:554 1 became 2 cannot be found in today's code, so it is dropped
+2026-12-23 16:58:52  burglar    lib/parse.js:554 < became <= cannot be found in today's code, so it is dropped
+2026-12-23 16:58:52  burglar    lib/parse.js:554 ++ became -- cannot be found in today's code, so it is dropped
+2026-12-23 16:58:52  burglar    lib/parse.js:555 tokens[i].value = ''; was left out cannot be found in today's code, so it is dropped
+2026-12-23 16:58:52  burglar    lib/parse.js:556 tokens[i].output = ''; was left out cannot be found in today's code, so it is dropped
+2026-12-23 16:58:52  burglar    lib/parse.js:560 state.output = token.output + open.output; was left out cannot be found in today's code, so it is dropped
+2026-12-23 16:58:52  burglar    lib/parse.js:561 state.backtrack = true; was left out cannot be found in today's code, so it is dropped
+2026-12-23 16:58:53  burglar    lib/parse.js:574 the condition token.inner && token.inner.length > 1 && token.inner.incl... was turned round cannot be found in today's code, so it is dropped
+2026-12-23 16:58:53  burglar    lib/parse.js:574 > became >= cannot be found in today's code, so it is dropped
+2026-12-23 16:58:53  burglar    lib/parse.js:574 1 became 2 cannot be found in today's code, so it is dropped
+2026-12-23 16:58:53  burglar    lib/parse.js:575 extglobStar = globstar(opts); was left out cannot be found in today's code, so it is dropped
+2026-12-23 16:58:53  burglar    lib/parse.js:578 the condition extglobStar !== star || eos() || /^\)+$/.test(remaining()) was turned round cannot be found in today's code, so it is dropped
+2026-12-23 16:58:53  burglar    lib/parse.js:578 !== became === cannot be found in today's code, so it is dropped
+2026-12-23 16:58:53  burglar    lib/parse.js:579 output = token.close = `)$))${extglobStar}`; was left out cannot be found in today's code, so it is dropped
+2026-12-23 16:58:53  burglar    lib/parse.js:582 the condition token.inner.includes('*') && (rest = remaining()) && /^\.... was turned round cannot be found in today's code, so it is dropped
+2026-12-23 16:58:53  burglar    lib/parse.js:588 false became true cannot be found in today's code, so it is dropped
+2026-12-23 16:58:54  burglar    lib/parse.js:590 output = token.close = `)${expression})${extglobStar})`; was left out cannot be found in today's code, so it is dropped
+2026-12-23 16:58:54  burglar    lib/parse.js:594 state.negatedExtglob = true; was left out cannot be found in today's code, so it is dropped
+2026-12-23 16:59:37  crew       the hold on the job ran out, as it does when the computer sleeps; took the same job again
+2026-12-23 17:01:01  burglar    hands over to the locksmith: The tests catch 921 of 941 bugs in parse().
+2026-12-23 17:01:01  burglar    finished step 1 of 9, case
+2026-12-23 17:01:03  crew       clocks out: stopped

@@ -21,7 +21,7 @@ flowchart LR
   G -- "findings" --> L
 ```
 
-- **The Burglar** plants one bug at a time in a scratch copy: a swapped operator, a skipped line, a lost `!`. If the tests stay green, that is a hole.
+- **The Burglar** plants one bug at a time in a scratch copy: a swapped operator, a skipped line, a lost `!`. If the tests stay green, that is a hole. Testers know this as mutation testing.
 - **The Locksmith** hands each hole to Tirion, which writes a test that is green on the real code and red on the bug.
 - **The Renovator** lets Tirion fix a SonarQube issue, but only in a function without open holes.
 - **The Inspector** opens the pull request. Nothing merges until SonarQube's gate has passed for that exact commit with no new issue, and GitHub's own tests are green.
@@ -33,31 +33,41 @@ flowchart LR
   <img alt="The front page of The Morning After" src="docs/front-page.png">
 </picture></a>
 
-It ran by day, because the Mac had no power during the night. Nobody answered a question or touched the crew while it worked.
+It ran by day, because the Mac had no power during the night. Nobody answered a question or touched the crew while it worked, except that we stopped the second shift by hand. The reason is below.
 
-| | On picomatch | On our own code |
-| --- | --- | --- |
-| Worked alone | 6 hours and 59 minutes, 9:32 AM to 4:32 PM IST | 1 hour and 30 minutes, 1:06 PM to 2:36 PM IST |
-| Ran out of work, then kept watch | at 2:08 PM | at 2:21 PM |
-| Small bugs planted / missed by the tests | 1,942 / **428** | 66 / **13** |
-| Missed bugs that set off an alarm now | **381** | 10 |
-| Pull requests merged, each through SonarQube's gate | **123** | 5 |
-| SonarQube issues repaired, and confirmed as gone after the merge | 0 | 0 |
-| Killed and restarted | once, as planned | once, as planned |
-| Finished steps that ran twice | 0 | 0 |
-| Left for a human | 1 | 1 |
-| Tirion at list prices | $23.01 | $0.43 |
-
-While that shift was running, a second crew worked on this very repository, on the file that writes the newspaper's sentences. Tirion had tested that file well, and 13 of 66 small bugs still went unnoticed. Its pull requests ended in [one for a human](https://github.com/Kavya-Jain-coder/inside-job/pull/11), and a human merged it. Here is [the log](runs/2026-12-23-2/night-shift.log).
+| | First shift | Second shift | Third shift | On our own code |
+| --- | --- | --- | --- | --- |
+| Worked alone | 6 hours and 59 minutes, 9:32 AM to 4:32 PM IST | 25 minutes, 4:35 PM to 5:01 PM IST, until we stopped it | 29 minutes, 5:16 PM to 5:46 PM IST | 1 hour and 30 minutes, 1:06 PM to 2:36 PM IST |
+| Ran out of work, then kept watch | at 2:08 PM | it never did | at 5:43 PM | at 2:21 PM |
+| Small bugs planted / missed by the tests | 1,942 / **428** | 1,942 / **47** | 1,943 / **43** | 66 / **13** |
+| Missed bugs that set off an alarm now | **381** | 0 | 0 | 10 |
+| Pull requests merged, each through SonarQube's gate | **123** | 6 | 2 | 5 |
+| SonarQube issues repaired, and confirmed as gone after the merge | 0 | **6** | **2** | 0 |
+| Killed and restarted | once, as planned | no | no | once, as planned |
+| Finished steps that ran twice | 0 | 0 | 0 | 0 |
+| Left for a human | 1 | 2 | 3 | 1 |
+| Tirion at list prices | $23.01 | $0.83 | $1.18 | $0.43 |
 
 | Do not take our word for it | |
 | --- | --- |
-| It ran unattended for more than six hours | [The log of the shift](runs/2026-12-23-1/night-shift.log). Its longest silence was 9 minutes and 1 second |
+| It ran unattended for more than six hours | [The log of the first shift](runs/2026-12-23-1/night-shift.log). Its longest silence was 9 minutes and 1 second |
 | The log is true | `npm run audit -- runs/2026-12-23-1` asks GitHub and SonarQube about every pull request, merge and gate in it: all 368 confirmed |
 | It survives a pulled plug | `npm run plug-test`, without an account. GitHub runs it on Linux for every change. In the real log: killed at 11:30:00 in the middle of merging pull request 81, back at that step two seconds later, merged once |
 | Tirion writes every change | [The pull requests](https://github.com/Kavya-Jain-coder/picomatch/pulls?q=is%3Apr+is%3Amerged). The log names the Tirion session of each |
 | Nothing merges without SonarQube | One function decides: `mergeWhenPassed` in [`src/inspector/github.ts`](src/inspector/github.ts) |
 | Omega keeps it going | Workflow and checkpoints in [`src/crew/job.ts`](src/crew/job.ts), queue and shift in [`src/crew/shift.ts`](src/crew/shift.ts), leases in [`src/crew/lease.ts`](src/crew/lease.ts) |
+
+**What it found on the way:** while it checked planted bugs, Tirion also came across a real one in picomatch. We confirmed it in the newest release, and we keep the details out of this repository until picomatch's maintainers know them. At first nobody was told, because the crew had read only the part of the answer that it had asked for. Now such a find comes [first in the newspaper](https://github.com/Kavya-Jain-coder/inside-job/pull/27), and in no public place. Then we gave the new crew two of the same jobs again, in private: both reported that bug, and one of them found a second.
+
+**Why it plants the bugs again after a repair:** in the second shift, Tirion's first refactoring of `parseRepeatedExtglob()` passed every test. But a planted bug that the tests had caught before now got past them, so the crew sent it back. The [second try](https://github.com/Kavya-Jain-coder/picomatch/pull/151) caught them all and was merged.
+
+Before the second shift, a human switched picomatch to *Sonar agentic AI*, Sonar's built-in profile for the risks ["where agentic AI code actually tends to fail"](https://docs.sonarsource.com/sonarqube-cloud/standards/ai-code-assurance/quality-profiles-for-agentic-ai). It needs a paid Sonar plan. SonarQube then reported 41 open issues instead of one. The two shifts after that brought them down to 31. Of these, 18 are in `parse()` and `scan()`, which are too complex for the crew, and 13 are in places where no planted bug could prove a repair.
+
+**What went wrong:** the crew leaves functions with a complexity above 60 to a human, but its plan for the second shift had a job to refactor `parse()`, which has 380. We read that in its log and stopped the crew before the job reached Tirion. SonarQube had reported two numbers for that function, and the crew had kept the smaller one. By then it had also repaired `extglobClose()`, a small function inside `parse()`. That change had passed every check, so we kept it. Tirion [fixed the limit](https://github.com/Kavya-Jain-coder/inside-job/pull/25) and [taught the newspaper](https://github.com/Kavya-Jain-coder/inside-job/pull/26) to tell such a story, and the third shift left `parse()` to the human.
+
+**Why 47 bugs stay open:** Tirion says that they change nothing, so no test can notice them. Its first model said that about 51. A stronger model gave the second opinion. It agreed on 47 and wrote tests that catch the other 4.
+
+While the first shift was running, a second crew worked on this very repository, on the file that writes the newspaper's sentences. Tirion had tested that file well, and 13 of 66 small bugs still went unnoticed. Its pull requests ended in [one for a human](https://github.com/Kavya-Jain-coder/inside-job/pull/11), and a human merged it. Here is [the log](runs/2026-12-23-2/night-shift.log).
 
 ## See it for yourself
 You need macOS or Linux, and Node 22.18 or later. Only two of these need an account: `--live` a signed-in Tirion, and the audit a signed-in `gh`.
@@ -98,7 +108,7 @@ From scratch, on 22 and 23 December 2026, for the [Night Shift hackathon](https:
 - Functions with a complexity above 60 are left to a human.
 - Some rules want newer JavaScript than a project supports. Tirion may then refuse: it changes nothing and says why, and the newspaper puts it on your list.
 - The Burglar knows small mistakes only. Tests that catch all of them can still miss a wrong idea.
-- Tirion 0.6.0 sometimes waits forever for a command that has ended, 6 times in these shifts. The crew ends it after five silent minutes and goes on in the same session.
+- When Tirion waits for one command for five minutes, the crew ends it and goes on in the same session. That happened 7 times in these shifts, each time with a long test script that Tirion had written itself.
 
 ## Licence
 MIT

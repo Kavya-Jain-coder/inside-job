@@ -1,6 +1,6 @@
 # How Tirion built this
 
-Tirion wrote the code in `src/` and `test/`: 23 sessions with `claude-opus-5-6`, $137.98 at list prices, covered by a Claude plan. Each session had a worktree of its own, and got its orders from the files below:
+Tirion wrote the code in `src/` and `test/`: 30 sessions with `claude-opus-5-6`, $155.55 at list prices, covered by a Claude plan. Each session had a worktree of its own, and got its orders from the files below:
 
 ```
 tirion -C ../inside-job-work/14 --prompt "Carry out the brief in docs/prompts/14-last-word.md. …" \
@@ -31,5 +31,12 @@ Claude Code wrote the briefs and read what came back. What it found went back in
 | A spending limit | [brief](17-spending-limit.md) | 1 | $2.97 |
 | A new ledger that two programs open at once | [brief](18-new-ledger.md) | 1 | $0.93 |
 | An audit that a hiccup cannot spoil | [brief](19-audit.md) | 1 | $1.22 |
+| Our own code under Sonar's rules for agents | [brief](20-rules-for-agents.md) | 1 | $2.40 |
+| Issues that cannot be fixed here | [brief](21-refusal.md) | 1 | $2.78 |
+| An audit that needs no settings | [brief](22-audit-without-settings.md) | 1 | $0.88 |
+| Published nights that nobody continues | [brief](23-published-nights.md) | 1 | $1.45 |
+| The highest complexity counts | [brief](24-highest-complexity.md) | 1 | $0.69 |
+| A paper that also fits a night of repairs | [brief](25-night-of-repairs.md) | 1 | $4.70 |
+| What Tirion noticed along the way | [brief](26-noticed.md) | 1 | $4.67 |
 
 The numbers come from `tirion sessions list --json`. The tests that the crew wrote for this repository at night are not in them.
