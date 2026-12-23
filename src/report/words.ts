@@ -185,6 +185,7 @@ export function editorFacts(facts: NightFacts, clock: Clock): EditorFacts {
     ...branchFacts(facts),
     ...(survived(facts).length === 0 ? {} : { 'merged repairs that did not solve their SonarQube issue': survived(facts).length }),
     'decisions waiting for a human': decisions(facts).length,
+    ...factAbove0("places in the project's own code where Tirion says something is wrong, which nobody has confirmed", facts.noticed.length),
     ...factAbove0('crashes the crew recovered from', crashes(facts).length),
     ...factAbove0('planned kills', facts.drills.length),
   };
@@ -595,7 +596,7 @@ export function shiftNotes(facts: NightFacts, clock: Clock): Note[] {
     { name: 'Waits', value: waitNote(facts.waits) },
     ...(facts.rests.length === 0 ? [] : [{ name: 'Rests after failures', value: waitNote(facts.rests) }]),
     { name: 'Tirion sessions', value: figure(sessions.count) },
-    ...(sessions.hung === 0 ? [] : [{ name: 'Tirion hung', value: `${times(sessions.hung)}, ended by the crew` }]),
+    ...(sessions.hung === 0 ? [] : [{ name: 'Waited too long for one command', value: `${times(sessions.hung)}, ended by the crew` }]),
     { name: 'At list prices', value: sessions.costUsd.known ? dollars(sessions.costUsd.value) : `Left out. ${sessions.costUsd.why}` },
     ...limitNote(facts, clock),
     { name: 'Jobs never started', value: figure(facts.jobsNeverStarted) },

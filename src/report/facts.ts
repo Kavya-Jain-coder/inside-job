@@ -118,6 +118,19 @@ export type Waiting = Readonly<{
   isOpen: boolean;
 }>;
 
+/** A place in the project's own code where Tirion says that something is wrong. Nobody has confirmed it. */
+export type Noticed = Readonly<{
+  file: string | null;
+  function: string | null;
+  /** The first remark about the place, and the code that shows it. */
+  what: string;
+  code: string | null;
+  /** How many jobs met it. */
+  jobs: number;
+  /** How many more remarks one and the same job made about the place. */
+  more: number;
+}>;
+
 /** What came of one night, or of many. */
 export type Totals = Readonly<{
   /** Bugs that no longer get past the tests. */
@@ -258,6 +271,8 @@ export type NightFacts = Readonly<{
   jobsNeverStarted: number;
   /** Oldest first. */
   waiting: readonly Waiting[];
+  /** One entry for each place, in the order in which they were first met. */
+  noticed: readonly Noticed[];
   /** Null when the ledger says nothing about them. */
   earlier: EarlierNights | null;
   restarts: readonly Restart[];
@@ -278,7 +293,7 @@ export type NightFacts = Readonly<{
     /** Every verdict of the night. */
     all: Readonly<Record<GateVerdict, number>>;
   }>;
-  /** `hung` counts the times that the crew ended a Tirion that did nothing but wait. */
+  /** `hung` counts the times that the crew ended a run because Tirion had waited too long for one command. */
   sessions: Readonly<{ count: number; costUsd: Known<number>; failed: number; stoppedShort: number; hung: number }>;
   /** Set when the limit let no new job begin. `costUsd` is null when a session had no price. */
   spendingLimit: Readonly<{ at: string; maxCostUsd: number; costUsd: number | null; why: string }> | null;
@@ -331,6 +346,7 @@ export function nightFacts(ledger: NightRecord): NightFacts {
     // After the last look, new jobs took the place of the ones that had not begun.
     jobsNeverStarted: rows.filter((row) => !started.has(row.id) && row.outcome === null && !NOT_PLANNED.has(row.state)).length,
     waiting: waitingOf(events),
+    noticed: noticedOf(events),
     earlier: earlierNights(events),
     restarts,
     restartsNotLogged: Math.max(0, bootedAgain - restarts.length),
@@ -402,6 +418,24 @@ function waitingOf(events: Events): Waiting[] {
         isOpen: data['open'] === true,
       };
     });
+}
+
+function noticedOf(events: Events): Noticed[] {
+  const remarks = ofKind(events, 'noticed').flatMap((event) => {
+    const data = dataOf(event);
+    const what = textIn(data, 'what');
+    if (what === null) return [];
+    return [{ job: event.job, what, file: textIn(data, 'file'), function: textIn(data, 'function'), code: textIn(data, 'code') }];
+  });
+  // Without a file, nothing says that two remarks are about the same place.
+  const places = Map.groupBy(remarks, ({ file, function: name, what }) => JSON.stringify(file === null ? [what] : [file, name]));
+  return [...places.values()].flatMap((met) => {
+    const [first] = met;
+    if (first === undefined) return [];
+    const { job: _job, ...remark } = first;
+    const perJob = [...Map.groupBy(met, ({ job }) => job).values()].map((own) => new Set(own.map(({ what }) => what)).size);
+    return [{ ...remark, jobs: perJob.length, more: Math.max(...perJob) - 1 }];
+  });
 }
 
 function ofKind(events: Events, kind: string): LedgerEvent[] {

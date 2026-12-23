@@ -439,7 +439,7 @@ test('the paper counts the fixes that SonarQube confirmed, and says what became 
   assert.match(section(html, 'weather'), /1 SonarQube fix merged\./);
   assert.match(section(html, 'corrections'), /1 merged repair was not enough: SonarQube still reported the issue after pull request #2\./);
   assert.match(bulletin, /3 pull requests merged, with 1 SonarQube fix among them\./);
-  assert.match(section(html, 'notes'), /Tirion hungonce, ended by the crew/);
+  assert.match(section(html, 'notes'), /Waited too long for one commandonce, ended by the crew/);
   assert.deepEqual(
     ['SonarQube fixes merged', 'merged repairs that SonarQube has not confirmed', 'merged repairs that did not solve their SonarQube issue'].map((name) => told[name]),
     [1, 1, 1],
@@ -704,6 +704,39 @@ test('a night for a human begins "Needs you" with its one pull request, and says
   assert.match(section(html, 'renovations'), /None confirmed\./);
   assert.match(section(html, 'weather'), /No SonarQube fix is confirmed yet\..*9 open issues on the default branch, which does not have the night&#39;s work yet\./);
   assert.match(bulletin, /3 pull requests merged, with 0 SonarQube fixes among them\./);
+});
+
+const NOTICED = "places in the project's own code where Tirion says something is wrong, which nobody has confirmed";
+
+test('what Tirion noticed comes before every other decision, and only its number leaves the list', async (t) => {
+  const night = nightForHuman(t, {});
+  const remark = { file: 'lib/door.js', function: 'openDoor', what: 'It never returns for a negative zebra.', code: 'openDoor(`-1`)' };
+  for (const job of ['a', 'b']) night.at('22:50', 'locksmith', 'noticed', { kind: 'noticed', job, ...remark });
+  const { html, markdown, bulletin, told } = await printAndTell(night);
+  const needs = section(html, 'needs-you').replaceAll('&#39;', "'");
+  assert.match(needs, /^Needs you Check the project's own code: openDoor\(\) in lib\/door\.js Tirion says: “It never returns for a negative zebra\.” Nobody has confirmed it\. 2 jobs met it\. To see it: openDoor\(`-1`\)\. It is nowhere else .+ Merge pull request 45/);
+  assert.ok(html.includes('<code>openDoor(`-1`)</code>'));
+  const lines = markdown.split('\n');
+  const first = lines[lines.findIndex((line) => line.includes('**Needs you:**')) + 1] ?? '';
+  assert.match(first, /negative zebra.+Nobody has confirmed it\. 2 jobs met it\. To see it: `` openDoor\(`-1`\) ``\. It is nowhere else/);
+  assert.match(bulletin, /^Tirion says it met 1 problem in the project's own code; nobody has confirmed it\.$/m);
+  assert.doesNotMatch(bulletin + JSON.stringify(told), /zebra|openDoor|door\.js/);
+  assert.equal(told[NOTICED], 1);
+  assert.ok(!(NOTICED in (await printAndTell(nightForHuman(t, {}))).told));
+});
+
+test('a hostile remark is escaped and shortened, notifies nobody, and leaves the notice under its limit', async (t) => {
+  const night = nightForHuman(t, {});
+  const evil = '</code><img src=x onerror="alert(1)"> @everyone <!channel> ``` *_`|'.repeat(50);
+  for (const job of ['a', 'b', 'c', 'r']) {
+    night.at('22:50', 'locksmith', 'noticed', { kind: 'noticed', job, what: evil, file: `${job}${evil}`, function: evil, code: evil });
+  }
+  const { html, markdown } = await print(night);
+  assert.doesNotMatch(html, /<img/);
+  assert.doesNotMatch(markdown, /<img|<\/|<!|@everyone/);
+  assert.ok(section(html, 'needs-you').length < 6000);
+  assert.ok(markdown.length <= 2000, `${markdown.length} characters`);
+  assert.ok(markdown.trimEnd().split('\n').length < 15);
 });
 
 test('a pull request of the night that did not pass, or got no answer, is one to look at, with the reason', async (t) => {

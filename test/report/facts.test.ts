@@ -121,7 +121,29 @@ test('a Tirion that hung is counted by its own events, and by its notes in an ol
   night.at('22:10', 'locksmith', 'Tirion hung: nothing but waiting for 5 minutes.', { job: 'a', attempt: 1 });
   night.at('22:20', 'locksmith', 'Tirion hung again on the same try', { kind: 'hung', job: 'a', attempt: 1 });
   night.at('22:30', 'locksmith', 'waits for the Tirion that a former crew left behind', { job: 'a' });
-  assert.equal(nightFacts(night.ledger).sessions.hung, 2);
+  night.at('22:40', 'locksmith', 'Tirion waited 5 minutes for one command, so the crew ended it.', { kind: 'hung', job: 'a', attempt: 2 });
+  assert.equal(nightFacts(night.ledger).sessions.hung, 3);
+});
+
+test('remarks about the same place are one entry, with the first remark and the number of jobs', (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  assert.deepEqual(nightFacts(night.ledger).noticed, []);
+  const place = { file: 'lib/door.js', function: 'openDoor' };
+  const say = (time: string, job: string, data: object): void => night.at(time, 'locksmith', 'noticed', { kind: 'noticed', job, ...data });
+  say('22:10', 'a', { ...place, what: 'It never returns.', code: 'openDoor(-1)' });
+  say('22:11', 'a', { ...place, what: 'It crashes.', code: null });
+  say('22:20', 'b', { ...place, what: 'It does not come back.', code: 'openDoor(-2)' });
+  say('22:30', 'b', { file: 'lib/door.js', function: null, what: 'It is slow.', code: null });
+  say('22:40', 'b', { what: 'Something.' });
+  say('22:41', 'c', { what: 'Something else.' });
+  say('22:50', 'c', { ...place, what: 7 });
+  assert.deepEqual(nightFacts(night.ledger).noticed, [
+    { ...place, what: 'It never returns.', code: 'openDoor(-1)', jobs: 2, more: 1 },
+    { file: 'lib/door.js', function: null, what: 'It is slow.', code: null, jobs: 1, more: 0 },
+    { file: null, function: null, what: 'Something.', code: null, jobs: 1, more: 0 },
+    { file: null, function: null, what: 'Something else.', code: null, jobs: 1, more: 0 },
+  ]);
 });
 
 test('a hole counts as wired only when a merged job proved it on a green suite', (t) => {

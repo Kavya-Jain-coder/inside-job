@@ -1,11 +1,13 @@
 import { changeOf, setsOffAlarm } from './facts.ts';
-import type { BranchVerdict, Hole, JobFacts, NightFacts, Waiting } from './facts.ts';
+import type { BranchVerdict, Hole, JobFacts, NightFacts, Noticed, Waiting } from './facts.ts';
 import { alarmsAndRepairs, capital, clip, count, figure, pullRequestName, webAddress } from './phrases.ts';
 
 /** Something only a human can settle. */
 export type Decision = Readonly<{
   title: string;
   why: string;
+  /** Code that shows what `why` says, from the model that says it. */
+  code?: string;
   /** What the crew cannot do before this is settled. */
   holdsUp: string | null;
   /** The pull request, when there is one. */
@@ -22,12 +24,14 @@ export const REFUSED_SECTION = 'refused';
 
 const LONGEST_TITLE = 110;
 const LONGEST_REASON = 170;
+const LONGEST_REMARK = 240;
+const LONGEST_EVIDENCE = 160;
 const SHORT_COMMIT = 9;
 
 /**
- * Everything the crew left for a human. The pull request of the whole night
- * comes first. Then comes a job that holds up other work, then the other open pull requests, then the rest. What was already
- * waiting before this night comes last.
+ * Everything the crew left for a human. What Tirion says is wrong in the project's own code comes first, and then the
+ * pull request of the whole night. Then comes a job that holds up other work, then the other open pull requests, then
+ * the rest. What was already waiting before this night comes last.
  */
 export function decisions(facts: NightFacts): Decision[] {
   const waiting = facts.jobs
@@ -36,12 +40,31 @@ export function decisions(facts: NightFacts): Decision[] {
     .map((job) => ({ job, holdsUp: holdsUpRenovations(job, facts.holes) }))
     .toSorted((a, b) => urgency(b) - urgency(a));
   return [
+    ...facts.noticed.map(noticedDecision),
     ...branchDecision(facts),
     ...waiting.map(({ job, holdsUp }) => jobDecision(job, holdsUp)),
     ...harmlessDecision(facts),
     ...refusedDecision(facts),
     ...facts.waiting.filter(({ refused }) => !refused).map((left) => oldDecision(left, holdsUpRenovations(left, facts.holes))),
   ];
+}
+
+/** This paper is the first to tell a human, because everything on GitHub can be public. */
+function noticedDecision({ file, function: name, what, code, jobs, more }: Noticed): Decision {
+  const inFunction = name === null ? '' : `${name}() in `;
+  const place = `${inFunction}${file ?? 'a file that Tirion did not name'}`;
+  const met = jobs === 1 ? '' : ` ${count(jobs, 'job')} met it.`;
+  const others = more === 0 ? '' : ` The night's log has ${count(more, 'more remark')} about this place.`;
+  return {
+    title: clip(`Check the project's own code: ${place}`, LONGEST_TITLE),
+    why: `Tirion says: “${clip(what, LONGEST_REMARK)}” Nobody has confirmed it.${met}${others}`,
+    ...(code === null ? {} : { code: clip(code, LONGEST_EVIDENCE) }),
+    holdsUp: null,
+    url: null,
+    link: "It is nowhere else than in this night's own files, not in any pull request, comment or commit of the crew, so look before you publish them",
+    section: null,
+    since: null,
+  };
 }
 
 /** The one pull request that brings the night into the default branch. */

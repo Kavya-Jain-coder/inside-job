@@ -1,4 +1,5 @@
 import { sayChange } from '../burglar/words.ts';
+import { codeSpan } from '../text.ts';
 import { decisions } from './decisions.ts';
 import type { Hole, JobFacts } from './facts.ts';
 import { plain } from './html.ts';
@@ -31,6 +32,8 @@ const MOST_IN_A_LINE = 2;
 const MOST_CORRECTIONS = 3;
 const BRIEF_NOTES = new Set(['Restarts', 'Finished steps that ran twice', 'Waits', 'Rests after failures', 'Tirion sessions', 'At list prices', 'Spending limit']);
 const LONGEST_CODE = 40;
+/** Puts a space without width behind the sign, so that no chat reads a mention or a tag. */
+const NO_MENTION = '$&\u200B';
 
 /** How many entries of the longest lines a notice holds. */
 type Shown = Readonly<{ decisions: number; corrections: number }>;
@@ -96,9 +99,10 @@ function decisionLines({ facts, clock }: PageParts, shown: number): string[] {
   const onlyInPaper = more > 0 ? `, ${figure(more)} of them only in the paper` : '';
   return [
     `- **Needs you:** ${count(waiting.length, 'decision')}${onlyInPaper}`,
-    ...waiting.slice(0, shown).map(({ title, why, url, link, since }) => {
+    ...waiting.slice(0, shown).map(({ title, why, code, url, link, since }) => {
       const where = url ?? `${link}.`;
-      return `  - **${safe(title)}** ${waitingSince({ since }, clock)}${safe(why)} ${where}`;
+      const evidence = code === undefined ? '' : `To see it: ${safeCode(code)}. `;
+      return `  - **${safe(title)}** ${waitingSince({ since }, clock)}${safe(why)} ${evidence}${where}`;
     }),
   ];
 }
@@ -142,7 +146,12 @@ function someOf(entries: readonly string[], none: string): string {
 function safe(text: string): string {
   return plain(text)
     .replaceAll(/[\\`*_[\]~|]/g, String.raw`\$&`)
-    .replaceAll(/[<@]/g, '$&\u200B');
+    .replaceAll(/[<@]/g, NO_MENTION);
+}
+
+/** The same for code, where a backslash would be printed. */
+function safeCode(code: string): string {
+  return codeSpan(plain(code).replaceAll(/[<@]/g, NO_MENTION));
 }
 
 /** The spoken version, about 30 seconds long. It holds no code and no names from the target. */
@@ -158,12 +167,20 @@ export function bulletin({ facts, copy, clock, sample }: PageParts): string {
     bugsSpoken(facts),
     mergesSpoken(facts),
     ...(branch === null ? [] : [branch]),
+    ...noticedSpoken(facts),
     waiting === 0 ? 'Nothing needs you.' : `${count(waiting, 'decision needs you', 'decisions need you')}.`,
     correctionsSpoken(facts, corrections(facts, copy, clock)),
     `The weather at SonarQube: ${weather(facts).outlook.toLowerCase()}.`,
     `The details are in the paper. ${waiting === 0 ? 'Drink your coffee.' : 'Have a coffee first.'}`,
   ];
   return `${lines.join('\n')}\n`;
+}
+
+/** Without any detail, because a bulletin is heard by everybody in the room. */
+function noticedSpoken({ noticed }: PageParts['facts']): string[] {
+  if (noticed.length === 0) return [];
+  const them = noticed.length === 1 ? 'it' : 'them';
+  return [`Tirion says it met ${count(noticed.length, 'problem')} in the project's own code; nobody has confirmed ${them}.`];
 }
 
 function bugsSpoken(facts: PageParts['facts']): string {

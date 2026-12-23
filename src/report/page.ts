@@ -130,10 +130,11 @@ ${waiting.slice(0, MOST_DECISIONS).map((decision) => decisionEntry(decision, clo
 ${moreBelow}</section>`;
 }
 
-function decisionEntry({ title, why, holdsUp, url, link, section, since }: Decision, clock: Clock): Html {
+function decisionEntry({ title, why, code: evidence, holdsUp, url, link, section, since }: Decision, clock: Clock): Html {
   const where = section === null ? linked(url, link) : html`<a href="#${section}">The list is below</a>`;
   const consequence = holdsUp === null ? '' : `${holdsUp} `;
-  return html`<li><strong>${title}</strong> ${waitingSince({ since }, clock)}${why} ${consequence}${where}.</li>
+  const shown = evidence === undefined ? null : html`To see it: <code>${evidence}</code>. `;
+  return html`<li><strong>${title}</strong> ${waitingSince({ since }, clock)}${why} ${shown}${consequence}${where}.</li>
 `;
 }
 
