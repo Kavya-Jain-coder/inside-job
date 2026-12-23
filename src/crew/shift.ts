@@ -441,7 +441,13 @@ class Shift {
     for (const { night, why } of unreadable) this.#log('crew', `goes on without the ledger of ${night}: ${why}`, { night });
     const { project, ledger, log, github, sonar, gateWaitMinutes, pollMs } = this.#tools;
     const tools: YesterdayTools = {
-      ...{ project, ledger, log, github, sonar, gateWaitMinutes, ...(pollMs === undefined ? {} : { pollMs }) },
+      project,
+      ledger,
+      log,
+      github,
+      sonar,
+      gateWaitMinutes,
+      ...(pollMs === undefined ? {} : { pollMs }),
       patiently: (work) => this.#patiently(work),
       checkClock: () => this.#checkClock(),
     };
