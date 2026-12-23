@@ -127,6 +127,10 @@ const SCHEMA = `
   ) STRICT;
 `;
 
+/** How long the ledger waits for somebody else's lock. */
+const TIMEOUT_MS = 5000;
+const TRY_AGAIN_MS = 10;
+
 const BREAKIN_COLUMNS =
   'key, file, line, function, original, replacement, verdict, duration_ms AS durationMs, boot';
 const JOB_COLUMNS =
@@ -137,15 +141,19 @@ export class Ledger {
   readonly #db: DatabaseSync;
 
   /** With `readOnly`, the ledger must exist, and nothing in it or next to it changes. */
-  constructor(path: string, { readOnly = false }: Readonly<{ readOnly?: boolean }> = {}) {
+  constructor(
+    path: string,
+    { readOnly = false, timeoutMs = TIMEOUT_MS }: Readonly<{ readOnly?: boolean; timeoutMs?: number }> = {},
+  ) {
     if (!readOnly) mkdirSync(dirname(path), { recursive: true });
-    this.#db = readOnly ? openToRead(path) : new DatabaseSync(path, { timeout: 5000 });
+    this.#db = readOnly ? openToRead(path, timeoutMs) : new DatabaseSync(path);
     try {
       if (readOnly) {
         this.#checkVersion(path);
         return;
       }
-      this.#db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
+      switchToWal(this.#db, timeoutMs);
+      this.#db.exec(`PRAGMA busy_timeout = ${timeoutMs}; PRAGMA synchronous = FULL;`);
       this.#createTables(path);
     } catch (error) {
       this.#db.close();
@@ -291,11 +299,30 @@ export class Ledger {
 }
 
 /**
+ * SQLite's own timeout does not always cover this switch: it can be refused at once when somebody else has the
+ * ledger. So it is tried again here, and each try has only the time that is left, or the two waits would add up.
+ */
+function switchToWal(db: DatabaseSync, timeoutMs: number): void {
+  const deadline = performance.now() + timeoutMs;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
+    const leftMs = deadline - performance.now();
+    try {
+      db.exec(`PRAGMA busy_timeout = ${Math.ceil(leftMs)}; PRAGMA journal_mode = WAL;`);
+      return;
+    } catch (error) {
+      if (leftMs <= 0 || !(error instanceof Error && /database is locked/.test(error.message))) throw error;
+    }
+    Atomics.wait(pause, 0, 0, Math.min(leftMs, TRY_AGAIN_MS));
+  }
+}
+
+/**
  * Even a reader leaves files next to a ledger in WAL mode, unless it says that nobody will change it. A crew that
  * was killed leaves such a file with its last lines in it, and then the ledger has to be opened the usual way.
  */
-function openToRead(path: string): DatabaseSync {
-  if (existsSync(`${path}-wal`)) return new DatabaseSync(path, { readOnly: true, timeout: 5000 });
+function openToRead(path: string, timeoutMs: number): DatabaseSync {
+  if (existsSync(`${path}-wal`)) return new DatabaseSync(path, { readOnly: true, timeout: timeoutMs });
   const address = pathToFileURL(path);
   address.searchParams.set('immutable', '1');
   return new DatabaseSync(address, { readOnly: true });
