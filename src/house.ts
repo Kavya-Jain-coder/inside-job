@@ -145,12 +145,17 @@ export class House {
 
   /** Fetches the branch that the crew works on. */
   async latest(): Promise<RemoteBranch> {
-    return this.#fetch(this.#nightBranch ?? (await this.#defaultBranch()));
+    return this.#nightBranch === undefined ? this.latestDefault() : this.#fetch(this.#nightBranch);
+  }
+
+  /** Fetches the default branch, also when the crew works on another one. */
+  async latestDefault(): Promise<RemoteBranch> {
+    return this.#fetch(await this.#defaultBranch());
   }
 
   /** Fetches the default branch. True when its commit `later` is `commit`, or was built on top of it. */
   async holds(later: string, commit: string): Promise<boolean> {
-    const { commit: latest } = await this.#fetch(await this.#defaultBranch());
+    const { commit: latest } = await this.latestDefault();
     if (later === commit) return true;
     const since = await git(['rev-list', '--ancestry-path', `${commit}..${latest}`], this.path);
     return since.split('\n').includes(later);
@@ -160,12 +165,6 @@ export class House {
   async textAt(commit: string, file: string): Promise<string> {
     const listed = await git(['ls-tree', '--name-only', '-z', commit, '--', file], this.path);
     return listed === '' ? '' : git(['cat-file', 'blob', `${commit}:${file}`], this.path);
-  }
-
-  /** The same for a commit of the default branch that may be newer than the clone. */
-  async textOnDefault(commit: string, file: string): Promise<string> {
-    await this.#fetch(await this.#defaultBranch());
-    return this.textAt(commit, file);
   }
 
   #pathOf(jobId: string): string {

@@ -47,6 +47,7 @@ import type { Job, Ledger, LedgerEvent } from '../ledger.ts';
 import type { Log, Role } from '../log.ts';
 import { inSlug, withoutEnding } from '../text.ts';
 import type { Failure, Thinkers } from './agents.ts';
+import { lineNow, reportedIssues } from './issues.ts';
 
 export type JobKind = 'wire' | 'renovate';
 
@@ -87,6 +88,8 @@ export type JobTools = Readonly<{
   nightDir: string;
   gateWaitMinutes: number;
   pollMs?: number;
+  /** True when the job goes into the branch of the night, which only a human merges. */
+  isForHuman?(): boolean;
   ledger: Ledger;
   log: Log;
   house: House;
@@ -155,6 +158,9 @@ const LONGEST_SUBJECT = 72;
 /** A longer function is not quoted whole, because Tirion can open the file. */
 const LONGEST_SOURCE_LINES = 120;
 
+const REWRITTEN =
+  'An earlier repair of this night rewrote the line that SonarQube reported. Whether the issue is still there shows only after your merge, so nothing was changed.';
+
 /** How git and npm word a lost connection. The clients of GitHub and SonarQube mark their own. */
 const NETWORK_TROUBLE =
   /could not resolve (?:host|proxy)|name resolution|failed to connect|couldn't connect|connection (?:timed out|reset|refused|closed)|operation timed out|network is (?:unreachable|down)|no route to host|early eof|hung up unexpectedly|returned error: (?:429|5\d\d)|ENOTFOUND|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN/i;
@@ -197,6 +203,25 @@ export function nextStep(job: Job, events: readonly LedgerEvent[]): StepPlace | 
   const index = last !== -1 && hasFinished(steps[last]?.name ?? 'close', job.id, events) ? last + 1 : Math.max(last, 0);
   const step = steps[index];
   return step === undefined ? undefined : { step: step.name, number: index + 1, of: steps.length };
+}
+
+/**
+ * Waits in slices of a minute, so that the end of the shift does not have to wait for the whole limit. `goesOn` is
+ * asked after each slice without an answer.
+ */
+export async function untilDecided<T extends CommitGate | CommitChecks>(
+  minutes: number,
+  ask: (limitMinutes: number) => Promise<T>,
+  goesOn: () => boolean,
+): Promise<T> {
+  for (let left = minutes; ; left -= 1) {
+    const slice = Math.min(1, left);
+    const asked = performance.now();
+    const answer = await ask(slice);
+    // An answer before the limit is final: waiting longer cannot change it.
+    const early = performance.now() - asked < slice * SLICE_IS_OVER * 60_000;
+    if (answer.status !== 'none' || early || !goesOn() || left <= 1) return answer;
+  }
 }
 
 /** Runs the target's full check in a copy of `directory`. Returns what is wrong, or undefined when it is green. */
@@ -461,8 +486,9 @@ class JobRun {
     const { bugs, issue, harmless } = this.#payload;
     const bench = await this.#workbench();
     if (issue !== undefined) {
-      const current = await this.#currentIssue(issue);
+      const current = await this.#currentIssue(issue, this.#sourceIn(bench));
       if (current === undefined) return this.#end('harmless', 'SonarQube no longer reports this issue, so nothing was changed.');
+      if (current === 'rewritten') return this.#end('harmless', REWRITTEN);
       this.#progress.issue = current;
     }
     const found = this.#findBugs(bench, bugs);
@@ -494,10 +520,22 @@ class JobRun {
   }
 
   /** The issue as SonarQube reports it now. An earlier renovation can have solved or moved it. */
-  async #currentIssue(issue: SonarIssue): Promise<SonarIssue | undefined> {
+  async #currentIssue(issue: SonarIssue, text: string): Promise<SonarIssue | 'rewritten' | undefined> {
+    if (this.#tools.isForHuman?.() === true) return this.#issueOnBranch(issue, text);
     const issues = await this.#tools.sonar.openIssues(this.#tools.project);
     const current = issues.find(({ key }) => key === issue.key);
     return current === undefined ? undefined : { ...issue, message: current.message, line: current.line ?? undefined };
+  }
+
+  /** SonarQube does not see what the night has already changed on its branch, so the line is looked up in `text`. */
+  async #issueOnBranch(issue: SonarIssue, text: string): Promise<SonarIssue | 'rewritten' | undefined> {
+    const { cutOff: signal, ledger, ...tools } = this.#tools;
+    const { issues, textOf } = await reportedIssues({ ...tools, signal, events: ledger.events() });
+    const current = issues.find(({ key }) => key === issue.key);
+    if (current === undefined) return undefined;
+    if (current.line === null) return { ...issue, message: current.message, line: undefined };
+    const line = lineNow(issue.file, current.line, await textOf(issue.file), text);
+    return line === undefined ? 'rewritten' : { ...issue, message: current.message, line };
   }
 
   #findBugs(bench: Workbench, bugs: readonly WayIn[]): WayIn[] {
@@ -859,18 +897,11 @@ class JobRun {
     return { gate, checks };
   }
 
-  /** Waits in slices of a minute, so that the end of the shift does not have to wait for the whole limit. */
-  async #untilDecided<T extends CommitGate | CommitChecks>(ask: (limitMinutes: number) => Promise<T>): Promise<T> {
-    for (let left = this.#tools.gateWaitMinutes; ; left -= 1) {
-      const slice = Math.min(1, left);
-      const asked = performance.now();
-      const answer = await ask(slice);
-      // An answer before the limit is final: waiting longer cannot change it.
-      const early = performance.now() - asked < slice * SLICE_IS_OVER * 60_000;
-      if (answer.status !== 'none' || early) return answer;
+  #untilDecided<T extends CommitGate | CommitChecks>(ask: (limitMinutes: number) => Promise<T>): Promise<T> {
+    return untilDecided(this.#tools.gateWaitMinutes, ask, () => {
       if (this.#tools.isOver(false)) throw new ShiftOver();
-      if (left <= 1) return answer;
-    }
+      return true;
+    });
   }
 
   async #whatFailed(gate: CommitGate, checks: CommitChecks): Promise<Pick<Failure, 'what' | 'findings'> | undefined> {
@@ -961,7 +992,9 @@ class JobRun {
         `Meant to fix one SonarQube issue, ${inCode(issue.rule)}: ${inText(issue.message)}`,
         '',
         ...(issue.repaired === undefined ? [] : [`A first repair, pull request #${issue.repaired.number}, is merged and was not enough.`, '']),
-        'Whether the issue is gone shows only after the merge, when SonarQube analyses the default branch. Once the crew knows, it says so in a comment here.',
+        this.#tools.isForHuman?.() === true
+          ? 'Whether the issue is gone shows only after a human has merged the branch of this night, when SonarQube analyses the default branch.'
+          : 'Whether the issue is gone shows only after the merge, when SonarQube analyses the default branch. Once the crew knows, it says so in a comment here.',
         '',
         `Before the change, every bug planted in ${inCode(this.#place())} set off a test, or was called harmless. The same bugs were planted again after it.`,
         '',
