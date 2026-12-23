@@ -125,9 +125,10 @@ function blotterLine({ facts, clock }: PageParts): string {
   return entries.length === 0 ? safe(quietBlotter(facts)) : someOf(entries, '');
 }
 
-function stateOf({ alarm, caughtByNow }: Hole): string {
+function stateOf({ alarm, caughtByNow, harmless }: Hole): string {
   if (alarm !== null) return 'alarm fitted';
-  return caughtByNow === null ? 'no alarm yet' : 'caught by now';
+  if (caughtByNow !== null) return 'caught by now';
+  return harmless === null ? 'no alarm yet' : 'called harmless';
 }
 
 function someOf(entries: readonly string[], none: string): string {

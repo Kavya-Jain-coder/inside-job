@@ -622,6 +622,7 @@ function restartNote(facts: NightFacts): string {
   const total = facts.restarts.length + facts.restartsNotLogged;
   const drills = facts.restarts.length - crashes(facts).length;
   if (total === 0) return '0';
+  if (drills === total) return total === 1 ? '1, planned' : `${figure(total)}, all planned`;
   return `${figure(total)}, ${drills === 0 ? 'none' : figure(drills)} of them planned`;
 }
 

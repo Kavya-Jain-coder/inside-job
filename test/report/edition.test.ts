@@ -340,7 +340,7 @@ test('a skipped line was left out, in the blotter, the notice and the list of ha
   const { html, markdown } = await print(night);
   assert.match(section(html, 'blotter'), /Suspect left out lock\(door\); /);
   assert.match(section(html, 'harmless'), /Line 12: lock\(door\); was left out\. Locked already\./);
-  assert.match(markdown, /line 12, lock\(door\); was left out \(no alarm yet\)/);
+  assert.match(markdown, /line 12, lock\(door\); was left out \(called harmless\)/);
   assert.doesNotMatch(section(html, 'blotter') + section(html, 'harmless') + markdown, /(?:became|for) ;/);
 });
 
@@ -586,6 +586,24 @@ test('a shift that somebody stopped says so, with the time that was left when th
   const usual = await stopped(4, 'time');
   assert.doesNotMatch(usual.corrections + usual.notes, /by hand/);
   assert.ok(!(STOPPED in usual.told));
+});
+
+test('the shift notes say how many restarts were planned, and say it shortly when all were', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  const restarts = async (): Promise<string | undefined> => /Restarts: ([^;]*);/.exec((await print(night)).markdown)?.[1];
+  assert.equal(await restarts(), '0');
+  restart(night, '22:10', 'drill', 'fit');
+  assert.equal(await restarts(), '1, planned');
+  restart(night, '22:20', 'drill', 'fit');
+  assert.equal(await restarts(), '2, all planned');
+  restart(night, '22:30', 'crash', 'fit');
+  assert.equal(await restarts(), '3, 2 of them planned');
+
+  const crashed = openNight(t);
+  clockIn(crashed, '22:00');
+  restart(crashed, '22:10', 'crash', 'fit');
+  assert.match((await print(crashed)).markdown, /Restarts: 1, none of them planned;/);
 });
 
 test('a job that the crew never began is not one it gave up on, and still needs a human', async (t) => {
