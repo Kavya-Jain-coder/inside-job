@@ -215,8 +215,8 @@ type News = Readonly<{ reason: string; open?: boolean; settled?: boolean; holes?
 
 /** Tells the paper that the job waits for the human. The last word on each job counts. */
 function tellOf(job: LeftJob, log: Log, news: News): void {
-  const { id, night, kind, title, payload, since, pullRequest } = job;
-  const place = { file: payload.file, function: payload.function };
+  const { id, night, kind, title, payload, since, pullRequest, isRefused } = job;
+  const place = { file: payload.file, function: payload.function, ...(isRefused ? { refused: true, issue: payload.issue } : {}) };
   const address = pullRequest === null ? {} : { number: pullRequest.number, url: pullRequest.url };
   const message = news.settled === true ? `nothing left to do for a job of ${night}` : `still left to the human since ${night}`;
   log('crew', `${message}: ${title}. ${news.reason}`, { kind: 'waiting', waitsFor: id, night, jobKind: kind, title, since, ...place, ...address, ...news });

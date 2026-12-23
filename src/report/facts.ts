@@ -80,6 +80,8 @@ export type JobFacts = Readonly<{
   lastWord: LastWord | null;
   outcome: JobOutcome;
   reason: string | null;
+  /** True when Tirion said that the issue cannot be fixed here, and changed nothing. The outcome is `needs-human`. */
+  refused: boolean;
   startedAt: string;
   /** The last sign of life when the job did not finish. */
   endedAt: string;
@@ -97,6 +99,9 @@ export type Waiting = Readonly<{
   file: string | null;
   function: string | null;
   kind: string;
+  /** As in `JobFacts`. Only then does the ledger give the issue. */
+  refused: boolean;
+  issue: SonarIssue | null;
   /** The keys that its bugs have tonight. */
   holes: readonly string[];
   pullRequest: PullRequest | null;
@@ -357,6 +362,8 @@ function waitingOf(events: Events): Waiting[] {
         file: textIn(data, 'file'),
         function: textIn(data, 'function'),
         kind: textIn(data, 'jobKind') ?? 'wire',
+        refused: data['refused'] === true,
+        issue: issueOf(data['issue']),
         holes: textsIn(data, 'holes'),
         pullRequest: pullRequest.url === null ? null : pullRequest,
         isOpen: data['open'] === true,
@@ -477,6 +484,7 @@ function jobOf(id: string, own: Events, row: Job | undefined): JobFacts {
     lastWord: null,
     outcome,
     reason: textIn(dataOf(finished), 'reason') ?? row?.reason ?? null,
+    refused: outcome === 'needs-human' && dataOf(finished)['refused'] === true,
     startedAt,
     endedAt: (finished ?? own.at(-1))?.time ?? startedAt,
     mergedAt: outcome === 'merged' ? (mergeOf(own)?.time ?? null) : null,
@@ -897,7 +905,7 @@ function restsOf(events: Events, jobs: readonly JobFacts[], shiftEnd: string | n
 }
 
 function commonIn(before: Events, jobs: readonly JobFacts[], failures: number): Rest['common'] {
-  const ended = ofKind(before, 'job-finished').filter((event) => dataOf(event)['outcome'] === 'needs-human');
+  const ended = ofKind(before, 'job-finished').filter((event) => dataOf(event)['outcome'] === 'needs-human' && dataOf(event)['refused'] !== true);
   const failed = ended.slice(-failures).flatMap((event) => {
     const job = jobs.find(({ id }) => id === event.job);
     const own = ofKind(before, 'step-started').filter((step) => step.job === event.job);

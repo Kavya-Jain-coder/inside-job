@@ -287,6 +287,48 @@ test('the bugs called harmless are one entry, listed by function in a folded sec
   );
 });
 
+/** A made-up night in which Tirion refused this many issues, and nothing else happened. */
+function refuse(night: MadeUpNight, issues: number): void {
+  clockIn(night, '22:00');
+  for (let number = 1; number <= issues; number += 1) {
+    const id = `refused-${number}`;
+    const issue = { key: id, rule: `javascript:S${number}`, message: 'Prefer something newer.' };
+    startJob(night, `22:${number}0`, { id, jobKind: 'renovate', issue });
+    const reason = `Node 12 has no <at()> for number ${number}.`;
+    night.at(`22:${number}5`, 'crew', 'refused', { kind: 'job-finished', job: id, outcome: 'needs-human', reason, refused: true });
+  }
+}
+
+test('one refusal is a decision that reads well, and no failure', async (t) => {
+  const night = openNight(t);
+  refuse(night, 1);
+  const { html, markdown, bulletin } = await print(night);
+  assert.equal(
+    section(html, 'needs-you'),
+    'Needs you Decide about 1 SonarQube issue that Tirion says it cannot fix here A human can lift what stands in the way, or accept the issue in SonarQube. The list is below.',
+  );
+  assert.match(section(html, 'refused'), /cannot fix this SonarQube issue .+ 1 issue openDoor\(\) in lib\/door\.js\. Rule javascript:S1\. Node 12 has no &lt;at\(\)&gt; for number 1\.$/);
+  assert.doesNotMatch(section(html, 'corrections'), /gave up/);
+  assert.match(markdown, /\*\*Needs you:\*\* 1 decision\n {2}- \*\*Decide about 1 SonarQube issue .+ The list is in the paper\.\n/);
+  assert.match(bulletin, /^1 decision needs you\.$/m);
+});
+
+test('three refusals are one decision, with the place, the rule and the reason of each further down', async (t) => {
+  const night = openNight(t);
+  refuse(night, 3);
+  startJob(night, '23:00', { id: 'other' });
+  finishJob(night, '23:10', 'other', 'needs-human', 'It is hard.');
+  const { html, markdown, bulletin } = await print(night);
+  assert.match(section(html, 'needs-you'), /^Needs you Work on other It is hard\. .+ Decide about 3 SonarQube issues .+ or accept the issues in SonarQube\. The list is below\.$/);
+  const listed = section(html, 'refused');
+  for (const number of [1, 2, 3]) {
+    assert.ok(listed.includes(`openDoor() in lib/door.js. Rule javascript:S${number}. Node 12 has no &lt;at()&gt; for number ${number}.`), listed);
+  }
+  assert.match(section(html, 'corrections'), /gave up on 1 job and left it to you/);
+  assert.match(markdown, /\*\*Needs you:\*\* 2 decisions/);
+  assert.match(bulletin, /^2 decisions need you\.$/m);
+});
+
 test('a skipped line was left out, in the blotter, the notice and the list of harmless bugs', async (t) => {
   const night = openNight(t);
   clockIn(night, '22:00');
