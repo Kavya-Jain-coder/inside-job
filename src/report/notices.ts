@@ -1,18 +1,24 @@
 import { sayChange } from '../burglar/words.ts';
 import { decisions } from './decisions.ts';
-import type { Hole } from './facts.ts';
+import type { Hole, JobFacts } from './facts.ts';
 import { plain } from './html.ts';
 import type { PageParts } from './page.ts';
-import { clip, count, duration, figure, list } from './phrases.ts';
+import { clip, count, duration, figure, list, pullRequestName } from './phrases.ts';
 import {
+  areAllHarmless,
   bestBreakIns,
   branchNote,
   corrections,
+  harmlessNote,
   laterLookNote,
   noFixes,
   placeOf,
+  quietBlotter,
   renovations,
+  sentBackLines,
+  sentBackSpoken,
   shiftNotes,
+  siteOf,
   unconfirmedNote,
   waitingSince,
   weather,
@@ -26,23 +32,30 @@ const MOST_CORRECTIONS = 3;
 const BRIEF_NOTES = new Set(['Restarts', 'Finished steps that ran twice', 'Waits', 'Rests after failures', 'Tirion sessions', 'At list prices', 'Spending limit']);
 const LONGEST_CODE = 40;
 
-/** The paper in under 15 lines, for Slack or Discord. It names fewer decisions when three would make it too long. */
+/** How many entries of the longest lines a notice holds. */
+type Shown = Readonly<{ decisions: number; corrections: number }>;
+
+/** The paper in under 15 lines, for Slack or Discord. It names fewer decisions and corrections when three would make it too long. */
 export function morningMarkdown(parts: PageParts): string {
-  let shown = MOST_DECISIONS;
+  let shown: Shown = { decisions: MOST_DECISIONS, corrections: MOST_CORRECTIONS };
   let text = notice(parts, shown);
-  while (text.length > LONGEST_NOTICE && shown > 1) {
-    shown -= 1;
+  while (text.length > LONGEST_NOTICE && shown.decisions + shown.corrections > 2) {
+    shown = shorter(shown);
     text = notice(parts, shown);
   }
   return text;
 }
 
-function notice(parts: PageParts, shown: number): string {
+function shorter({ decisions: some, corrections: others }: Shown): Shown {
+  return some > 1 ? { decisions: some - 1, corrections: others } : { decisions: some, corrections: others - 1 };
+}
+
+function notice(parts: PageParts, shown: Shown): string {
   const { facts, copy, clock, auditCommand, sample } = parts;
   const { edition, shift, unattendedMs, bugs } = facts;
   const { outlook, gate, issues } = weather(facts);
   const forecast = `${outlook}. ${gate} ${issues}`;
-  const notes = [laterLookNote(facts, clock), branchNote(facts)].filter((note) => note !== null);
+  const notes = [harmlessNote(facts), laterLookNote(facts, clock), branchNote(facts)].filter((note) => note !== null);
   const afterNumbers = notes.map((note) => ` ${safe(note)}`).join('');
   const number = edition.known ? `, No. ${safe(edition.value)}` : '';
   const title = [
@@ -54,16 +67,22 @@ function notice(parts: PageParts, shown: number): string {
     `# ${title.join(' | ')}`,
     ...(sample === null ? [] : [`**${sample}**`]),
     `**${safe(copy.headline)}.** ${safe(copy.sentences.join(' '))}`,
-    ...decisionLines(parts, shown),
+    ...decisionLines(parts, shown.decisions),
     `- **Police blotter:** ${blotterLine(parts)}`,
-    `- **Renovations:** ${someOf(renovations(facts).map((job) => job.title), noFixes(facts))}`,
-    `- **Corrections:** ${correctionLine(parts)}`,
+    `- **Renovations:** ${someOf(renovations(facts).map(renovationLine), noFixes(facts))}`,
+    `- **Corrections:** ${correctionLine(parts, shown.corrections)}`,
     `- **Weather:** ${safe(forecast)}`,
     `- **Shift notes:** ${notesLine(parts)}.`,
     `- **Big numbers:** ${figure(bugs.planted)} planted, ${known(bugs.missedBefore)} missed before the night, ${known(bugs.missedNow)} missed now.${afterNumbers}`,
     `Check it: \`${auditCommand}\``,
   ];
   return `${lines.join('\n')}\n`;
+}
+
+function renovationLine(job: JobFacts): string {
+  const rule = job.issue?.rule ?? null;
+  const place = rule === null ? siteOf(job) : `${siteOf(job)}, ${rule}`;
+  return `${place} (${pullRequestName(job.pullRequest ?? { number: null, url: null })})`;
 }
 
 function known(value: PageParts['facts']['bugs']['missedNow']): string {
@@ -84,10 +103,10 @@ function decisionLines({ facts, clock }: PageParts, shown: number): string[] {
   ];
 }
 
-function correctionLine({ facts, copy, clock }: PageParts): string {
+function correctionLine({ facts, copy, clock }: PageParts, most: number): string {
   const wrong = corrections(facts, copy, clock);
-  const more = wrong.length - MOST_CORRECTIONS;
-  const shown = wrong.slice(0, MOST_CORRECTIONS).map(safe).join(' ');
+  const more = wrong.length - most;
+  const shown = wrong.slice(0, most).map(safe).join(' ');
   return more > 0 ? `${shown} And ${figure(more)} more in the paper.` : shown;
 }
 
@@ -103,12 +122,13 @@ function blotterLine({ facts, clock }: PageParts): string {
     const time = hole.foundAt === null ? '' : `${clock.time(hole.foundAt)} `;
     return `${time}${placeOf(hole)}, ${sayChange(hole, (code) => clip(code, LONGEST_CODE))} (${stateOf(hole)})`;
   });
-  return someOf(entries, 'No break-ins');
+  return entries.length === 0 ? safe(quietBlotter(facts)) : someOf(entries, '');
 }
 
-function stateOf({ alarm, caughtByNow }: Hole): string {
+function stateOf({ alarm, caughtByNow, harmless }: Hole): string {
   if (alarm !== null) return 'alarm fitted';
-  return caughtByNow === null ? 'no alarm yet' : 'caught by now';
+  if (caughtByNow !== null) return 'caught by now';
+  return harmless === null ? 'no alarm yet' : 'called harmless';
 }
 
 function someOf(entries: readonly string[], none: string): string {
@@ -139,19 +159,20 @@ export function bulletin({ facts, copy, clock, sample }: PageParts): string {
     mergesSpoken(facts),
     ...(branch === null ? [] : [branch]),
     waiting === 0 ? 'Nothing needs you.' : `${count(waiting, 'decision needs you', 'decisions need you')}.`,
-    correctionsSpoken(corrections(facts, copy, clock)),
+    correctionsSpoken(facts, corrections(facts, copy, clock)),
     `The weather at SonarQube: ${weather(facts).outlook.toLowerCase()}.`,
     `The details are in the paper. ${waiting === 0 ? 'Drink your coffee.' : 'Have a coffee first.'}`,
   ];
   return `${lines.join('\n')}\n`;
 }
 
-function bugsSpoken({ bugs }: PageParts['facts']): string {
-  const { planted, missedBefore, missedNow } = bugs;
+function bugsSpoken(facts: PageParts['facts']): string {
+  const { planted, missedBefore, missedNow } = facts.bugs;
   if (!missedBefore.known || !missedNow.known) return 'It planted no bugs, so there is no news about your tests.';
+  const reason = areAllHarmless(facts) ? `, ${missedNow.value === 1 ? 'which was' : 'all of them'} called harmless` : '';
   return (
     `It planted ${count(planted, 'small bug')}. ` +
-    `Your tests missed ${figure(missedBefore.value)} before the night, and miss ${figure(missedNow.value)} now.`
+    `Your tests missed ${figure(missedBefore.value)} before the night, and miss ${figure(missedNow.value)} now${reason}.`
   );
 }
 
@@ -163,7 +184,8 @@ function mergesSpoken(facts: PageParts['facts']): string {
   return `${among} ${unconfirmedNote(facts)}`.trim();
 }
 
-function correctionsSpoken([first = '', ...others]: readonly string[]): string {
+function correctionsSpoken(facts: PageParts['facts'], [printed = '', ...others]: readonly string[]): string {
+  const first = sentBackLines(facts).includes(printed) ? sentBackSpoken(facts) : printed;
   if (others.length === 0) return `In corrections: ${first}`;
   const more = count(others.length, 'more correction is', 'more corrections are');
   return `In corrections: ${first} ${more} in print.`;

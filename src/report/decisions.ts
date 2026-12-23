@@ -1,4 +1,4 @@
-import { setsOffAlarm } from './facts.ts';
+import { changeOf, setsOffAlarm } from './facts.ts';
 import type { BranchVerdict, Hole, JobFacts, NightFacts, Waiting } from './facts.ts';
 import { alarmsAndRepairs, capital, clip, count, figure, pullRequestName, webAddress } from './phrases.ts';
 
@@ -93,11 +93,6 @@ function holdsUpRenovations(job: Pick<JobFacts, 'kind' | 'holes'>, holes: readon
   const unsettled = holes.filter((hole) => job.holes.includes(hole.key) && !setsOffAlarm(hole) && hole.harmless === null);
   const changes = new Set(unsettled.map(changeOf));
   return job.kind === 'wire' && holes.some((hole) => hole.open && changes.has(changeOf(hole)));
-}
-
-/** The same for a bug that was found again on another line. */
-function changeOf(hole: Hole): string {
-  return JSON.stringify([hole.file, hole.function, hole.original, hole.replacement]);
 }
 
 function jobDecision(job: JobFacts, holdsUp: boolean): Decision {
@@ -213,6 +208,16 @@ export function harmlessHoles({ holes }: NightFacts): Hole[] {
   });
 }
 
+/**
+ * How many of the bugs that are still missed Tirion called harmless, tonight or before. The last look finds them again
+ * under new keys, and then as many count as were called harmless of those that look the same.
+ */
+export function missedHarmless(facts: NightFacts): number {
+  const claimed = Map.groupBy(harmlessHoles(facts), changeOf);
+  const open = Map.groupBy(facts.holes.filter((hole) => hole.open), changeOf);
+  return [...open].reduce((sum, [change, holes]) => sum + Math.min(holes.length, claimed.get(change)?.length ?? 0), 0);
+}
+
 export type HarmlessGroup = Readonly<{ file: string; name: string; holes: readonly Hole[] }>;
 
 /** In the order of the files and of the lines in them. */
@@ -225,6 +230,6 @@ export function harmlessByFunction(facts: NightFacts): HarmlessGroup[] {
   });
 }
 
-function functionName({ function: name }: Pick<Hole, 'function'>): string {
+export function functionName({ function: name }: Pick<Hole, 'function'>): string {
   return name === null ? 'the code outside any function' : `${name}()`;
 }

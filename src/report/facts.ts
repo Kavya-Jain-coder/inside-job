@@ -1,3 +1,4 @@
+import { endOfShift } from '../crew/pace.ts';
 import type { BreakIn, Job, Ledger, LedgerEvent } from '../ledger.ts';
 import { asData, dataOf, numberIn, textIn, textsIn } from './read.ts';
 import type { Data } from './read.ts';
@@ -50,6 +51,10 @@ export type Hole = Readonly<{
   opinions: number;
   /** When an earlier night was told that the bug is harmless. Null when this night asked. */
   harmlessSince: string | null;
+  /** True when an earlier night had called the bug harmless, whatever became of it tonight. */
+  calledBefore: boolean;
+  /** True when an earlier look of this night had found the same bug. */
+  isRepeat: boolean;
 }>;
 
 /**
@@ -82,6 +87,10 @@ export type JobFacts = Readonly<{
   reason: string | null;
   /** True when Tirion said that the issue cannot be fixed here, and changed nothing. The outcome is `needs-human`. */
   refused: boolean;
+  /** False when the crew left the job to the human without a single step. */
+  begun: boolean;
+  /** How many tries it took, as far as the ledger numbers them. */
+  tries: number;
   startedAt: string;
   /** The last sign of life when the job did not finish. */
   endedAt: string;
@@ -121,6 +130,18 @@ export type Totals = Readonly<{
 
 /** What the crew knew of earlier nights when it clocked in. */
 export type EarlierNights = Readonly<{ count: number; unreadable: readonly string[]; totals: Totals }>;
+
+/** A renovation whose tests were green while planted bugs that they used to catch got past them. */
+export type SentBack = Readonly<{
+  job: JobFacts;
+  /** How many different bugs got past, over all those tries. */
+  bugs: number;
+  tries: number;
+  /** True when the first try of the job was the only one of them. */
+  isFirstTry: boolean;
+  /** True when the job ended with the try right after the last of them. */
+  isNextTheLast: boolean;
+}>;
 
 export type Restart = Readonly<{
   at: string;
@@ -193,6 +214,11 @@ export type NightFacts = Readonly<{
     /** The clock-out, or the last event when there is none yet. */
     endedAt: string | null;
     clockedOut: boolean;
+    /**
+     * Set when somebody stopped the crew. `earlyMs` is how long before the planned end that was, and null when the
+     * ledger does not give that end or it had passed.
+     */
+    stopped: Readonly<{ at: string; earlyMs: number | null }> | null;
   }>;
   unattendedMs: Known<number>;
   /** Every place for a bug counts once: `planted` is always `caught` and `missedBefore` together. */
@@ -223,8 +249,12 @@ export type NightFacts = Readonly<{
   /** SonarQube's total on the default branch. Null when the ledger does not give it. */
   openIssues: Readonly<{ before: number | null; after: number | null }>;
   holes: readonly Hole[];
+  /** How many of `bugs.missedBefore` an earlier night had already called harmless. */
+  knownHarmless: number;
   /** Every job that started, in order. */
   jobs: readonly JobFacts[];
+  /** One entry for each job, in the order of the jobs. */
+  sentBack: readonly SentBack[];
   jobsNeverStarted: number;
   /** Oldest first. */
   waiting: readonly Waiting[];
@@ -254,6 +284,7 @@ export type NightFacts = Readonly<{
   spendingLimit: Readonly<{ at: string; maxCostUsd: number; costUsd: number | null; why: string }> | null;
   mishaps: Readonly<{
     rejectedChanges: number;
+    /** Without the proofs that `sentBack` tells of. */
     failedProofs: number;
     failedChecks: number;
     plansWithoutModel: number;
@@ -294,7 +325,9 @@ export function nightFacts(ledger: NightRecord): NightFacts {
       after: numberIn(dataOf(ofKind(events, 'clock-out').at(-1)), 'openIssues'),
     },
     holes,
+    knownHarmless: knownHarmlessIn(looks.first, events),
     jobs,
+    sentBack: sentBackOf(events, jobs),
     // After the last look, new jobs took the place of the ones that had not begun.
     jobsNeverStarted: rows.filter((row) => !started.has(row.id) && row.outcome === null && !NOT_PLANNED.has(row.state)).length,
     waiting: waitingOf(events),
@@ -308,7 +341,7 @@ export function nightFacts(ledger: NightRecord): NightFacts {
     gates: gatesOf(events),
     sessions: sessionsOf(events),
     spendingLimit: spendingLimitOf(events),
-    mishaps: mishapsOf(events),
+    mishaps: mishapsOf(events, jobs),
   };
 }
 
@@ -432,7 +465,17 @@ function shiftOf(events: Events): NightFacts['shift'] {
     startedAt: ofKind(events, 'clock-in')[0]?.time ?? null,
     endedAt: (clockOut ?? events.at(-1))?.time ?? null,
     clockedOut: clockOut !== undefined,
+    stopped: clockOut !== undefined && textIn(dataOf(clockOut), 'reason') === 'stopped' ? stoppedAt(events, clockOut.time) : null,
   };
+}
+
+function stoppedAt(events: Events, at: string): NightFacts['shift']['stopped'] {
+  const [clockedIn] = ofKind(events, 'clock-in');
+  const hours = numberIn(dataOf(clockedIn), 'hours') ?? undefined;
+  const until = textIn(dataOf(clockedIn), 'until') ?? undefined;
+  if (clockedIn === undefined || (hours === undefined && until === undefined)) return { at, earlyMs: null };
+  const earlyMs = endOfShift(new Date(clockedIn.time), { hours, until }) - Date.parse(at);
+  return { at, earlyMs: earlyMs > 0 ? earlyMs : null };
 }
 
 function unattended({ startedAt, endedAt }: NightFacts['shift']): Known<number> {
@@ -485,6 +528,8 @@ function jobOf(id: string, own: Events, row: Job | undefined): JobFacts {
     outcome,
     reason: textIn(dataOf(finished), 'reason') ?? row?.reason ?? null,
     refused: outcome === 'needs-human' && dataOf(finished)['refused'] === true,
+    begun: own.some(({ kind }) => kind !== 'job-started' && kind !== 'job-finished'),
+    tries: Math.max(1, ...own.map((event) => numberIn(dataOf(event), 'attempt') ?? 1)),
     startedAt,
     endedAt: (finished ?? own.at(-1))?.time ?? startedAt,
     mergedAt: outcome === 'merged' ? (mergeOf(own)?.time ?? null) : null,
@@ -728,7 +773,10 @@ function holesOf(breakIns: readonly BreakIn[], events: Events, jobs: readonly Jo
   // A test that was written for another bug can catch this one too, and then it was not harmless.
   for (const key of caught.keys()) claims.delete(key);
   const alarms = alarmsOf(events, jobs);
+  const calledBefore = harmlessBefore(events);
   const surveys = events.filter(({ kind }) => kind === 'survey-started' || kind === 'look-started');
+  /** For each bug, the look that found it first. */
+  const firstLooks = new Map<string, number>();
   return breakIns
     .filter((breakIn) => breakIn.verdict === 'got-away')
     .map(({ key, file, line, function: name, original, replacement }) => {
@@ -737,6 +785,10 @@ function holesOf(breakIns: readonly BreakIn[], events: Events, jobs: readonly Jo
       const look = event === undefined ? 0 : looks.at(file, event.id);
       const alarm = alarms.get(key) ?? null;
       const caughtByNow = caughtByNowOf(caught.get(key), event?.time ?? '', jobs);
+      const change = changeOf({ file, function: name, original, replacement });
+      const lookedFrom = survey?.id ?? 0;
+      // What a survey found that was given up is not in the paper, so it makes nothing old.
+      if (look !== null && !firstLooks.has(change)) firstLooks.set(change, lookedFrom);
       return {
         key,
         file,
@@ -753,17 +805,35 @@ function holesOf(breakIns: readonly BreakIn[], events: Events, jobs: readonly Jo
         harmless: harmlessReason(claims.get(key)),
         opinions: opinionsOf(claims.get(key)),
         harmlessSince: textIn(claims.get(key) ?? {}, 'since'),
+        calledBefore: calledBefore.has(key),
+        isRepeat: (firstLooks.get(change) ?? lookedFrom) < lookedFrom,
       };
     });
 }
 
-/** By the key of the bug: those that earlier nights called harmless, and then this night's. */
-function harmlessClaims(events: Events): Map<string | null, Data> {
-  const before = ofKind(events, 'harmless-before').flatMap((event) => {
+/** The same for a bug that was found again on another line. */
+export function changeOf(hole: Pick<Hole, 'file' | 'function' | 'original' | 'replacement'>): string {
+  return JSON.stringify([hole.file, hole.function, hole.original, hole.replacement]);
+}
+
+/** By the key of the bug: what earlier nights said about those that they called harmless. */
+function harmlessBefore(events: Events): Map<string | null, Data> {
+  const claims = ofKind(events, 'harmless-before').flatMap((event) => {
     const { bugs } = dataOf(event);
     return Array.isArray(bugs) ? bugs.map(asData) : [];
   });
-  return new Map([...before, ...ofKind(events, 'harmless').map(dataOf)].map((claim) => [textIn(claim, 'key'), claim]));
+  return new Map(claims.map((claim) => [textIn(claim, 'key'), claim]));
+}
+
+/** By the key of the bug: those that earlier nights called harmless, and then this night's. */
+function harmlessClaims(events: Events): Map<string | null, Data> {
+  const tonight = ofKind(events, 'harmless').map(dataOf);
+  return new Map([...harmlessBefore(events), ...tonight.map((claim) => [textIn(claim, 'key'), claim] as const)]);
+}
+
+function knownHarmlessIn(first: readonly BreakIn[], events: Events): number {
+  const before = harmlessBefore(events);
+  return first.filter(({ key, verdict }) => verdict === 'got-away' && before.has(key)).length;
 }
 
 /** The first real shift logged these as notes. */
@@ -987,11 +1057,48 @@ function totalCost(costs: ReadonlyArray<number | null>): Known<number> {
   return known(Math.round(priced.reduce((sum, cost) => sum + cost, 0) * 1e6) / 1e6);
 }
 
-function mishapsOf(events: Events): NightFacts['mishaps'] {
-  // A bug that Tirion called harmless stays open without failing the proof.
-  const harmless = new Set(ofKind(events, 'harmless').map((event) => textIn(dataOf(event), 'key')));
+type SlippedProof = Readonly<{ event: LedgerEvent; keys: readonly string[] }>;
+
+/** The green proofs of a job in which bugs got past the tests that an earlier proof of the same job had caught. */
+function slippedProofs(events: Events, job: string): SlippedProof[] {
+  const caught = new Set<string>();
+  const slipped: SlippedProof[] = [];
+  for (const event of ofKind(events, 'proof').filter((proof) => proof.job === job)) {
+    const data = dataOf(event);
+    const keys = textsIn(data, 'stillOpen').filter((key) => caught.has(key));
+    if (data['green'] === true && keys.length > 0) slipped.push({ event, keys });
+    for (const key of textsIn(data, 'caught')) caught.add(key);
+  }
+  return slipped;
+}
+
+function sentBackOf(events: Events, jobs: readonly JobFacts[]): SentBack[] {
+  return jobs.filter(({ kind }) => kind === 'renovate').flatMap((job) => {
+    const slipped = slippedProofs(events, job.id);
+    if (slipped.length === 0) return [];
+    const attemptOf = (event: LedgerEvent | undefined): number | null => numberIn(dataOf(event), 'attempt');
+    // A crew that was killed can have logged the proof of one try twice.
+    const tries = new Set(slipped.map(({ event }) => attemptOf(event) ?? `event ${event.id}`));
+    const lastSlipped = attemptOf(slipped.at(-1)?.event);
+    const last = attemptOf(ofKind(events, 'proof').findLast((event) => event.job === job.id));
+    return [{
+      job,
+      bugs: new Set(slipped.flatMap(({ keys }) => keys)).size,
+      tries: tries.size,
+      isFirstTry: tries.size === 1 && tries.has(1),
+      isNextTheLast: lastSlipped !== null && last === lastSlipped + 1,
+    }];
+  });
+}
+
+function mishapsOf(events: Events, jobs: readonly JobFacts[]): NightFacts['mishaps'] {
+  // A bug that Tirion called harmless, tonight or before, stays open without failing the proof.
+  const harmless = harmlessClaims(events);
+  const renovations = jobs.filter(({ kind }) => kind === 'renovate');
+  const told = new Set(renovations.flatMap(({ id }) => slippedProofs(events, id).map(({ event }) => event.id)));
   const failedProof = (event: LedgerEvent): boolean =>
-    dataOf(event)['green'] !== true || textsIn(dataOf(event), 'stillOpen').some((key) => !harmless.has(key));
+    !told.has(event.id) &&
+    (dataOf(event)['green'] !== true || textsIn(dataOf(event), 'stillOpen').some((key) => !harmless.has(key)));
   const breaker = ofKind(events, 'breaker').findLast((event) => numberIn(dataOf(event), 'ms') === null);
   return {
     rejectedChanges: ofKind(events, 'rejected').length,
