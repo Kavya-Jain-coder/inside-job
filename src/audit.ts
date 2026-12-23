@@ -481,6 +481,17 @@ function seconds(time: string): string {
   return time.replace(/\.\d+Z$/, 'Z');
 }
 
+/** One line for all findings, such as `366 entries are confirmed, none differs, and 2 are left unchecked.` */
+function summary(findings: readonly Finding[]): string {
+  const count = (wanted: Result) => findings.filter(({ result }) => result === wanted).length;
+  const [confirmed, differing, unchecked] = [count('confirmed'), count('differs'), count('cannot check')];
+  return [
+    `${confirmed || 'No'} ${confirmed > 1 ? 'entries are' : 'entry is'} confirmed`,
+    `${differing || 'none'} ${differing > 1 ? 'differ' : 'differs'}`,
+    `and ${unchecked || 'none'} ${unchecked > 1 ? 'are' : 'is'} left unchecked.`,
+  ].join(', ');
+}
+
 /** Keeps every claim on its own line, whatever the log holds. */
 function printed({ result, claim, reason }: Finding): string {
   const line = `${result.padEnd('cannot check'.length)}  ${claim}${reason === undefined ? '' : `: ${reason}`}`;
@@ -495,7 +506,7 @@ async function main([directory, ...flags]: readonly string[]): Promise<number> {
   try {
     const { findings, longestGap: gap } = await auditNight(directory, loadConfig(flags, process.env));
     for (const finding of findings) console.log(printed(finding));
-    if (findings.length === 0) console.log('The log claims no pull request, merge, gate or fix.');
+    console.log(findings.length === 0 ? 'The log claims no pull request, merge, gate or fix.' : summary(findings));
     console.log(`Longest gap between log lines: ${gap}.`);
     return findings.some((finding) => finding.result === 'differs') ? 1 : 0;
   } catch (error) {

@@ -168,6 +168,7 @@ test('a true log is confirmed', async (t) => {
     `confirmed     2026-12-23T01:00:02Z pull request 7 opened with commit ${HEAD}`,
     `confirmed     2026-12-23T01:16:00Z gate of pull request 7 was "passed" for commit ${HEAD}`,
     `confirmed     2026-12-23T01:20:03Z pull request 7 merged as commit ${MERGE_COMMIT}`,
+    '3 entries are confirmed, none differs, and none is left unchecked.',
     'Longest gap between log lines: 15 min 58 s, from 2026-12-23T01:00:02Z.',
   ]);
   assert.deepEqual(asked, ['/api/project_pull_requests/list?project=someone_picomatch', `Bearer ${TOKEN}`]);
@@ -353,7 +354,7 @@ test('the pull request of a night goes into the default branch, and its head and
   const { directory, env } = await night(t, [NIGHT, again, LAST], { pulls: { 7: open } });
   const { code, lines } = await audit(directory, env);
   assert.equal(code, 0, lines.join('\n'));
-  assert.deepEqual(lines.slice(0, -1), [
+  assert.deepEqual(lines.slice(0, -2), [
     'confirmed     2026-12-23T01:00:02Z pull request 7 of the night opened into main',
     `confirmed     2026-12-23T01:30:00Z pull request 7 of the night ended at commit ${HEAD} with the gate "passed"`,
   ]);
@@ -396,7 +397,7 @@ test('every confirmed fix is asked about again, and an answer that was no confir
     const { directory, env, asked } = await night(t, [FIXED, ...others], outside);
     const { code, lines } = await audit(directory, env);
     assert.match(lines[0] ?? '', line);
-    assert.deepEqual([code, lines.length], [expected, 2]);
+    assert.deepEqual([code, lines.length], [expected, 3]);
     assert.deepEqual(asked, ['/api/issues/search?componentKeys=someone_picomatch&issues=issue-1&resolved=false&ps=500', `Bearer ${TOKEN}`]);
   }
 });
@@ -408,6 +409,25 @@ test('a line cut short by a crash is reported, and the others are still checked'
   assert.equal(code, 0);
   assert.match(lines[0] ?? '', /^cannot check {2}line 3 of events\.jsonl: it is not a complete event$/);
   assert.match(lines[1] ?? '', /^confirmed /);
+});
+
+test('one line sums the entries up, and is right for none, one and many', async (t) => {
+  const differing: Entry = [MERGED[0], MERGED[1], { ...MERGED[2], commit: HEAD }];
+  const unchecked: Entry = [GATE[0], GATE[1], { ...GATE[2], status: 'none' }];
+  const cases: ReadonlyArray<readonly [readonly Entry[], sum: string, code: number]> = [
+    [[], 'The log claims no pull request, merge, gate or fix.', 0],
+    [[MERGED], '1 entry is confirmed, none differs, and none is left unchecked.', 0],
+    [[differing], 'No entry is confirmed, 1 differs, and none is left unchecked.', 1],
+    [[unchecked], 'No entry is confirmed, none differs, and 1 is left unchecked.', 0],
+    [[MERGED, MERGED, differing, differing, unchecked, unchecked], '2 entries are confirmed, 2 differ, and 2 are left unchecked.', 1],
+  ];
+  for (const [entries, sum, expected] of cases) {
+    const { directory, env } = await night(t, entries);
+    const { code, lines } = await audit(directory, env);
+    assert.equal(lines.at(-2), sum);
+    assert.match(lines.at(-1) ?? '', /^Longest gap between log lines: /);
+    assert.equal(code, expected);
+  }
 });
 
 test('a night without a log is refused', async (t) => {
