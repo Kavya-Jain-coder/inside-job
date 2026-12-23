@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
@@ -9,7 +9,7 @@ import { RESTART_CAUSE_VARIABLE, watchNight } from '../../src/crew/watchman.ts';
 import type { WatchOptions } from '../../src/crew/watchman.ts';
 import { Ledger } from '../../src/ledger.ts';
 import type { LedgerEvent } from '../../src/ledger.ts';
-import { openLog } from '../../src/log.ts';
+import { EVENTS_FILE, READABLE_FILE, openLog } from '../../src/log.ts';
 import type { LogData } from '../../src/log.ts';
 import { temporaryDirectory } from '../helpers.ts';
 
@@ -236,18 +236,32 @@ test('the tenth night of a day is newer than the ninth', async (t) => {
   assert.ok(night.nights().includes('2026-12-22-11'));
 });
 
-test('a folder that was only published keeps its name for itself', async (t) => {
+for (const log of [EVENTS_FILE, READABLE_FILE]) {
+  test(`a night that was only published, with its ${log}, is over and stays as it is`, async (t) => {
+    const night = standInCrew(t);
+    const published = join(night.runs, '2026-12-22-3');
+    const files = { [log]: 'A stand-in for a published log.\n', 'morning.md': 'A stand-in for a newspaper.\n' };
+    mkdirSync(published);
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(published, name), text);
+    const filesNow = () => Object.fromEntries(readdirSync(published).map((name) => [name, readFileSync(join(published, name), 'utf8')]));
+
+    const config = { runDir: published, drillAt: undefined };
+    await assert.rejects(night.watch('0', { config }), { name: 'ConfigError', message: /^The night in .*2026-12-22-3 is over\. Leave out / });
+    assert.deepEqual([night.nights(), filesNow()], [['2026-12-22-3'], files]);
+
+    assert.equal(await night.watch('0'), 0);
+    assert.deepEqual([night.nights(), filesNow()], [['2026-12-22-3', '2026-12-22-4'], files]);
+    assert.match(night.events('2026-12-22-4')[0]?.message ?? '', /^Starting night 2026-12-22-4\.$/);
+    assert.doesNotMatch(night.shown(), /2026-12-22-3/);
+  });
+}
+
+test('a night that was killed before it had a ledger or a log is continued', async (t) => {
   const night = standInCrew(t);
-  const published = join(night.runs, '2026-12-22-3');
-  mkdirSync(published);
-  // The newest night has a ledger, because the watchman would go on with one that has none.
-  const own = join(night.runs, '2026-12-23-1');
-  const ledger = new Ledger(join(own, 'ledger.db'));
-  openLog(ledger, own)('crew', 'done', { kind: 'clock-out', reason: 'time' });
-  ledger.close();
+  mkdirSync(join(night.runs, '2026-12-22-1'));
   assert.equal(await night.watch('0'), 0);
-  assert.deepEqual(night.nights(), ['2026-12-22-3', '2026-12-22-4', '2026-12-23-1']);
-  assert.deepEqual(readdirSync(published), []);
+  assert.deepEqual(night.nights(), ['2026-12-22-1']);
+  assert.match(night.events()[0]?.message ?? '', /^Continuing night 2026-12-22-1, /);
 });
 
 test('a newest night whose ledger is damaged does not keep the next one from starting', async (t) => {
