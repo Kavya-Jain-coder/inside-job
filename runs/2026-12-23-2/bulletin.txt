@@ -1,0 +1,9 @@
+Good morning. This is The Morning After for Wednesday 23 December 2026.
+The crew worked alone for 1 hour and 30 minutes.
+It planted 66 small bugs. Your tests missed 13 before the night, and miss 3 now.
+5 pull requests merged, with 0 SonarQube fixes among them.
+All this is on the branch of the night until you merge pull request 11.
+1 decision needs you.
+In corrections: Tirion stopped short once.
+The weather at SonarQube: clear.
+The details are in the paper. Have a coffee first.

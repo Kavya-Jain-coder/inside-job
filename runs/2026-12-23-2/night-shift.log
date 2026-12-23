@@ -1,0 +1,166 @@
+2026-12-23 13:06:35  crew       Starting night 2026-12-23-2.
+2026-12-23 13:06:45  crew       clocks in to work on Kavya-Jain-coder/inside-job at 28a4c7578. INSIDE_JOB_MERGE says human, so everything goes into inside-job/night-2026-12-23-2-7b9bc8, and only a human merges that
+2026-12-23 13:06:45  crew       knows 0 earlier nights
+2026-12-23 13:06:48  burglar    picks src/report/phrases.ts for tonight's round 1
+2026-12-23 13:06:54  burglar    casing src/report/phrases.ts: 66 ways in, 0 already known
+2026-12-23 13:07:06  burglar    got in at src/report/phrases.ts:25
+2026-12-23 13:07:11  burglar    got in at src/report/phrases.ts:25
+2026-12-23 13:07:28  burglar    got in at src/report/phrases.ts:39
+2026-12-23 13:07:38  burglar    got in at src/report/phrases.ts:45
+2026-12-23 13:07:38  burglar    got in at src/report/phrases.ts:45
+2026-12-23 13:07:38  burglar    got in at src/report/phrases.ts:45
+2026-12-23 13:07:46  burglar    got in at src/report/phrases.ts:55
+2026-12-23 13:07:46  burglar    got in at src/report/phrases.ts:55
+2026-12-23 13:07:47  burglar    got in at src/report/phrases.ts:55
+2026-12-23 13:07:53  burglar    got in at src/report/phrases.ts:64
+2026-12-23 13:08:02  burglar    got in at src/report/phrases.ts:105
+2026-12-23 13:08:05  burglar    got in at src/report/phrases.ts:105
+2026-12-23 13:08:05  burglar    got in at src/report/phrases.ts:105
+2026-12-23 13:08:05  burglar    planted 66: 53 caught, 13 got away, 0 timed out
+2026-12-23 13:08:09  scout      6 jobs planned: 0 functions with SonarQube issues first
+2026-12-23 13:08:09  crew       takes a job: Catch 2 bugs the tests missed in duration() near line 25
+2026-12-23 13:08:10  burglar    starts step 1 of 7, case
+2026-12-23 13:08:16  burglar    hands over to the locksmith: 2 bugs got past the tests in duration().
+2026-12-23 13:08:16  burglar    finished step 1 of 7, case
+2026-12-23 13:08:16  locksmith  starts step 2 of 7, fit
+2026-12-23 13:12:32  locksmith  Tirion worked 255 s on try 1: done
+2026-12-23 13:12:32  locksmith  hands over to the burglar: Try 1 is in the workbench, ready to be tested.
+2026-12-23 13:12:32  locksmith  finished step 2 of 7, fit
+2026-12-23 13:12:32  burglar    starts step 3 of 7, prove
+2026-12-23 13:17:00  burglar    the real code is green; 2 caught, 0 still open
+2026-12-23 13:17:00  burglar    hands over to the inspector: 2 of 2 planted bugs caught, and the check is green.
+2026-12-23 13:17:00  burglar    finished step 3 of 7, prove
+2026-12-23 13:17:00  inspector  starts step 4 of 7, open
+2026-12-23 13:17:09  inspector  pull request 10 is at 250da896a: https://github.com/Kavya-Jain-coder/inside-job/pull/10
+2026-12-23 13:17:09  inspector  finished step 4 of 7, open
+2026-12-23 13:17:09  inspector  starts step 5 of 7, gate
+2026-12-23 13:17:31  inspector  SonarQube's gate for 250da896a: passed, 0 issues
+2026-12-23 13:20:49  inspector  GitHub's checks for 250da896a: passed
+2026-12-23 13:20:49  inspector  finished step 5 of 7, gate
+2026-12-23 13:20:49  inspector  starts step 6 of 7, merge
+2026-12-23 13:20:55  inspector  merged pull request 10 as 22d799a4e
+2026-12-23 13:20:55  inspector  finished step 6 of 7, merge
+2026-12-23 13:20:55  crew       starts step 7 of 7, close
+2026-12-23 13:20:55  crew       finished step 7 of 7, close
+2026-12-23 13:20:55  crew       Catch 2 bugs the tests missed in duration() near line 25: merged. 2 of 2 planted bugs caught, and the gate and the checks passed.
+2026-12-23 13:21:00  inspector  opened pull request 11 for the whole night, which only a human merges: Inside Job, 23 December 2026: 1 alarm
+2026-12-23 13:21:00  crew       takes a job: Catch 1 bug the tests missed in alarmsAndRepairs() near line 39
+2026-12-23 13:21:00  burglar    starts step 1 of 7, case
+2026-12-23 13:21:04  burglar    hands over to the locksmith: 1 bug got past the tests in alarmsAndRepairs().
+2026-12-23 13:21:04  burglar    finished step 1 of 7, case
+2026-12-23 13:21:04  locksmith  starts step 2 of 7, fit
+2026-12-23 13:26:29  locksmith  Tirion worked 325 s on try 1: done
+2026-12-23 13:26:29  locksmith  hands over to the burglar: Try 1 is in the workbench, ready to be tested.
+2026-12-23 13:26:29  locksmith  finished step 2 of 7, fit
+2026-12-23 13:26:29  burglar    starts step 3 of 7, prove
+2026-12-23 13:31:40  burglar    the real code is green; 1 caught, 0 still open
+2026-12-23 13:31:40  burglar    hands over to the inspector: 1 of 1 planted bug caught, and the check is green.
+2026-12-23 13:31:40  burglar    finished step 3 of 7, prove
+2026-12-23 13:31:40  inspector  starts step 4 of 7, open
+2026-12-23 13:31:49  inspector  pull request 13 is at 9b1022f17: https://github.com/Kavya-Jain-coder/inside-job/pull/13
+2026-12-23 13:31:49  inspector  finished step 4 of 7, open
+2026-12-23 13:31:49  inspector  starts step 5 of 7, gate
+2026-12-23 13:32:12  inspector  SonarQube's gate for 9b1022f17: passed, 0 issues
+2026-12-23 13:35:00  crew       Drill: killing the crew now, as planned.
+2026-12-23 13:35:00  crew       The crew died from SIGKILL. Starting it again.
+2026-12-23 13:35:01  crew       picked up again at step 5 of 7
+2026-12-23 13:35:05  inspector  starts step 5 of 7, gate
+2026-12-23 13:35:07  inspector  SonarQube's gate for 9b1022f17: passed, 0 issues
+2026-12-23 13:35:50  inspector  GitHub's checks for 9b1022f17: passed
+2026-12-23 13:35:50  inspector  finished step 5 of 7, gate
+2026-12-23 13:35:50  inspector  starts step 6 of 7, merge
+2026-12-23 13:35:56  inspector  merged pull request 13 as 26382ac5b
+2026-12-23 13:35:56  inspector  finished step 6 of 7, merge
+2026-12-23 13:35:56  crew       starts step 7 of 7, close
+2026-12-23 13:35:56  crew       finished step 7 of 7, close
+2026-12-23 13:35:56  crew       Catch 1 bug the tests missed in alarmsAndRepairs() near line 39: merged. 1 of 1 planted bug caught, and the gate and the checks passed.
+2026-12-23 13:35:59  inspector  pull request 11 is up to date: Inside Job, 23 December 2026: 2 alarms
+2026-12-23 13:35:59  crew       takes a job: Catch 3 bugs the tests missed in listSome() near line 45
+2026-12-23 13:35:59  burglar    starts step 1 of 7, case
+2026-12-23 13:36:08  burglar    hands over to the locksmith: 3 bugs got past the tests in listSome().
+2026-12-23 13:36:08  burglar    finished step 1 of 7, case
+2026-12-23 13:36:08  locksmith  starts step 2 of 7, fit
+2026-12-23 13:40:49  locksmith  Tirion worked 281 s on try 1: done
+2026-12-23 13:40:49  locksmith  hands over to the burglar: Try 1 is in the workbench, ready to be tested.
+2026-12-23 13:40:49  locksmith  finished step 2 of 7, fit
+2026-12-23 13:40:49  burglar    starts step 3 of 7, prove
+2026-12-23 13:45:21  burglar    the real code is green; 3 caught, 0 still open
+2026-12-23 13:45:21  burglar    hands over to the inspector: 3 of 3 planted bugs caught, and the check is green.
+2026-12-23 13:45:21  burglar    finished step 3 of 7, prove
+2026-12-23 13:45:21  inspector  starts step 4 of 7, open
+2026-12-23 13:45:29  inspector  pull request 14 is at a1cb48fcf: https://github.com/Kavya-Jain-coder/inside-job/pull/14
+2026-12-23 13:45:29  inspector  finished step 4 of 7, open
+2026-12-23 13:45:29  inspector  starts step 5 of 7, gate
+2026-12-23 13:45:53  inspector  SonarQube's gate for a1cb48fcf: passed, 0 issues
+2026-12-23 13:49:10  inspector  GitHub's checks for a1cb48fcf: passed
+2026-12-23 13:49:10  inspector  finished step 5 of 7, gate
+2026-12-23 13:49:10  inspector  starts step 6 of 7, merge
+2026-12-23 13:49:16  inspector  merged pull request 14 as cf1a66794
+2026-12-23 13:49:16  inspector  finished step 6 of 7, merge
+2026-12-23 13:49:16  crew       starts step 7 of 7, close
+2026-12-23 13:49:16  crew       finished step 7 of 7, close
+2026-12-23 13:49:16  crew       Catch 3 bugs the tests missed in listSome() near line 45: merged. 3 of 3 planted bugs caught, and the gate and the checks passed.
+2026-12-23 13:49:19  inspector  pull request 11 is up to date: Inside Job, 23 December 2026: 3 alarms
+2026-12-23 13:49:19  crew       takes a job: Catch 3 bugs the tests missed in clip() near line 55
+2026-12-23 13:49:19  burglar    starts step 1 of 7, case
+2026-12-23 13:49:27  burglar    hands over to the locksmith: 3 bugs got past the tests in clip().
+2026-12-23 13:49:27  burglar    finished step 1 of 7, case
+2026-12-23 13:49:27  locksmith  starts step 2 of 7, fit
+2026-12-23 13:58:04  locksmith  Tirion worked 517 s on try 1: done
+2026-12-23 13:58:05  locksmith  hands over to the burglar: Try 1 is in the workbench, ready to be tested.
+2026-12-23 13:58:05  locksmith  finished step 2 of 7, fit
+2026-12-23 13:58:05  burglar    starts step 3 of 7, prove
+2026-12-23 14:02:24  burglar    the real code is green; 3 caught, 0 still open
+2026-12-23 14:02:24  burglar    hands over to the inspector: 3 of 3 planted bugs caught, and the check is green.
+2026-12-23 14:02:24  burglar    finished step 3 of 7, prove
+2026-12-23 14:02:24  inspector  starts step 4 of 7, open
+2026-12-23 14:02:33  inspector  pull request 15 is at 9406cadfc: https://github.com/Kavya-Jain-coder/inside-job/pull/15
+2026-12-23 14:02:33  inspector  finished step 4 of 7, open
+2026-12-23 14:02:33  inspector  starts step 5 of 7, gate
+2026-12-23 14:02:55  inspector  SonarQube's gate for 9406cadfc: passed, 0 issues
+2026-12-23 14:06:15  inspector  GitHub's checks for 9406cadfc: passed
+2026-12-23 14:06:15  inspector  finished step 5 of 7, gate
+2026-12-23 14:06:15  inspector  starts step 6 of 7, merge
+2026-12-23 14:06:21  inspector  merged pull request 15 as 558f9f916
+2026-12-23 14:06:21  inspector  finished step 6 of 7, merge
+2026-12-23 14:06:21  crew       starts step 7 of 7, close
+2026-12-23 14:06:21  crew       finished step 7 of 7, close
+2026-12-23 14:06:21  crew       Catch 3 bugs the tests missed in clip() near line 55: merged. 3 of 3 planted bugs caught, and the gate and the checks passed.
+2026-12-23 14:06:24  inspector  pull request 11 is up to date: Inside Job, 23 December 2026: 4 alarms
+2026-12-23 14:06:24  crew       takes a job: Catch 1 bug the tests missed in webAddress() near line 64
+2026-12-23 14:06:24  burglar    starts step 1 of 7, case
+2026-12-23 14:06:30  burglar    hands over to the locksmith: 1 bug got past the tests in webAddress().
+2026-12-23 14:06:30  burglar    finished step 1 of 7, case
+2026-12-23 14:06:30  locksmith  starts step 2 of 7, fit
+2026-12-23 14:11:15  locksmith  Tirion worked 285 s on try 1: stopped-short
+2026-12-23 14:11:15  locksmith  hands over to the burglar: Try 1 is in the workbench, ready to be tested.
+2026-12-23 14:11:15  locksmith  finished step 2 of 7, fit
+2026-12-23 14:11:15  burglar    starts step 3 of 7, prove
+2026-12-23 14:15:29  burglar    the real code is green; 1 caught, 0 still open
+2026-12-23 14:15:29  burglar    hands over to the inspector: 1 of 1 planted bug caught, and the check is green.
+2026-12-23 14:15:29  burglar    finished step 3 of 7, prove
+2026-12-23 14:15:29  inspector  starts step 4 of 7, open
+2026-12-23 14:15:38  inspector  pull request 16 is at 06e4431b5: https://github.com/Kavya-Jain-coder/inside-job/pull/16
+2026-12-23 14:15:38  inspector  finished step 4 of 7, open
+2026-12-23 14:15:38  inspector  starts step 5 of 7, gate
+2026-12-23 14:16:01  inspector  SonarQube's gate for 06e4431b5: passed, 0 issues
+2026-12-23 14:19:42  inspector  GitHub's checks for 06e4431b5: passed
+2026-12-23 14:19:42  inspector  finished step 5 of 7, gate
+2026-12-23 14:19:42  inspector  starts step 6 of 7, merge
+2026-12-23 14:19:48  inspector  merged pull request 16 as 0ec725c42
+2026-12-23 14:19:48  inspector  finished step 6 of 7, merge
+2026-12-23 14:19:48  crew       starts step 7 of 7, close
+2026-12-23 14:19:48  crew       finished step 7 of 7, close
+2026-12-23 14:19:48  crew       Catch 1 bug the tests missed in webAddress() near line 64: merged. 1 of 1 planted bug caught, and the gate and the checks passed.
+2026-12-23 14:19:51  inspector  pull request 11 is up to date: Inside Job, 23 December 2026: 5 alarms
+2026-12-23 14:19:57  burglar    casing src/report/phrases.ts: 66 ways in, 0 already known
+2026-12-23 14:21:13  burglar    got in at src/report/phrases.ts:105
+2026-12-23 14:21:14  burglar    got in at src/report/phrases.ts:105
+2026-12-23 14:21:15  burglar    got in at src/report/phrases.ts:105
+2026-12-23 14:21:15  burglar    planted 66: 63 caught, 3 got away, 0 timed out
+2026-12-23 14:21:15  scout      took a last look at 1 file: 1 job for the holes nobody has dealt with
+2026-12-23 14:21:16  crew       watching: no job that is left would end in time
+2026-12-23 14:30:17  crew       still watching: no job that is left would end in time
+2026-12-23 14:36:38  inspector  waits for SonarQube's gate and GitHub's checks on the last commit of pull request 11, 0ec725c42
+2026-12-23 14:36:51  inspector  the last commit of pull request 11, 0ec725c42: SonarQube's gate passed, GitHub's checks passed
+2026-12-23 14:36:52  crew       clocks out: time
