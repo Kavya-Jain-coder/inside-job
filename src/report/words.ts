@@ -57,10 +57,11 @@ export function laterLookNote({ laterLooks, lastLook }: NightFacts, clock: Clock
     const inFunction = name ? `${name}() in ` : '';
     return `${inFunction}${file} at ${clock.time(at)}`;
   };
+  const unit = laterLooks.some((look) => look.function) ? 'place' : 'file';
   const where =
     laterLooks.length <= MOST_LOOKS
       ? list(laterLooks.map(place))
-      : `${count(laterLooks.length, laterLooks.some((look) => look.function) ? 'place' : 'file')} between ${clock.time(first.at)} and ${clock.time(last.at)}`;
+      : `${count(laterLooks.length, unit)} between ${clock.time(first.at)} and ${clock.time(last.at)}`;
   return `“Missed now” counts the newest look at each file. The crew looked again at ${where}.`;
 }
 
