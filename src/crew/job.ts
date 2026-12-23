@@ -507,12 +507,7 @@ class JobRun {
     const open = found.filter((bug) => missed.has(bug.key));
     if (issue === undefined) {
       this.#progress.bugs = open;
-      for (const bug of caught) {
-        const by = await alarmThatFailed(bench, outcomes.find(({ key }) => key === bug.key)?.output ?? '');
-        const byWhat = by === undefined ? '' : ` by ${by}`;
-        const message = `${describe(bug)} is caught by now${byWhat}, so it needs no alarm`;
-        this.#log('burglar', message, 'caught-by-now', { key: bug.key, ...(by === undefined ? {} : { by }) });
-      }
+      await this.#logCaughtByNow(bench, caught, outcomes);
       if (open.length === 0) {
         const gone = count(bugs.length - found.length, 'bug');
         return this.#end('harmless', `Nothing is left to wire: ${caught.length} caught by now, ${gone} not found again.`);
@@ -527,6 +522,16 @@ class JobRun {
       await this.#handOff('burglar', 'locksmith', `The tests catch ${score} in ${this.#place()}.`);
     }
     this.#save();
+  }
+
+  /** Says which alarm catches each of the bugs that got past the tests in the survey, when the output names one. */
+  async #logCaughtByNow(bench: Workbench, caught: readonly WayIn[], outcomes: readonly Confirmation[]): Promise<void> {
+    for (const bug of caught) {
+      const by = await alarmThatFailed(bench, outcomes.find(({ key }) => key === bug.key)?.output ?? '');
+      const byWhat = by === undefined ? '' : ` by ${by}`;
+      const message = `${describe(bug)} is caught by now${byWhat}, so it needs no alarm`;
+      this.#log('burglar', message, 'caught-by-now', { key: bug.key, ...(by === undefined ? {} : { by }) });
+    }
   }
 
   /** The issue as SonarQube reports it now. An earlier renovation can have solved or moved it. */
