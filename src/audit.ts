@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { ConfigError, loadConfig } from './config.ts';
 import type { Config, SonarConfig } from './config.ts';
@@ -16,6 +17,8 @@ export type Audit = Readonly<{ findings: readonly Finding[]; longestGap: string 
 export type AuditOptions = Readonly<{
   /** The `gh` program to run. */
   gh?: string;
+  /** The pause before a question is asked again. It doubles after every try. */
+  retryDelayMs?: number;
 }>;
 
 type LogEntry = Readonly<{ time: string; kind: string; data: Readonly<Record<string, unknown>> }>;
@@ -51,9 +54,22 @@ type Outside = Readonly<{
   openIssue(key: string): Promise<string | undefined>;
 }>;
 
+/** Asks GitHub. Undefined when GitHub says that there is no such pull request. */
+type AskGitHub = (args: readonly string[]) => Promise<unknown>;
+
+/** Asks SonarQube about the project. */
+type AskSonar = (path: string, queryFor: (project: string) => Record<string, string>) => Promise<unknown>;
+
 /** The outside world has no answer, which says nothing about the log. */
 class CannotCheck extends Error {
   override readonly name = 'CannotCheck';
+  /** True when the other side was unreachable or busy, so the same question may be answered later. */
+  readonly outage: boolean;
+
+  constructor(message: string, outage = false) {
+    super(message);
+    this.outage = outage;
+  }
 }
 
 /** The crew logs a pull request, a merge or a gate moments after it happened, by another clock. */
@@ -61,6 +77,12 @@ const TOLERANCE_MS = 60_000;
 /** After these, an entry can rightly be much later than what it reports. */
 const DELAYS = ['restart', 'wait'];
 const REQUEST_TIMEOUT_MS = 30_000;
+const MOST_TRIES = 3;
+/** How many questions may be open at the same time, those that wait for another try included. */
+const MOST_AT_ONCE = 8;
+const RETRY_DELAY_MS = 1000;
+/** How `gh` words a lost connection, a busy GitHub and a rate limit. The crew's own list is in `inspector/github.ts`. */
+const OUTAGE = /\bHTTP (?:429|5\d\d)\b|error connecting to |\b(?:Get|Post) "https:|rate limit/i;
 const PULL_FIELDS = 'url,createdAt,mergedAt,mergeCommit,headRefOid,baseRefName,commits';
 /** GitHub lists no more commits of a pull request than this. */
 const MOST_COMMITS = 100;
@@ -76,23 +98,29 @@ export async function auditNight(
 ): Promise<Audit> {
   const { entries, unreadable } = readLog(join(directory, EVENTS_FILE));
   const repo = entries.map(({ kind, data }) => (kind === 'clock-in' ? data['repo'] : undefined)).find(isText) ?? config.repo;
+  const retryDelayMs = options.retryDelayMs ?? RETRY_DELAY_MS;
+  const inTurn = atMost(MOST_AT_ONCE);
+  const gitHub: AskGitHub = (args) => inTurn(() => persistently(() => runGh(options.gh ?? 'gh', args), retryDelayMs));
+  const sonar: AskSonar = (path, queryFor) =>
+    inTurn(() => persistently(() => askSonar(config.sonar, path, queryFor), retryDelayMs));
   const outside = {
-    pullRequest: gitHubRecords(repo, options.gh ?? 'gh'),
-    defaultBranch: () => askDefaultBranch(options.gh ?? 'gh', repo),
-    analysis: sonarRecords(config.sonar),
-    openIssue: (key: string) => findOpenIssue(config.sonar, key),
+    pullRequest: gitHubRecords(repo, gitHub),
+    defaultBranch: () => askDefaultBranch(gitHub, repo),
+    analysis: sonarRecords(sonar),
+    openIssue: (key: string) => findOpenIssue(sonar, key),
   };
 
-  const findings: Finding[] = unreadable.map((line) => ({
+  const cutShort = unreadable.map((line): Finding => ({
     result: 'cannot check',
     claim: `line ${line} of ${EVENTS_FILE}`,
     reason: 'it is not a complete event',
   }));
-  for (const [index, entry] of entries.entries()) {
+  const checked = entries.flatMap((entry, index) => {
     const check = CHECKS[entry.kind];
-    if (check !== undefined && check.isClaim?.(entry) !== false) findings.push(await findingOf(check, entry, entries.slice(0, index), outside));
-  }
-  return { findings, longestGap: longestGap(entries) };
+    if (check === undefined || check.isClaim?.(entry) === false) return [];
+    return [findingOf(check, entry, entries.slice(0, index), outside)];
+  });
+  return { findings: [...cutShort, ...(await Promise.all(checked))], longestGap: longestGap(entries) };
 }
 
 /** Returns what differs. `earlier` holds the entries before this one. */
@@ -277,23 +305,54 @@ function longestGap(entries: readonly LogEntry[]): string {
   return `${Math.floor(total / 60)} min ${total % 60} s, from ${seconds(longest.from)}`;
 }
 
-/** Each pull request is asked for once. */
-function gitHubRecords(repo: string | undefined, gh: string): Outside['pullRequest'] {
+/** Returns a function that starts the work it is given at once, or as soon as fewer than `limit` others are running. */
+function atMost(limit: number): <T>(work: () => Promise<T>) => Promise<T> {
+  let running = 0;
+  const waiting: Array<() => void> = [];
+  return async (work) => {
+    // Work that ends hands its place to the first in line, so nothing can slip in between.
+    if (running >= limit) await new Promise<void>((resolve) => waiting.push(resolve));
+    else running += 1;
+    try {
+      return await work();
+    } finally {
+      const next = waiting.shift();
+      if (next === undefined) running -= 1;
+      else next();
+    }
+  };
+}
+
+/** Asks again after an outage, and never after an answer. Throws what the last try threw. */
+async function persistently<T>(question: () => Promise<T>, retryDelayMs: number): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await question();
+    } catch (error) {
+      const mayHelp = error instanceof CannotCheck && error.outage;
+      if (!mayHelp || attempt >= MOST_TRIES) throw error;
+    }
+    await sleep(retryDelayMs * 2 ** (attempt - 1));
+  }
+}
+
+/** Each pull request is asked for once, unless there is an outage. */
+function gitHubRecords(repo: string | undefined, gitHub: AskGitHub): Outside['pullRequest'] {
   const records = new Map<number, Promise<PullRecord | undefined>>();
   return (number) => {
     if (repo === undefined) throw new CannotCheck('neither the log nor INSIDE_JOB_REPO names the repository');
-    const record = records.get(number) ?? askGitHub(gh, repo, number);
+    const record = records.get(number) ?? askPullRequest(gitHub, repo, number);
     records.set(number, record);
     return record;
   };
 }
 
-function askGitHub(gh: string, repo: string, number: number): Promise<PullRecord | undefined> {
-  return runGh(gh, ['pr', 'view', String(number), `--repo=github.com/${repo}`, `--json=${PULL_FIELDS}`]) as Promise<PullRecord | undefined>;
+function askPullRequest(gitHub: AskGitHub, repo: string, number: number): Promise<PullRecord | undefined> {
+  return gitHub(['pr', 'view', String(number), `--repo=github.com/${repo}`, `--json=${PULL_FIELDS}`]) as Promise<PullRecord | undefined>;
 }
 
-async function askDefaultBranch(gh: string, repo: string | undefined): Promise<string> {
-  const answer = await runGh(gh, ['repo', 'view', `github.com/${repo}`, '--json=defaultBranchRef']);
+async function askDefaultBranch(gitHub: AskGitHub, repo: string | undefined): Promise<string> {
+  const answer = await gitHub(['repo', 'view', `github.com/${repo}`, '--json=defaultBranchRef']);
   const name = (answer as { defaultBranchRef?: { name?: string } | null } | undefined)?.defaultBranchRef?.name;
   if (!name) throw new CannotCheck('GitHub names no default branch');
   return name;
@@ -304,15 +363,24 @@ function runGh(gh: string, args: readonly string[]): Promise<unknown> {
   const env = { ...process.env, SONAR_TOKEN: undefined, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' };
   return new Promise((resolve, reject) => {
     execFile(gh, args, { env, timeout: REQUEST_TIMEOUT_MS }, (error, stdout, stderr) => {
-      if (error === null) resolve(JSON.parse(stdout));
-      else if (NO_SUCH_PULL_REQUEST.test(stderr)) resolve(undefined);
-      else reject(new CannotCheck(`gh ${args.slice(0, 2).join(' ')} failed: ${stderr.trim().split('\n')[0] || (error.code ?? error.signal)}`));
+      if (error === null) {
+        resolve(JSON.parse(stdout));
+        return;
+      }
+      if (NO_SUCH_PULL_REQUEST.test(stderr)) {
+        resolve(undefined);
+        return;
+      }
+      const reason = stderr.trim().split('\n')[0] || (error.code ?? error.signal);
+      // A program that was killed ran into the time limit.
+      const outage = error.killed === true || OUTAGE.test(stderr);
+      reject(new CannotCheck(`gh ${args.slice(0, 2).join(' ')} failed: ${reason}`, outage));
     });
   });
 }
 
 /** One answer holds every pull request, so SonarQube is asked once. */
-function sonarRecords(sonar: SonarConfig): Outside['analysis'] {
+function sonarRecords(sonar: AskSonar): Outside['analysis'] {
   let analyses: Promise<readonly Analysis[]> | undefined;
   return async (number) => {
     analyses ??= askForAnalyses(sonar);
@@ -320,16 +388,16 @@ function sonarRecords(sonar: SonarConfig): Outside['analysis'] {
   };
 }
 
-async function askForAnalyses(sonar: SonarConfig): Promise<readonly Analysis[]> {
-  const body = await askSonar(sonar, '/api/project_pull_requests/list', (project) => ({ project }));
+async function askForAnalyses(sonar: AskSonar): Promise<readonly Analysis[]> {
+  const body = await sonar('/api/project_pull_requests/list', (project) => ({ project }));
   const { pullRequests } = (body ?? {}) as { pullRequests?: Analysis[] };
   if (!Array.isArray(pullRequests)) throw notUnderstood();
   return pullRequests;
 }
 
-async function findOpenIssue(sonar: SonarConfig, key: string): Promise<string | undefined> {
+async function findOpenIssue(sonar: AskSonar, key: string): Promise<string | undefined> {
   const query = (project: string) => ({ componentKeys: project, issues: key, resolved: 'false', ps: String(PAGE_SIZE) });
-  const { issues, paging } = ((await askSonar(sonar, '/api/issues/search', query)) ?? {}) as OpenIssues;
+  const { issues, paging } = ((await sonar('/api/issues/search', query)) ?? {}) as OpenIssues;
   if (!Array.isArray(issues) || paging?.total === undefined) throw notUnderstood();
   const found = (issues as NonNullable<OpenIssues['issues']>).find((issue) => issue.key === key);
   if (found === undefined && paging.total > issues.length) throw new CannotCheck('SonarQube did not list every open issue');
@@ -349,11 +417,32 @@ async function askSonar(
   const url = `${hostUrl}${path}?${new URLSearchParams(queryFor(project))}`;
   const headers = token === undefined ? undefined : { authorization: `Bearer ${token}` };
   const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-  // The reason is left out on purpose: fetch quotes a header it refuses, token included.
-  const response = await fetch(url, { headers, signal, redirect: 'manual' }).catch(() => undefined);
-  if (response === undefined) throw new CannotCheck('SonarQube could not be reached');
-  if (response.status !== 200) throw new CannotCheck(`SonarQube answered ${response.status}`);
-  return response.json().catch(() => undefined);
+  try {
+    const response = await fetch(url, { headers, signal, redirect: 'manual' });
+    const { status } = response;
+    if (status !== 200) throw new CannotCheck(`SonarQube answered ${status}`, status === 429 || status >= 500);
+    return parseJson(await response.text());
+  } catch (error) {
+    if (error instanceof CannotCheck) throw error;
+    // The reason is left out on purpose: fetch quotes a header it refuses, token included.
+    throw new CannotCheck('SonarQube could not be reached', isLostConnection(error));
+  }
+}
+
+/** False when fetch refuses to send the question, as with a token that no header can hold. */
+function isLostConnection(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === 'TimeoutError') return true;
+  const { cause } = error;
+  return cause instanceof Error && 'code' in cause && cause.code !== 'UND_ERR_INVALID_ARG';
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }
 
 /** SonarQube writes an offset as `+0200`, without the colon that the standard asks for. */
@@ -392,6 +481,17 @@ function seconds(time: string): string {
   return time.replace(/\.\d+Z$/, 'Z');
 }
 
+/** One line for all findings, such as `366 entries are confirmed, none differs, and 2 are left unchecked.` */
+function summary(findings: readonly Finding[]): string {
+  const count = (wanted: Result) => findings.filter(({ result }) => result === wanted).length;
+  const [confirmed, differing, unchecked] = [count('confirmed'), count('differs'), count('cannot check')];
+  return [
+    `${confirmed || 'No'} ${confirmed > 1 ? 'entries are' : 'entry is'} confirmed`,
+    `${differing || 'none'} ${differing > 1 ? 'differ' : 'differs'}`,
+    `and ${unchecked || 'none'} ${unchecked > 1 ? 'are' : 'is'} left unchecked.`,
+  ].join(', ');
+}
+
 /** Keeps every claim on its own line, whatever the log holds. */
 function printed({ result, claim, reason }: Finding): string {
   const line = `${result.padEnd('cannot check'.length)}  ${claim}${reason === undefined ? '' : `: ${reason}`}`;
@@ -406,7 +506,7 @@ async function main([directory, ...flags]: readonly string[]): Promise<number> {
   try {
     const { findings, longestGap: gap } = await auditNight(directory, loadConfig(flags, process.env));
     for (const finding of findings) console.log(printed(finding));
-    if (findings.length === 0) console.log('The log claims no pull request, merge, gate or fix.');
+    console.log(findings.length === 0 ? 'The log claims no pull request, merge, gate or fix.' : summary(findings));
     console.log(`Longest gap between log lines: ${gap}.`);
     return findings.some((finding) => finding.result === 'differs') ? 1 : 0;
   } catch (error) {
