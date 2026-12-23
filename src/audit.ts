@@ -27,6 +27,7 @@ type PullRecord = Readonly<{
   mergedAt: string | null;
   mergeCommit: { oid: string } | null;
   headRefOid: string;
+  baseRefName: string;
   commits: ReadonlyArray<{ oid: string }>;
 }>;
 
@@ -43,6 +44,8 @@ type OpenIssues = Readonly<{ paging?: { total?: number }; issues?: ReadonlyArray
 type Outside = Readonly<{
   /** Undefined when GitHub says that there is no such pull request. */
   pullRequest(number: number): Promise<PullRecord | undefined>;
+  /** The default branch, by GitHub's own word. */
+  defaultBranch(): Promise<string>;
   analysis(number: number): Promise<Analysis | undefined>;
   /** What SonarQube says about the issue when it is open on the default branch, and undefined when it is not. */
   openIssue(key: string): Promise<string | undefined>;
@@ -58,7 +61,9 @@ const TOLERANCE_MS = 60_000;
 /** After these, an entry can rightly be much later than what it reports. */
 const DELAYS = ['restart', 'wait'];
 const REQUEST_TIMEOUT_MS = 30_000;
-const PULL_FIELDS = 'url,createdAt,mergedAt,mergeCommit,headRefOid,commits';
+const PULL_FIELDS = 'url,createdAt,mergedAt,mergeCommit,headRefOid,baseRefName,commits';
+/** GitHub lists no more commits of a pull request than this. */
+const MOST_COMMITS = 100;
 const PAGE_SIZE = 500;
 const NO_SUCH_PULL_REQUEST = /Could not resolve to a PullRequest/i;
 const GATES: Readonly<Record<string, string>> = { OK: 'passed', ERROR: 'failed' };
@@ -73,6 +78,7 @@ export async function auditNight(
   const repo = entries.map(({ kind, data }) => (kind === 'clock-in' ? data['repo'] : undefined)).find(isText) ?? config.repo;
   const outside = {
     pullRequest: gitHubRecords(repo, options.gh ?? 'gh'),
+    defaultBranch: () => askDefaultBranch(options.gh ?? 'gh', repo),
     analysis: sonarRecords(config.sonar),
     openIssue: (key: string) => findOpenIssue(config.sonar, key),
   };
@@ -112,6 +118,16 @@ const CHECKS: Readonly<Record<string, Check | undefined>> = {
   merged: {
     claim: ({ data }) => `pull request ${data['number']} merged as commit ${data['commit']}`,
     compare: compareMerge,
+  },
+  'night-pull-request': {
+    // It is logged again after every merge, and only the first entry says that it was opened.
+    isClaim: ({ data }) => data['opened'] === true,
+    claim: ({ data }) => `pull request ${data['number']} of the night opened into ${data['into']}`,
+    compare: compareNight,
+  },
+  'night-verdict': {
+    claim: ({ data }) => `pull request ${data['number']} of the night ended at commit ${data['head']} with the gate "${data['status']}"`,
+    compare: compareLastCommit,
   },
   gate: {
     claim: ({ data }) => `gate of pull request ${data['number']} was "${data['status']}" for commit ${data['head']}`,
@@ -159,6 +175,37 @@ async function comparePullRequest(
     record.commits.some((commit) => commit.oid === head) ? undefined : 'GitHub does not list that commit in it',
     String(url).toLowerCase() === record.url.toLowerCase() ? undefined : `its address is ${record.url}, not ${url}`,
   ];
+}
+
+async function compareNight(
+  entry: LogEntry,
+  number: number,
+  outside: Outside,
+  earlier: readonly LogEntry[],
+): Promise<Array<string | undefined>> {
+  const record = await outside.pullRequest(number);
+  if (record === undefined) return ['GitHub has no such pull request'];
+  const defaultBranch = await outside.defaultBranch();
+  const { url, into } = entry.data;
+  return [
+    timeDifference(entry, record.createdAt, 'GitHub says it was opened', earlier),
+    record.baseRefName === defaultBranch ? undefined : `it goes into ${record.baseRefName}, and the default branch is ${defaultBranch}`,
+    into === record.baseRefName ? undefined : `the log says it goes into ${into}, and GitHub says ${record.baseRefName}`,
+    String(url).toLowerCase() === record.url.toLowerCase() ? undefined : `its address is ${record.url}, not ${url}`,
+  ];
+}
+
+async function compareLastCommit(entry: LogEntry, number: number, outside: Outside): Promise<ReadonlyArray<string | undefined>> {
+  const record = await outside.pullRequest(number);
+  if (record === undefined) return ['GitHub has no such pull request'];
+  const { head } = entry.data;
+  const { headRefOid, commits } = record;
+  if (head !== headRefOid) {
+    const wasThere = commits.length >= MOST_COMMITS || commits.some(({ oid }) => oid === head);
+    if (wasThere) throw new CannotCheck(`somebody has added to it since, and its head is now ${headRefOid}`);
+    return [`the log says its head was ${head}, and GitHub says ${headRefOid}`];
+  }
+  return compareGate(entry, number, outside);
 }
 
 async function compareMerge(
@@ -242,13 +289,24 @@ function gitHubRecords(repo: string | undefined, gh: string): Outside['pullReque
 }
 
 function askGitHub(gh: string, repo: string, number: number): Promise<PullRecord | undefined> {
-  const args = ['pr', 'view', String(number), `--repo=github.com/${repo}`, `--json=${PULL_FIELDS}`];
+  return runGh(gh, ['pr', 'view', String(number), `--repo=github.com/${repo}`, `--json=${PULL_FIELDS}`]) as Promise<PullRecord | undefined>;
+}
+
+async function askDefaultBranch(gh: string, repo: string | undefined): Promise<string> {
+  const answer = await runGh(gh, ['repo', 'view', `github.com/${repo}`, '--json=defaultBranchRef']);
+  const name = (answer as { defaultBranchRef?: { name?: string } | null } | undefined)?.defaultBranchRef?.name;
+  if (!name) throw new CannotCheck('GitHub names no default branch');
+  return name;
+}
+
+/** Undefined when GitHub says that there is no such pull request. */
+function runGh(gh: string, args: readonly string[]): Promise<unknown> {
   const env = { ...process.env, SONAR_TOKEN: undefined, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' };
   return new Promise((resolve, reject) => {
     execFile(gh, args, { env, timeout: REQUEST_TIMEOUT_MS }, (error, stdout, stderr) => {
-      if (error === null) resolve(JSON.parse(stdout) as PullRecord);
+      if (error === null) resolve(JSON.parse(stdout));
       else if (NO_SUCH_PULL_REQUEST.test(stderr)) resolve(undefined);
-      else reject(new CannotCheck(`gh pr view failed: ${stderr.trim().split('\n')[0] || (error.code ?? error.signal)}`));
+      else reject(new CannotCheck(`gh ${args.slice(0, 2).join(' ')} failed: ${stderr.trim().split('\n')[0] || (error.code ?? error.signal)}`));
     });
   });
 }

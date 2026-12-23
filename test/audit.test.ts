@@ -25,6 +25,10 @@ const STAND_IN_GH = `#!${process.execPath}
 const pulls = JSON.parse(require('node:fs').readFileSync(__dirname + '/pulls.json', 'utf8'));
 const [group, action, number, repo] = process.argv.slice(2);
 const fail = (message) => { console.error(message); process.exit(1); };
+if (group + action === 'repoview' && number === 'github.com/${REPO}') {
+  console.log('{"defaultBranchRef":{"name":"main"}}');
+  process.exit(0);
+}
 if (group + action !== 'prview' || repo !== '--repo=github.com/${REPO}') fail('stand-in gh: wrong call');
 if ('SONAR_TOKEN' in process.env) fail('stand-in gh: saw the SonarQube token');
 if (pulls.down) fail('error connecting to api.github.com');
@@ -38,6 +42,7 @@ const PULL = {
   mergedAt: '2026-12-23T01:20:00Z' as string | null,
   mergeCommit: { oid: MERGE_COMMIT } as { oid: string } | null,
   headRefOid: HEAD,
+  baseRefName: 'main',
   commits: [{ oid: FIRST_HEAD }, { oid: HEAD }],
 };
 
@@ -180,6 +185,35 @@ test('the merge of a pull request that an earlier night opened is confirmed', as
   assert.equal(code, 0, lines.join('\n'));
   assert.deepEqual(lines.slice(0, 2).map((line) => line.split(' ')[0]), ['confirmed', 'confirmed']);
   assert.match(lines[1] ?? '', /pull request 7 merged as commit/);
+});
+
+const NIGHT: Entry = ['01:00:02', 'night-pull-request', { number: 7, url: URL_7, into: 'main', opened: true }];
+const LAST: Entry = ['01:30:00', 'night-verdict', { number: 7, head: HEAD, status: 'passed', checksStatus: 'passed' }];
+
+test('the pull request of a night goes into the default branch, and its head and its gate are as logged', async (t) => {
+  const again: Entry = ['01:10:00', 'night-pull-request', { ...NIGHT[2], opened: false }];
+  const open = { ...PULL, mergedAt: null, mergeCommit: null };
+  const { directory, env } = await night(t, [NIGHT, again, LAST], { pulls: { 7: open } });
+  const { code, lines } = await audit(directory, env);
+  assert.equal(code, 0, lines.join('\n'));
+  assert.deepEqual(lines.slice(0, -1), [
+    'confirmed     2026-12-23T01:00:02Z pull request 7 of the night opened into main',
+    `confirmed     2026-12-23T01:30:00Z pull request 7 of the night ended at commit ${HEAD} with the gate "passed"`,
+  ]);
+
+  const cases: ReadonlyArray<readonly [Entry, Outside, RegExp]> = [
+    [NIGHT, { pulls: { 7: { ...open, baseRefName: 'next' } } }, /^differs .*it goes into next, and the default branch is main/],
+    [[NIGHT[0], NIGHT[1], { ...NIGHT[2], into: 'next' }], {}, /^differs .*the log says it goes into next, and GitHub says main/],
+    [[LAST[0], LAST[1], { ...LAST[2], head: MERGE_COMMIT }], {}, /^differs .*its head was d{40}, and GitHub says b{40}$/],
+    [LAST, { analyses: [{ ...ANALYSIS, status: { qualityGateStatus: 'ERROR' } }] }, /^differs .*SonarQube says it failed$/],
+    [LAST, { pulls: {} }, /^differs .*no such pull request$/],
+    [[LAST[0], LAST[1], { ...LAST[2], head: FIRST_HEAD }], {}, /^cannot check .*somebody has added to it since/],
+    [[LAST[0], LAST[1], { ...LAST[2], status: 'none' }], {}, /^cannot check .*no gate was seen in time$/],
+  ];
+  for (const [entry, outside, line] of cases) {
+    const made = await night(t, [entry], outside);
+    assert.match((await audit(made.directory, made.env)).lines[0] ?? '', line);
+  }
 });
 
 test('without SonarQube settings the gates cannot be checked, and the rest is', async (t) => {
