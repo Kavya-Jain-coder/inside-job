@@ -670,6 +670,7 @@ export function renovatorTask(issue: SonarIssue, evidence: RenovationEvidence): 
     '- Change only the source file named in the issue. Do not touch any test, package.json, lockfile or config file.',
     '- Fix the cause. Do not silence the rule with a comment or a setting, and add no new issue.',
     '- Keep the change as small as the fix allows.',
+    ...lowerComplexity(issue),
     '- Run the whole test suite before you finish. It must pass.',
     nodeRule(evidence.node),
     ...HOUSE_RULES,
@@ -684,6 +685,19 @@ export function renovatorTask(issue: SonarIssue, evidence: RenovationEvidence): 
     ...(findings === undefined ? [] : ['An earlier try had this problem:', dataBlock(findings), '']),
     'Finish with a short summary of what you changed and why behaviour is the same.',
   ].join('\n');
+}
+
+/** `Refactor this function to reduce its Cognitive Complexity from 26 to the 15 allowed.` */
+const COMPLEXITY_LIMIT = /complexity from \d+ to the (\d+) allowed/i;
+
+/** Tirion can only estimate the complexity, so a repair that aims at the limit itself often misses it. */
+function lowerComplexity({ message }: SonarIssue): string[] {
+  const limit = COMPLEXITY_LIMIT.exec(message)?.[1];
+  if (limit === undefined) return [];
+  return [
+    `- Get clearly below the limit of ${limit}: aim for ${Math.floor((Number(limit) * 2) / 3)} or less by your own count. SonarQube measures the`,
+    '  complexity after your work, and nothing in this sandbox can.',
+  ];
 }
 
 const SECOND_OPINION = [
