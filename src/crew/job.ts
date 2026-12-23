@@ -952,7 +952,8 @@ class JobRun {
   async #close(): Promise<void> {
     const { ending, published } = this.#progress;
     if (ending?.outcome === 'needs-human' && published !== undefined) {
-      await this.#tools.github.closeWithReason(published.number, ending.reason);
+      // It can quote a model, SonarQube or the log of a check.
+      await this.#tools.github.closeWithReason(published.number, inText(ending.reason));
     }
     await this.#tools.house.closeWorkbench(this.#job.id);
   }
