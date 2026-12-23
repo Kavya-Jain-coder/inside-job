@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import type { JobPayload } from '../../src/crew/job.ts';
+import { NightPull } from '../../src/crew/night-pull.ts';
 import type { LedgerEvent } from '../../src/ledger.ts';
-import { dataOf, inShort, isIdle, ofKind, test, workShift, workUntilKilled } from './shift-tools.ts';
+import { townTools } from './job-process.ts';
+import { dataOf, inShort, isIdle, ofKind, pageOf, test, workShift, workUntilKilled } from './shift-tools.ts';
 import { buildTown, git } from './town.ts';
 import type { OpenIssue, Pull, Town } from './town.ts';
 
@@ -67,6 +69,53 @@ test('the pull request of the night counts and lists what is in it, the repairs 
   // It was opened right after the first merge, and before the second job.
   const [opened] = ofKind(events, 'night-pull-request');
   assert.ok((opened?.id ?? Infinity) < (ofKind(events, 'job-started')[1]?.id ?? 0));
+});
+
+test('names and sentences from outside mention nobody and link to nothing in the pull request of the night', async (t) => {
+  const town = await buildTown(t);
+  const tools = townTools(town);
+  t.after(() => tools.close());
+  const issue = { key: 'issue-1', rule: 'javascript:S117', severity: 'MINOR', message: 'Ask @octocat | <b> about #12.', file: 'lib/rules.js', line: 3 };
+  const payload: JobPayload = { file: 'lib/rules.js', function: 'isSmall', fileHash: '', bugs: [], harmless: [], issue };
+  const url = `https://github.com/${town.repo}/pull/7`;
+  tools.ledger.addJob({ id: 'job-1', kind: 'renovate', title: 'Fix it', payload });
+  tools.ledger.updateJob('job-1', { pullRequest: url });
+  tools.log('inspector', 'merged', { kind: 'merged', job: 'job-1', number: 7 });
+  // Git allows all of these signs in the name of a branch.
+  git(town.remote, 'branch', 'inside-job/night-1', 'main');
+  await new NightPull({ branch: 'inside-job/night-1', into: 'next`@octocat`#12' }, tools).keep();
+
+  const [night] = nightPulls(town);
+  const lines = (night?.body ?? '').split('\n');
+  assert.match(night?.title ?? '', /^Inside Job, \d{1,2} [A-Z][a-z]+ \d{4}: 1 repair$/, 'nothing in it comes from outside');
+  assert.ok(lines[0]?.endsWith('branch `inside-job/night-1` this night. Only a human merges it into `` next`@octocat`#12 ``.'), lines[0]);
+  assert.ok(lines.includes(`- [#7](${url}): Fix isSmall(): Ask \`@octocat\` \\| &lt;b> about \`#12\``), night?.body);
+});
+
+test('a night for a human that reaches its spending limit still ends in the one pull request and its last gate', async (t) => {
+  const town = await buildTown(t, { openIssues: [NAMING], costUsd: 0.1 }, { more: true });
+  const began = mainOf(town);
+  const flags = [...HUMAN, '--max-cost', '0.20'];
+  // The renovation is the second job. Its merge is not in the night's pull request yet when the crew dies.
+  await workUntilKilled(t, town, 'renovated', {}, flags);
+  assert.match(nightPulls(town)[0]?.title ?? '', /: 1 alarm$/);
+  const keepsWatch = (event: LedgerEvent): boolean => dataOf(event)['why'] === 'the spending limit lets no new job begin';
+  const { code, events, facts } = await workShift(town, keepsWatch, {}, flags);
+  assert.equal(code, 0);
+  assert.equal(town.launches().length, 2, 'no third job began');
+
+  const [limit, ...others] = ofKind(events, 'spending-limit');
+  assert.deepEqual([dataOf(limit)['costUsd'], others], [0.2, []]);
+  const [night, ...more] = nightPulls(town);
+  assert.deepEqual([night?.state, more], ['OPEN', []]);
+  assert.match(night?.title ?? '', /: 1 alarm and 1 repair$/);
+  const [verdict, ...again] = ofKind(events, 'night-verdict');
+  const { head, status, checksStatus } = dataOf(verdict);
+  assert.deepEqual([head, status, checksStatus, again], [git(town.remote, 'rev-parse', String(night?.branch)), 'passed', 'passed', []]);
+  assert.ok((limit?.id ?? Infinity) < (verdict?.id ?? 0));
+  assert.ok(facts.lastLook !== null && 'at' in facts.lastLook);
+  assert.equal(mainOf(town), began);
+  assert.match(pageOf(town), new RegExp(`Merge pull request ${night?.number}<`));
 });
 
 test('the lines of SonarQube, which only knows the default branch, are found again in the code of the night', async (t) => {
