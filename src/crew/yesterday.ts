@@ -35,6 +35,23 @@ type PullRequestJob = LeftJob & Readonly<{ pullRequest: NonNullable<LeftJob['pul
 const LONGEST_WAIT_MINUTES = 1;
 
 /**
+ * Asks GitHub what became of the nights whose work only a human merges, and returns those whose work never reached the
+ * default branch. It counts as thrown away, so its holes may be found and closed again.
+ */
+export async function forgetClosedNights(past: Past, { github, log, patiently }: YesterdayTools): Promise<string[]> {
+  const thrownAway: string[] = [];
+  for (const { night, branch } of past.onBranches) {
+    const pull = await patiently(() => github.nightPullRequest(branch));
+    if (pull?.state === 'MERGED') continue;
+    past.throwAway(night);
+    thrownAway.push(night);
+    const what = pull === undefined ? 'its branch never got a pull request' : `pull request ${pull.number} was not merged`;
+    log('crew', `what ${night} merged does not count, because ${what}`, { night });
+  }
+  return thrownAway;
+}
+
+/**
  * Merges what only lacks the merge, by the same rule as every other pull request. Any other one stays as it is, and
  * goes to the human.
  */
@@ -76,6 +93,9 @@ async function mergeOrTell(job: PullRequestJob, tools: YesterdayTools): Promise<
     const own = ledger.checkpoints(job.id)[0]?.body as Passed | undefined;
     return own === undefined ? 'merged' : merge(own);
   }
+  // Between a night for the crew and one for a human, the pull requests go into different branches.
+  const elsewhere = await github.whyNotInto(number);
+  if (elsewhere !== undefined) return leftOpen(`The crew cannot merge it: ${elsewhere}.`);
   const passed = whyNotOurs(view, head) ?? (await passOrReason(job, tools));
   if (typeof passed === 'string') return leftOpen(passed);
   // Somebody may have looked at it while the crew waited for the gate.
