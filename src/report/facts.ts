@@ -851,14 +851,20 @@ function tally(verdicts: readonly GateVerdict[]): Record<GateVerdict, number> {
   return { passed: count('passed'), failed: count('failed'), none: count('none') };
 }
 
-/** Tirion reports the cost of a whole session so far, so the last figure of each session is its cost. */
-function sessionsOf(events: Events): NightFacts['sessions'] {
+/**
+ * What the coding sessions of the night cost at list prices. The paper prints it, and the crew holds it against its
+ * limit. Tirion reports the cost of a whole session so far, so the last figure of each session is its cost.
+ */
+export function sessionCosts(events: Events): Pick<NightFacts['sessions'], 'count' | 'costUsd'> {
   const runs = ofKind(events, 'tirion').map(dataOf);
   const costs = new Map(runs.map((run) => [textIn(run, 'session'), numberIn(run, 'costUsd')]));
-  const results = runs.map((run) => textIn(run, 'result'));
+  return { count: costs.size, costUsd: totalCost([...costs.values()]) };
+}
+
+function sessionsOf(events: Events): NightFacts['sessions'] {
+  const results = ofKind(events, 'tirion').map((event) => textIn(dataOf(event), 'result'));
   return {
-    count: costs.size,
-    costUsd: totalCost([...costs.values()]),
+    ...sessionCosts(events),
     failed: results.filter((result) => result === 'failed').length,
     stoppedShort: results.filter((result) => result === 'stopped-short').length,
     hung: events.filter(isHang).length,
@@ -876,7 +882,8 @@ function totalCost(costs: ReadonlyArray<number | null>): Known<number> {
   if (priced.length < costs.length) {
     return unknown(`${costs.length - priced.length} of ${costs.length} sessions reported no price.`);
   }
-  return known(priced.reduce((sum, cost) => sum + cost, 0));
+  // Tirion counts in millionths of a dollar. Without rounding, 0.7 and 0.1 stay just below a limit of 0.8.
+  return known(Math.round(priced.reduce((sum, cost) => sum + cost, 0) * 1e6) / 1e6);
 }
 
 function mishapsOf(events: Events): NightFacts['mishaps'] {
