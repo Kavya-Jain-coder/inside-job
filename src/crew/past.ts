@@ -72,15 +72,20 @@ export type PastOptions = Readonly<{
   only?: readonly string[];
 }>;
 
-/** Reads every earlier night of the same repository in the folder of this one. A ledger that cannot be used is skipped. */
+/**
+ * Reads every earlier night of the same repository in the folder of this one. A ledger that cannot be used is skipped.
+ * A folder without one was only published, and is no earlier night of this crew.
+ */
 export function readPast({ runDir, repo, before, only }: PastOptions): Past {
   const runs = dirname(resolve(runDir));
   const names = nightsIn(runs).map(({ name }) => name).filter((name) => name !== basename(runDir) && (only?.includes(name) ?? true));
   const nights: OldNight[] = [];
   const unreadable: Unreadable[] = [];
   for (const name of names.toReversed()) {
+    const ledger = join(runs, name, LEDGER_FILE);
+    if (!existsSync(ledger)) continue;
     try {
-      const night = readNight(join(runs, name, LEDGER_FILE), name, repo, before);
+      const night = readNight(ledger, name, repo, before);
       if (night !== undefined) nights.push(night);
     } catch (error) {
       unreadable.push({ night: name, why: error instanceof Error ? error.message : String(error) });
@@ -199,7 +204,6 @@ function isUnchanged({ fileHash, functionHash }: JobPayload, text: string, place
 
 /** Undefined for a night that worked on another repository, never clocked in, or began later. */
 function readNight(path: string, name: string, repo: string, before: string): OldNight | undefined {
-  if (!existsSync(path)) throw new Error('it is not there');
   const ledger = new Ledger(path, { readOnly: true });
   try {
     const events = ledger.events();

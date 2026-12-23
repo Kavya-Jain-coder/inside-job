@@ -12,7 +12,7 @@ import { ConfigError } from '../config.ts';
 import type { Config, Environment } from '../config.ts';
 import { Ledger } from '../ledger.ts';
 import type { LedgerEvent } from '../ledger.ts';
-import { READABLE_FILE, openLog } from '../log.ts';
+import { EVENTS_FILE, READABLE_FILE, openLog } from '../log.ts';
 import type { Log, LogData, Role } from '../log.ts';
 
 /** Set to `drill` for a crew that is started after a drill, and not set after a crash. */
@@ -144,13 +144,18 @@ export function nightsIn(runs: string): Array<{ name: string; date: string; numb
 
 function isOver(directory: string): boolean {
   const file = join(directory, LEDGER_FILE);
-  if (!existsSync(file)) return false;
+  if (!existsSync(file)) return hasLog(directory);
   const ledger = new Ledger(file);
   try {
     return hasClockOut(ledger);
   } finally {
     ledger.close();
   }
+}
+
+/** The ledger of a night exists before its log, so a folder with only a log was published, and nobody goes on with it. */
+function hasLog(directory: string): boolean {
+  return [EVENTS_FILE, READABLE_FILE].some((file) => existsSync(join(directory, file)));
 }
 
 function hasClockOut(ledger: Ledger): boolean {
