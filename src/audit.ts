@@ -494,7 +494,8 @@ function summary(findings: readonly Finding[]): string {
 
 /** Keeps every claim on its own line, whatever the log holds. */
 function printed({ result, claim, reason }: Finding): string {
-  const line = `${result.padEnd('cannot check'.length)}  ${claim}${reason === undefined ? '' : `: ${reason}`}`;
+  const why = reason === undefined ? '' : `: ${reason}`;
+  const line = `${result.padEnd('cannot check'.length)}  ${claim}${why}`;
   return line.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ');
 }
 

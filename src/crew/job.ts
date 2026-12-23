@@ -186,7 +186,8 @@ export function titleOf({ bugs, issue, doubted, ...place }: JobPayload, caught?:
     return shortAtWord(`Fix ${placeName(place)}${again}: ${sentence === '' ? issue.rule : sentence}`, LONGEST_TITLE);
   }
   const line = bugs[0]?.line;
-  const where = `in ${placeName(place)}${line === undefined ? '' : ` near line ${line}`}`;
+  const near = line === undefined ? '' : ` near line ${line}`;
+  const where = `in ${placeName(place)}${near}`;
   if (doubted !== undefined && caught === undefined) return `Doubt ${count(bugs.length, 'bug')} called harmless ${where}`;
   return `Catch ${count(caught ?? bugs.length, 'bug')} the tests missed ${where}`;
 }
@@ -500,7 +501,8 @@ class JobRun {
       this.#progress.bugs = open;
       for (const bug of caught) {
         const by = await alarmThatFailed(bench, outcomes.find(({ key }) => key === bug.key)?.output ?? '');
-        const message = `${describe(bug)} is caught by now${by === undefined ? '' : ` by ${by}`}, so it needs no alarm`;
+        const byWhat = by === undefined ? '' : ` by ${by}`;
+        const message = `${describe(bug)} is caught by now${byWhat}, so it needs no alarm`;
         this.#log('burglar', message, 'caught-by-now', { key: bug.key, ...(by === undefined ? {} : { by }) });
       }
       if (open.length === 0) {
@@ -913,7 +915,8 @@ class JobRun {
     ];
     for (const check of checks.checks.filter(({ result }) => result === 'failed')) {
       const log = await this.#tools.github.failedLog(check);
-      findings.push(`GitHub's check "${check.name}" failed.${log === null ? '' : ` The end of its log:\n${log}`}`);
+      const endOfLog = log === null ? '' : ` The end of its log:\n${log}`;
+      findings.push(`GitHub's check "${check.name}" failed.${endOfLog}`);
     }
     const text = findings.join('\n');
     if (gate.status === 'failed') return { what: 'gate', findings: text };
@@ -1190,7 +1193,8 @@ function shortCode(code: string): string {
 }
 
 function changeInCode(bug: WayIn): string {
-  return `${inCode(`${bug.file}:${bug.line}`)} ${sayChange(bug, (code) => inCode(shortCode(code)))}`;
+  const place = inCode(`${bug.file}:${bug.line}`);
+  return `${place} ${sayChange(bug, (code) => inCode(shortCode(code)))}`;
 }
 
 /** A code span for a table: a bar would end the cell, and the fence must be longer than any run of backticks inside. */
@@ -1198,7 +1202,8 @@ export function inCode(code: string): string {
   const longest = Math.max(0, ...(code.match(/`+/g) ?? []).map((run) => run.length));
   const fence = '`'.repeat(longest + 1);
   const space = longest === 0 ? '' : ' ';
-  return `${fence}${space}${code.replaceAll('|', String.raw`\|`)}${space}${fence}`;
+  const escaped = code.replaceAll('|', String.raw`\|`);
+  return `${fence}${space}${escaped}${space}${fence}`;
 }
 
 /** What GitHub links: `@octocat` and `@octocat/team`, `#12` also after the name of a repository, and `GH-12`. */

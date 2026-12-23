@@ -53,7 +53,10 @@ export function laterLookNote({ laterLooks, lastLook }: NightFacts, clock: Clock
   const [first] = laterLooks;
   const last = laterLooks.at(-1);
   if (first === undefined || last === undefined) return null;
-  const place = ({ file, function: name, at }: LaterLook): string => `${name ? `${name}() in ` : ''}${file} at ${clock.time(at)}`;
+  const place = ({ file, function: name, at }: LaterLook): string => {
+    const inFunction = name ? `${name}() in ` : '';
+    return `${inFunction}${file} at ${clock.time(at)}`;
+  };
   const where =
     laterLooks.length <= MOST_LOOKS
       ? list(laterLooks.map(place))
@@ -182,9 +185,10 @@ export function unconfirmedNote(facts: NightFacts): string {
   const waiting = pending(facts).length;
   if (waiting > 0) return pendingNote(waiting, facts.branch?.decided ?? null);
   const more = renovations(facts).length === 0 ? '' : 'more ';
+  const [one, many] = [`${more}repair is`, `${more}repairs are`];
   return said(
     unconfirmed(facts).length,
-    (n) => `${count(n, `${more}repair is`, `${more}repairs are`)} merged but unconfirmed: SonarQube had not looked at ${n === 1 ? 'it' : 'them'} again in time.`,
+    (n) => `${count(n, one, many)} merged but unconfirmed: SonarQube had not looked at ${n === 1 ? 'it' : 'them'} again in time.`,
   );
 }
 
@@ -297,7 +301,8 @@ const WAIT_REASONS: Readonly<Record<string, string>> = {
 function waitLines(waits: readonly Wait[]): string[] {
   return [...Map.groupBy(waits, (wait) => wait.why)].map(([why, group]) => {
     const ms = group.reduce((sum, wait) => sum + wait.ms, 0);
-    return `The crew waited ${duration(ms)} ${WAIT_REASONS[why] ?? `for this reason: ${why}`}.`;
+    const reason = WAIT_REASONS[why] ?? `for this reason: ${why}`;
+    return `The crew waited ${duration(ms)} ${reason}.`;
   });
 }
 

@@ -308,7 +308,8 @@ export async function alarmFile(workbench: Workbench, name: string): Promise<str
   // The file system may ignore case, so a name in other letters can be the same file.
   const atBase = new Map(files.map((file) => [file.toLowerCase(), file]));
   for (let number = 1; ; number += 1) {
-    const path = posix.join(folder, `${name}${number === 1 ? '' : `-${number}`}${ending}`);
+    const suffix = number === 1 ? '' : `-${number}`;
+    const path = posix.join(folder, `${name}${suffix}${ending}`);
     // The alarms of a function called `config` must not look like a config file, which nobody may change.
     if (!mayChange(path, [path])) continue;
     const there = atBase.get(path.toLowerCase());
