@@ -28,7 +28,7 @@ flowchart LR
 - **The Night Editor** prints a newspaper for the morning, with a short list of what needs you.
 
 ## See it for yourself
-You need Node 22.18 or later. None of this needs an account.
+You need macOS or Linux, and Node 22.18 or later. None of this needs an account.
 ```
 npm ci
 npm run plug-test                                                        # pulls the plug on a crew in the middle of a job
@@ -37,8 +37,8 @@ npm run survey -- --target ../your-project --files lib/some-file.js      # how m
 ```
 The target must be inside your home directory, the current directory or the temporary directory. The crew refuses any other folder, also behind a link.
 
-## The first real night
-*It runs from 22 to 23 December 2026. Its log, its numbers and its newspaper will be here in the morning. Until then there is [a newspaper made from sample data](docs/sample/morning.html).*
+## The first real shift
+*It runs on 23 December 2026 from 9:32 to 16:32 IST. By day, because the Mac had no power during the night. Its log, its numbers and its newspaper will be here afterwards. Until then there is [a newspaper made from sample data](docs/sample/morning.html).*
 
 ## Let it work on your repository
 You need `gh` and `tirion` signed in, and a SonarQube Cloud project with automatic analysis. Copy `.env.example` to `.env`, which explains every setting, and start the first night by hand:
