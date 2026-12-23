@@ -48,18 +48,6 @@ It ran by day, because the Mac had no power during the night. Nobody answered a 
 | Left for a human | 1 | 2 | 3 | 1 |
 | Tirion at list prices | $23.01 | $0.83 | $1.18 | $0.43 |
 
-**Why 47 bugs stay open:** Tirion says that they change nothing, so no test can notice them. Its first model said that about 51. A stronger model gave the second opinion. It agreed on 47 and wrote tests that catch the other 4.
-
-Before the second shift, a human switched picomatch to *Sonar agentic AI*, Sonar's built-in profile for the risks ["where agentic AI code actually tends to fail"](https://docs.sonarsource.com/sonarqube-cloud/standards/ai-code-assurance/quality-profiles-for-agentic-ai). It needs a paid Sonar plan. SonarQube then reported 41 open issues instead of one. The two shifts after that brought them down to 31. Of these, 18 are in `parse()` and `scan()`, which are too complex for the crew, and 13 are in places where no planted bug could prove a repair.
-
-**What went wrong:** the crew leaves functions with a complexity above 60 to a human, but its plan for the second shift had a job to refactor `parse()`, which has 380. We read that in its log and stopped the crew before the job reached Tirion. SonarQube had reported two numbers for that function, and the crew had kept the smaller one. By then it had also repaired `extglobClose()`, a small function inside `parse()`. That change had passed every check, so we kept it. Tirion [fixed the limit](https://github.com/Kavya-Jain-coder/inside-job/pull/25) and [taught the newspaper](https://github.com/Kavya-Jain-coder/inside-job/pull/26) to tell such a story, and the third shift left `parse()` to the human.
-
-**Why it plants the bugs again after a repair:** in the second shift, Tirion's first refactoring of `parseRepeatedExtglob()` passed every test. But a planted bug that the tests had caught before now got past them, so the crew sent it back. The [second try](https://github.com/Kavya-Jain-coder/picomatch/pull/151) caught them all and was merged.
-
-**What it found on the way:** while it checked planted bugs, Tirion also came across a real one in picomatch. We confirmed it in the newest release, and we keep the details out of this repository until picomatch's maintainers know them. At first nobody was told, because the crew had read only the part of the answer that it had asked for. Now such a find comes [first in the newspaper](https://github.com/Kavya-Jain-coder/inside-job/pull/27), and in no public place. Then we gave the new crew two of the same jobs again, in private: both reported that bug, and one of them found a second.
-
-While the first shift was running, a second crew worked on this very repository, on the file that writes the newspaper's sentences. Tirion had tested that file well, and 13 of 66 small bugs still went unnoticed. Its pull requests ended in [one for a human](https://github.com/Kavya-Jain-coder/inside-job/pull/11), and a human merged it. Here is [the log](runs/2026-12-23-2/night-shift.log).
-
 | Do not take our word for it | |
 | --- | --- |
 | It ran unattended for more than six hours | [The log of the first shift](runs/2026-12-23-1/night-shift.log). Its longest silence was 9 minutes and 1 second |
@@ -68,6 +56,18 @@ While the first shift was running, a second crew worked on this very repository,
 | Tirion writes every change | [The pull requests](https://github.com/Kavya-Jain-coder/picomatch/pulls?q=is%3Apr+is%3Amerged). The log names the Tirion session of each |
 | Nothing merges without SonarQube | One function decides: `mergeWhenPassed` in [`src/inspector/github.ts`](src/inspector/github.ts) |
 | Omega keeps it going | Workflow and checkpoints in [`src/crew/job.ts`](src/crew/job.ts), queue and shift in [`src/crew/shift.ts`](src/crew/shift.ts), leases in [`src/crew/lease.ts`](src/crew/lease.ts) |
+
+**What it found on the way:** while it checked planted bugs, Tirion also came across a real one in picomatch. We confirmed it in the newest release, and we keep the details out of this repository until picomatch's maintainers know them. At first nobody was told, because the crew had read only the part of the answer that it had asked for. Now such a find comes [first in the newspaper](https://github.com/Kavya-Jain-coder/inside-job/pull/27), and in no public place. Then we gave the new crew two of the same jobs again, in private: both reported that bug, and one of them found a second.
+
+**Why it plants the bugs again after a repair:** in the second shift, Tirion's first refactoring of `parseRepeatedExtglob()` passed every test. But a planted bug that the tests had caught before now got past them, so the crew sent it back. The [second try](https://github.com/Kavya-Jain-coder/picomatch/pull/151) caught them all and was merged.
+
+Before the second shift, a human switched picomatch to *Sonar agentic AI*, Sonar's built-in profile for the risks ["where agentic AI code actually tends to fail"](https://docs.sonarsource.com/sonarqube-cloud/standards/ai-code-assurance/quality-profiles-for-agentic-ai). It needs a paid Sonar plan. SonarQube then reported 41 open issues instead of one. The two shifts after that brought them down to 31. Of these, 18 are in `parse()` and `scan()`, which are too complex for the crew, and 13 are in places where no planted bug could prove a repair.
+
+**What went wrong:** the crew leaves functions with a complexity above 60 to a human, but its plan for the second shift had a job to refactor `parse()`, which has 380. We read that in its log and stopped the crew before the job reached Tirion. SonarQube had reported two numbers for that function, and the crew had kept the smaller one. By then it had also repaired `extglobClose()`, a small function inside `parse()`. That change had passed every check, so we kept it. Tirion [fixed the limit](https://github.com/Kavya-Jain-coder/inside-job/pull/25) and [taught the newspaper](https://github.com/Kavya-Jain-coder/inside-job/pull/26) to tell such a story, and the third shift left `parse()` to the human.
+
+**Why 47 bugs stay open:** Tirion says that they change nothing, so no test can notice them. Its first model said that about 51. A stronger model gave the second opinion. It agreed on 47 and wrote tests that catch the other 4.
+
+While the first shift was running, a second crew worked on this very repository, on the file that writes the newspaper's sentences. Tirion had tested that file well, and 13 of 66 small bugs still went unnoticed. Its pull requests ended in [one for a human](https://github.com/Kavya-Jain-coder/inside-job/pull/11), and a human merged it. Here is [the log](runs/2026-12-23-2/night-shift.log).
 
 ## See it for yourself
 You need macOS or Linux, and Node 22.18 or later. Only two of these need an account: `--live` a signed-in Tirion, and the audit a signed-in `gh`.
