@@ -19,7 +19,7 @@ import { ConfigError } from '../config.ts';
 import type { Config } from '../config.ts';
 import { House } from '../house.ts';
 import type { Workbench } from '../house.ts';
-import { GitHub } from '../inspector/github.ts';
+import { GitHub, GitHubError } from '../inspector/github.ts';
 import { SonarClient } from '../inspector/sonar.ts';
 import { Ledger } from '../ledger.ts';
 import type { Job, LedgerEvent } from '../ledger.ts';
@@ -31,6 +31,8 @@ import { createThinkers } from './agents.ts';
 import type { Thinkers } from './agents.ts';
 import { ShiftOver, nextStep, runJob, whyWait } from './job.ts';
 import type { JobPayload, JobTools, WaitReason } from './job.ts';
+import { askSonar, commentOn, lastWords, logLastWord, noAnswer, openQuestions } from './last-word.ts';
+import type { LastWord, Question } from './last-word.ts';
 import { JobLease, enqueue, lockOut } from './lease.ts';
 import { Heartbeat, breakerOf, dataOf, endOfShift, lookMs, sleepUntil, slowestJobMs } from './pace.ts';
 import type { Breaker } from './pace.ts';
@@ -43,6 +45,8 @@ import {
   jobsAfterLook,
   jobsInOrder,
   nextIssue,
+  onceMore,
+  refuseThird,
   secondOpinions,
   sortFindings,
 } from './plan.ts';
@@ -324,6 +328,7 @@ class Shift {
       repo,
       baseCommit: commit,
       openIssues: await this.#countIssues(),
+      confirmsFixes: true,
     });
   }
 
@@ -378,6 +383,8 @@ class Shift {
 
   /** The next job, or else the next thing that can bring new jobs: more files, second opinions, and the last look. */
   async #goOn(): Promise<void> {
+    // The time for the last look can come while SonarQube has no answer yet.
+    if (!(await this.#askAgain())) return;
     const lastLook = this.#lastLook();
     if (lastLook !== 'taken') await this.#followUp();
     const job = this.#nextJob();
@@ -395,6 +402,88 @@ class Shift {
     this.#pulse.doing = `watching: ${why}`;
     this.#log('crew', this.#pulse.doing, { kind: 'watching', why });
     await sleepUntil(this.#endsAt, this.#stop.signal);
+  }
+
+  // SonarQube's last word
+
+  /** Asks what came of each merged renovation. Returns false when the last look has to come before the answer. */
+  async #askAgain(): Promise<boolean> {
+    for (const question of openQuestions(this.#ledger)) {
+      this.#pulse.doing = `asking SonarQube what came of: ${question.job.title}`;
+      const patienceMs = this.#config.gateWaitMinutes * 60_000;
+      const lookInMs = Math.max(0, this.#lookBy() - Date.now());
+      const word = await this.#answerTo(question, Math.min(patienceMs, lookInMs));
+      if (word === undefined) {
+        this.#checkClock();
+        if (lookInMs < patienceMs) return false;
+        const why = `SonarQube did not analyse the merge within ${this.#config.gateWaitMinutes} minutes`;
+        logLastWord(question, noAnswer(question), this.#log, why);
+      }
+    }
+    await this.#patiently(() => this.#passOnAnswers(false));
+    return true;
+  }
+
+  /** Logs the answer when there is one. Returns undefined when it is worth asking again, or too late. */
+  async #answerTo(question: Question, limitMs: number): Promise<LastWord | undefined> {
+    const { project, sonar, house, pollMs } = this.#tools;
+    const tools = { project, sonar, house, ledger: this.#ledger, signal: this.#stop.signal, ...(pollMs === undefined ? {} : { pollMs }) };
+    let why = '';
+    const word = await this.#patiently(async () => {
+      try {
+        return await askSonar(question, limitMs, tools);
+      } catch (error) {
+        if (whyWait(error) !== undefined) throw error;
+        // Something is wrong with this one question, which is no reason to lose the night.
+        why = messageOf(error);
+        return noAnswer(question);
+      }
+    });
+    if (word !== undefined) logLastWord(question, word, this.#log, why);
+    return word;
+  }
+
+  /** Tells the pull requests, and leaves to the human what two repairs did not solve. */
+  async #passOnAnswers(isLast: boolean): Promise<void> {
+    const told = new Set(this.#ledger.events().map((event) => dataOf(event)['told']));
+    for (const word of lastWords(this.#ledger.events())) {
+      if (word.gone !== null && !told.has(word.renovation)) await this.#comment(word, isLast);
+      if (word.gone === false) await this.#refuseThird(word);
+    }
+  }
+
+  async #comment(word: LastWord, isLast: boolean): Promise<void> {
+    const { number, renovation } = word;
+    try {
+      await this.#github.comment(number, commentOn(word));
+      this.#log('inspector', `told pull request ${number} what SonarQube says now`, { told: renovation });
+    } catch (error) {
+      if (!(error instanceof GitHubError) || (error.outage && !isLast)) throw error;
+      this.#log('inspector', `could not comment on pull request ${number}: ${error.message}`, { told: renovation });
+    }
+  }
+
+  async #refuseThird({ renovation, number, url, current, analysed }: LastWord): Promise<void> {
+    const payload = this.#ledger.job(renovation)?.payload as JobPayload | undefined;
+    if (payload === undefined || current?.repaired === undefined || analysed === null) return;
+    const text = await this.#house.textAt(analysed, payload.file);
+    this.#leaveAlone({ ...refuseThird(payload, current, text, number, this.#night), pullRequest: url });
+  }
+
+  /** The issue as it is now, when one more repair of it is due after this renovation. */
+  #dueOnceMore(renovation: string): SonarIssue | undefined {
+    const word = lastWords(this.#ledger.events()).find((candidate) => candidate.renovation === renovation);
+    const current = word?.current ?? undefined;
+    if (word === undefined || current === undefined || current.repaired !== undefined) return undefined;
+    return withRepair(current, word);
+  }
+
+  /** Nobody asks any more once the shift is over. */
+  async #closeQuestions(): Promise<void> {
+    for (const question of openQuestions(this.#ledger)) {
+      logLastWord(question, noAnswer(question), this.#log, 'the shift was over before SonarQube had an answer');
+    }
+    await this.#passOnAnswers(true);
   }
 
   // Rests
@@ -533,7 +622,10 @@ class Shift {
         const keys = new Set(whole.waysIn.map(({ key }) => key));
         const before = this.#ledger.breakIns().filter((entry) => entry.file === file && !keys.has(entry.key));
         const known = new Set(before.flatMap((entry) => entry.function ?? []));
-        const waysIn = bugsToLookAt(payload, whole.waysIn, whole.text, known);
+        const again = this.#dueOnceMore(id);
+        const next = again === undefined ? payload : onceMore(payload, again, whole.text);
+        const wanted = new Set([payload, next].flatMap((about) => bugsToLookAt(about, whole.waysIn, whole.text, known)));
+        const waysIn = whole.waysIn.filter((bug) => wanted.has(bug));
         // To the report, a survey is a look at a whole file, after which its other holes no longer count.
         const log: Log = (role, message, { files: _, ...data } = {}) => {
           const kind = LOOK_KINDS[data.kind ?? ''];
@@ -544,7 +636,7 @@ class Shift {
         const logEnd = !this.#eventsOf('look-finished').some((event) => dataOf(event)['renovation'] === id);
         const missed = await this.#plant(bench, waysIn, { signal: this.#stop.signal, log, logEnd });
         const called = this.#calledHarmless().filter((bug) => bug.file === file);
-        return jobsAfterLook(payload, { ...whole, waysIn, missed }, called, this.#night);
+        return jobsAfterLook(next, { ...whole, waysIn, missed }, called, this.#night);
       });
     } catch (error) {
       if (!(error instanceof SurveyError)) throw error;
@@ -606,7 +698,7 @@ class Shift {
   }
 
   /** An issue that no job may touch. The human reads about a function that is too complex in the report. */
-  #leaveAlone({ issue, why, job }: Refusal): void {
+  #leaveAlone({ issue, why, job, pullRequest }: Refusal): void {
     if (job === undefined) {
       this.#log('scout', `leaves ${issue.rule} at ${issue.file}:${issue.line ?? '-'} alone. ${why}`, { issue: issue.key, why });
       return;
@@ -617,7 +709,7 @@ class Shift {
     const data = { job: id, jobKind: kind, title, file, function: name, holes: [], issue };
     this.#log('crew', `leaves a job to the human: ${title}`, { kind: 'job-started', ...data });
     this.#log('crew', `${title}: needs-human. ${why}`, { kind: 'job-finished', job: id, outcome: 'needs-human', reason: why });
-    this.#ledger.updateJob(id, { state: 'finished', outcome: 'needs-human', reason: why });
+    this.#ledger.updateJob(id, { state: 'finished', outcome: 'needs-human', reason: why, ...(pullRequest === undefined ? {} : { pullRequest }) });
   }
 
   // Surveys
@@ -795,9 +887,14 @@ class Shift {
       return undefined;
     }
     const reported = await this.#sonar.openIssues(this.#settings.project);
-    const issues = reported.flatMap(({ file, line, key, rule, severity, message }) =>
-      file === null || !bugs.has(file) ? [] : [{ key, rule, severity, message, file, line: line ?? undefined }],
-    );
+    // Issues of earlier nights whose repair this night merged. One that got its second repair is not tried again.
+    const words = new Map(lastWords(this.#ledger.events()).map((word) => [word.current?.key, word]));
+    const issues = reported.flatMap(({ file, line, key, rule, severity, message }): SonarIssue[] => {
+      const word = words.get(key);
+      if (file === null || !bugs.has(file) || word?.current?.repaired !== undefined) return [];
+      const issue = { key, rule, severity, message, file, line: line ?? undefined };
+      return [word === undefined ? issue : withRepair(issue, word)];
+    });
     const hasIssue = (file: string): boolean => issues.some((issue) => issue.file === file);
     const sizeOf = (file: string): number => bugs.get(file) ?? 0;
     const sorted = [...bugs.keys()].toSorted((a, b) => Number(hasIssue(b)) - Number(hasIssue(a)) || sizeOf(a) - sizeOf(b));
@@ -904,6 +1001,7 @@ class Shift {
   // The end
 
   async #clockOut(): Promise<number> {
+    await this.#closeQuestions();
     const reason = this.#endReason;
     const openIssues = await this.#countIssues();
     this.#log('crew', `clocks out: ${reason}`, { kind: 'clock-out', reason, openIssues });
@@ -943,6 +1041,10 @@ function sourceFiles(root: string, folder: string): string[] {
 function nightNumber(runDir: string): number | string {
   const number = /^\d{4}-\d\d-\d\d-(\d+)$/.exec(basename(runDir))?.[1];
   return number === undefined ? basename(runDir) : Number(number);
+}
+
+function withRepair(issue: SonarIssue, { number, url }: LastWord): SonarIssue {
+  return { ...issue, repaired: { number, url } };
 }
 
 function lookName(job: string): string {

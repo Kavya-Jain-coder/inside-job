@@ -396,7 +396,7 @@ function issueOf(value: unknown): SonarIssue | null {
   return Object.values(issue).every((part) => part === null) ? null : issue;
 }
 
-function pullRequestOf(own: Events, row: Job | undefined): PullRequest | null {
+export function pullRequestOf(own: Events, row: Job | undefined): PullRequest | null {
   const opened = ofKind(own, 'pull-request').at(-1);
   if (opened !== undefined) {
     const data = dataOf(opened);

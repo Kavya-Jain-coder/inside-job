@@ -176,7 +176,8 @@ export function whyWait(error: unknown): WaitReason | undefined {
 export function titleOf({ bugs, issue, doubted, ...place }: JobPayload, caught?: number): string {
   if (issue !== undefined) {
     const sentence = onOneLine(issue.message).replace(/\.$/, '');
-    return shortAtWord(`Fix ${placeName(place)}: ${sentence === '' ? issue.rule : sentence}`, LONGEST_TITLE);
+    const again = issue.repaired === undefined ? '' : ' once more';
+    return shortAtWord(`Fix ${placeName(place)}${again}: ${sentence === '' ? issue.rule : sentence}`, LONGEST_TITLE);
   }
   const line = bugs[0]?.line;
   const where = `in ${placeName(place)}${line === undefined ? '' : ` near line ${line}`}`;
@@ -496,7 +497,7 @@ class JobRun {
   async #currentIssue(issue: SonarIssue): Promise<SonarIssue | undefined> {
     const issues = await this.#tools.sonar.openIssues(this.#tools.project);
     const current = issues.find(({ key }) => key === issue.key);
-    return current === undefined ? undefined : { ...issue, line: current.line ?? undefined };
+    return current === undefined ? undefined : { ...issue, message: current.message, line: current.line ?? undefined };
   }
 
   #findBugs(bench: Workbench, bugs: readonly WayIn[]): WayIn[] {
@@ -957,7 +958,10 @@ class JobRun {
     const proof = `Proof: ${check} is green on this commit. Then each bug was planted on its own and ${tests} was run: ${this.#score()}.`;
     if (issue !== undefined) {
       return [
-        `Fixes one SonarQube issue, ${inCode(issue.rule)}: ${inText(issue.message)}`,
+        `Meant to fix one SonarQube issue, ${inCode(issue.rule)}: ${inText(issue.message)}`,
+        '',
+        ...(issue.repaired === undefined ? [] : [`A first repair, pull request #${issue.repaired.number}, is merged and was not enough.`, '']),
+        'Whether the issue is gone shows only after the merge, when SonarQube analyses the default branch. Once the crew knows, it says so in a comment here.',
         '',
         `Before the change, every bug planted in ${inCode(this.#place())} set off a test, or was called harmless. The same bugs were planted again after it.`,
         '',
@@ -1164,7 +1168,7 @@ function inCode(code: string): string {
 }
 
 /** Text from a model or from SonarQube, which must not become markup, a mention or a link to another issue. */
-function inText(text: string): string {
+export function inText(text: string): string {
   return onOneLine(text)
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')

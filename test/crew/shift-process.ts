@@ -4,9 +4,10 @@ import type { CrewOptions } from '../../src/crew/shift.ts';
 
 /**
  * When the crew is to be killed: at the start of a rest, inside a look at one function, between two files of the
- * report, when the time is up and a pull request is open, or right after the merge of an earlier night's pull request.
+ * report, when the time is up and a pull request is open, right after the merge of an earlier night's pull request,
+ * when a renovation has just ended, or when SonarQube's last word on one has just been logged.
  */
-export type Moment = 'rest' | 'look' | 'report' | 'overtime' | 'yesterday';
+export type Moment = 'rest' | 'look' | 'report' | 'overtime' | 'yesterday' | 'renovated' | 'answered';
 
 export type ShiftOrder = Readonly<{ moment: Moment; flags: readonly string[]; environment: Record<string, string>; options: CrewOptions }>;
 
@@ -24,6 +25,8 @@ async function main({ moment, flags, environment, options }: ShiftOrder): Promis
     isLooking ||= line.includes('"kind":"look-started"');
     if (moment === 'rest' && line.includes('"kind":"breaker"')) die();
     if (moment === 'overtime' && line.includes('the time is up')) die();
+    if (moment === 'renovated' && line.includes('"kind":"job-finished"') && line.includes('"job":"renovate-')) die();
+    if (moment === 'answered' && line.includes('"kind":"last-word"')) die();
     if (moment === 'yesterday' && line.includes('finishes a job of')) die();
     if (moment === 'look' && isLooking && line.includes('"kind":"break-in"')) die();
   };

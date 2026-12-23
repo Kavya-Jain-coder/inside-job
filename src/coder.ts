@@ -588,6 +588,8 @@ export type SonarIssue = Readonly<{
   message: string;
   file: string;
   line?: number | undefined;
+  /** The pull request of a first repair that is merged and was not enough. A night makes no third one. */
+  repaired?: Readonly<{ number: number; url: string }>;
 }>;
 
 export type RenovationEvidence = Readonly<{
@@ -676,6 +678,13 @@ export function renovatorTask(issue: SonarIssue, evidence: RenovationEvidence): 
     ...HOUSE_RULES,
     '',
     ...nodeVersions(evidence.node),
+    ...(issue.repaired === undefined
+      ? []
+      : [
+          'A first repair of this issue is merged already, and it was not enough: SonarQube has looked at the code below',
+          'and still reports the issue, in the words below. Go further this time, within the same rules.',
+          '',
+        ]),
     'The issue:',
     dataBlock(describeIssue(issue)),
     '',

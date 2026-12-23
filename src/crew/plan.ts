@@ -52,6 +52,8 @@ export type Refusal = Readonly<{
   issue: SonarIssue;
   /** Set when a human should look at the function. The crew never runs this job. */
   job?: PlannedJob;
+  /** The address of the pull request that the human should look at. */
+  pullRequest?: string;
 }>;
 
 export type Batch = Readonly<{ renovations: readonly Renovation[]; rests: readonly Rest[]; refusals: readonly Refusal[] }>;
@@ -137,6 +139,34 @@ export function jobsAfterLook(
   const bugs = looked.waysIn.filter((bug) => isInside(bug, place));
   const known = bugs.filter(({ key }) => harmless.has(key)).map(({ key }) => key);
   return [...alarms, ...renovateJob({ surveyed: looked, place, bugs, issues: payload.later ?? [] }, known, night)];
+}
+
+/**
+ * The renovation after one that did not solve its issue. `again` is that issue as SonarQube reports it now, and it
+ * goes before the other issues of the function.
+ */
+export function onceMore(payload: JobPayload, again: SonarIssue, text: string): JobPayload {
+  const place = placeOfIssue(payload, again, text);
+  return { ...payload, function: place?.name ?? payload.function, issue: again, later: [again, ...(payload.later ?? [])] };
+}
+
+/** Where the issue is now: in the same function as before, or in the one that the rewrite moved it to. */
+function placeOfIssue(payload: JobPayload, { line }: SonarIssue, text: string): FunctionPlace | undefined {
+  const own = functionNow(payload.file, text, payload.function, line);
+  if (line === undefined || (own !== undefined && isInside({ line }, own))) return own;
+  return functionsAround(line, functionsIn(payload.file, text))[0] ?? own;
+}
+
+/** The entry for the human about an issue that is still there after two repairs. The crew never runs this job. */
+export function refuseThird(payload: JobPayload, issue: SonarIssue, text: string, latest: number, night: Night): Refusal {
+  const { file } = payload;
+  const place = placeOfIssue(payload, issue, text) ?? null;
+  const first = issue.repaired?.number ?? 0;
+  return {
+    issue,
+    why: `Two repairs are merged, pull requests #${first} and #${latest}, and SonarQube still reports the issue.`,
+    job: plannedJob({ ...whereabouts(file, text, place), bugs: [], harmless: [], issue }, night, 'left to the human'),
+  };
 }
 
 /** The next issue of a function whose code did not change, because the renovation before it was not merged. */
@@ -310,12 +340,13 @@ function renovateJob(
  * The id says what the job is about, so planning twice gives the same job. It also holds the night, because an
  * earlier night's branch, pull request and Tirion session of the same name must not be taken for this one's.
  */
-function plannedJob(payload: JobPayload, night: Night): PlannedJob {
+function plannedJob(payload: JobPayload, night: Night, ...more: string[]): PlannedJob {
   const { file, function: name, bugs, issue, doubted } = payload;
   const kind = issue === undefined ? 'wire' : 'renovate';
   const keys = bugs.map(({ key }) => key);
   const wanted = doubted === undefined ? keys : ['second opinion', ...keys];
-  const about = issue === undefined ? wanted : [issue.key];
+  // The second repair of an issue can have the same key and line as the first.
+  const about = issue === undefined ? wanted : [issue.key, ...(issue.repaired === undefined ? [] : ['once more']), ...more];
   const place = inSlug(name ?? '');
   const line = issue?.line ?? bugs[0]?.line ?? 0;
   const id = `${kind}-${place === '' ? 'code' : place}-${line}-${digest(night.id, file, name, ...about)}`;
@@ -331,7 +362,7 @@ function waitsForHuman({ key }: WayIn, { missed, before }: SurveyedFile): boolea
   return before !== undefined && missed.has(key) && before.waiting.has(key) && !before.harmless.has(key);
 }
 
-function isInside({ line }: WayIn, { startLine, endLine }: FunctionPlace): boolean {
+function isInside({ line }: Pick<WayIn, 'line'>, { startLine, endLine }: FunctionPlace): boolean {
   return startLine <= line && line <= endLine;
 }
 
