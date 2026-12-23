@@ -359,7 +359,7 @@ class Shift {
     if (start === undefined) return;
     const { commit, ...merging } = start;
     const { hours = null, until = null } = this.#config;
-    const { repo, runDir } = this.#settings;
+    const { repo, project, runDir } = this.#settings;
     const where = merging.merge === 'human' ? `. ${merging.why}, so everything goes into ${merging.branch}, and only a human merges that` : '';
     this.#log('crew', `clocks in to work on ${repo} at ${commit.slice(0, 9)}${where}`, {
       kind: 'clock-in',
@@ -367,6 +367,7 @@ class Shift {
       hours,
       until,
       repo,
+      project,
       baseCommit: commit,
       openIssues: await this.#countIssues(),
       confirmsFixes: true,

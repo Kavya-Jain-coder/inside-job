@@ -61,6 +61,7 @@ test('a night starts with the SonarQube issue, follows its renovation, and ends 
   assert.equal(dataOf(ofKind(events, 'clock-in')[0])['openIssues'], 2);
   assert.deepEqual(dataOf(ofKind(events, 'clock-out')[0]), { reason: 'stopped', openIssues: 0 });
   assert.equal(dataOf(ofKind(events, 'clock-in')[0])['night'], 7);
+  assert.equal(dataOf(ofKind(events, 'clock-in')[0])['project'], PROJECT);
   assert.ok('tests' in dataOf(ofKind(events, 'survey-started')[0]));
   assert.match(readFileSync(join(town.runDir, 'morning.html'), 'utf8'), /The Morning After/);
   assert.deepEqual(readdirSync(join(town.nightDir, 'workbenches')), []);
