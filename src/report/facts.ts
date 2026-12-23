@@ -209,6 +209,8 @@ export type NightFacts = Readonly<{
   }>;
   /** `hung` counts the times that the crew ended a Tirion that did nothing but wait. */
   sessions: Readonly<{ count: number; costUsd: Known<number>; failed: number; stoppedShort: number; hung: number }>;
+  /** Set when the limit let no new job begin. `costUsd` is null when a session had no price. */
+  spendingLimit: Readonly<{ at: string; maxCostUsd: number; costUsd: number | null; why: string }> | null;
   mishaps: Readonly<{
     rejectedChanges: number;
     failedProofs: number;
@@ -263,6 +265,7 @@ export function nightFacts(ledger: NightRecord): NightFacts {
     rests: restsOf(events, jobs, shift.endedAt),
     gates: gatesOf(events),
     sessions: sessionsOf(events),
+    spendingLimit: spendingLimitOf(events),
     mishaps: mishapsOf(events),
   };
 }
@@ -869,6 +872,14 @@ function sessionsOf(events: Events): NightFacts['sessions'] {
     stoppedShort: results.filter((result) => result === 'stopped-short').length,
     hung: events.filter(isHang).length,
   };
+}
+
+function spendingLimitOf(events: Events): NightFacts['spendingLimit'] {
+  const event = ofKind(events, 'spending-limit').at(-1);
+  const data = dataOf(event);
+  const maxCostUsd = numberIn(data, 'maxCostUsd');
+  if (event === undefined || maxCostUsd === null) return null;
+  return { at: event.time, maxCostUsd, costUsd: numberIn(data, 'costUsd'), why: textIn(data, 'why') ?? 'the limit was reached' };
 }
 
 /** Before it had a kind of its own, it was a note. */

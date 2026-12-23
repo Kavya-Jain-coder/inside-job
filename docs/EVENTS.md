@@ -35,6 +35,7 @@ The contract between the crew, which writes events, and the report and the audit
 | `job-finished` | crew | `outcome` (`merged`, `needs-human`, `harmless`), `reason`. A `harmless` job without a `harmless` event of its own had nothing left to do. The report calls it "already caught" when it has a `caught-by-now`, and "no longer needed" otherwise |
 | `wait` | crew | `why` (`quota` or `connection`), `ms`: logged when the wait begins |
 | `breaker` | crew | `failures`, `ms`: that many jobs in a row failed, so the crew rests that long before the next one. Logged when the rest begins. Every further failure brings a rest twice as long, and a job that ends as `merged` or `harmless` starts the count again |
+| `spending-limit` | crew | `maxCostUsd`, `costUsd` (what the coding sessions have cost at list prices, or null when a session had no price, so that nobody can keep the limit), `why`, `jobsLeft`: how many planned jobs had not begun. From here on no new job begins. Logged once for each limit, after the job under way has ended |
 | `watching` | crew | `why`: nothing to do right now; at least one line every ten minutes |
 | `clock-out` | crew | `reason` (`time`, `stopped`, or `breaker` when the time was up during a rest), `openIssues` as in `clock-in`. It can come up to ten minutes after the time, and then only one job was still at work: one whose pull request was open |
 
