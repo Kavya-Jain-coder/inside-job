@@ -12,6 +12,7 @@ import { findWaysIn } from './burglar/mutate.ts';
 import { sayChange } from './burglar/words.ts';
 import { ConfigError, loadConfig } from './config.ts';
 import type { Config } from './config.ts';
+import { mayBegin } from './crew/human.ts';
 import { runCrew } from './crew/shift.ts';
 import { watchNight } from './crew/watchman.ts';
 import { Ledger } from './ledger.ts';
@@ -29,7 +30,8 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   survey: { summary: 'plant small bugs in --files and count the ones the tests miss', run: runSurvey },
   night: {
     summary: 'start the crew for a night, and start it again when it dies',
-    run: (config, signal, args) => watchNight({ config, signal, args }),
+    run: (config, signal, args) =>
+      watchNight({ config, signal, args, mayBegin: (directory) => mayBegin(config, directory, signal) }),
   },
   crew: { summary: 'work one shift in --run-dir; this is the program that night starts', run: (config, signal) => runCrew(config, signal) },
 };
