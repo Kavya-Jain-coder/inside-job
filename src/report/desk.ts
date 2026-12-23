@@ -114,11 +114,14 @@ const SCALES: ReadonlyMap<string, number> = new Map([
 ]);
 
 /** Shares and round figures. The facts hold none, so no sentence may claim one. */
-const VAGUE =
-  /\b(?:half|halves|thirds?|quarters?|fifths?|tenths?|dozens?|scores of|hundreds|thousands|millions?|billions?|double|triple|couple|pair|percentage)\b/i;
+const VAGUE = [
+  /\b(?:half|halves|thirds?|quarters?|fifths?|tenths?|percentage)\b/i,
+  /\b(?:dozens?|scores of|hundreds|thousands|millions?|billions?)\b/i,
+  /\b(?:double|triple|couple|pair)\b/i,
+];
 
 function numbersInWords(text: string): number[] {
-  if (VAGUE.test(text)) return [Number.NaN];
+  if (VAGUE.some((words) => words.test(text))) return [Number.NaN];
   const words = text
     .toLowerCase()
     .replaceAll(/\bno one\b/g, 'nobody')

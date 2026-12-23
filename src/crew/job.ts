@@ -162,8 +162,15 @@ const REWRITTEN =
   'An earlier repair of this night rewrote the line that SonarQube reported. Whether the issue is still there shows only after your merge, so nothing was changed.';
 
 /** How git and npm word a lost connection. The clients of GitHub and SonarQube mark their own. */
-const NETWORK_TROUBLE =
-  /could not resolve (?:host|proxy)|name resolution|failed to connect|couldn't connect|connection (?:timed out|reset|refused|closed)|operation timed out|network is (?:unreachable|down)|no route to host|early eof|hung up unexpectedly|returned error: (?:429|5\d\d)|ENOTFOUND|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN/i;
+const NETWORK_TROUBLE = [
+  /could not resolve (?:host|proxy)|name resolution/i,
+  /failed to connect|couldn't connect/i,
+  /connection (?:timed out|reset|refused|closed)|operation timed out/i,
+  /network is (?:unreachable|down)|no route to host/i,
+  /early eof|hung up unexpectedly/i,
+  /returned error: (?:429|5\d\d)/i,
+  /ENOTFOUND|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN/i,
+];
 
 /** Why an error is worth waiting out, or undefined when waiting cannot help. */
 export function whyWait(error: unknown): WaitReason | undefined {
@@ -172,7 +179,8 @@ export function whyWait(error: unknown): WaitReason | undefined {
   if (!(error instanceof Error) || error instanceof SurveyError) return undefined;
   const busy = error instanceof SonarError && (error.unreachable || error.status === 429 || (error.status ?? 0) >= 500);
   const outage = error instanceof GitHubError && error.outage;
-  return busy || outage || NETWORK_TROUBLE.test(error.message) ? 'connection' : undefined;
+  const isCutOff = NETWORK_TROUBLE.some((words) => words.test(error.message));
+  return busy || outage || isCutOff ? 'connection' : undefined;
 }
 
 /**
