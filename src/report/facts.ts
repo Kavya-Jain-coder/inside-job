@@ -52,7 +52,11 @@ export type Hole = Readonly<{
   harmlessSince: string | null;
 }>;
 
-export type JobOutcome = 'merged' | 'needs-human' | 'harmless' | 'unfinished';
+/**
+ * `caught`: the tests caught the bugs of the job before it began, thanks to an earlier alarm. `moot`: what the job was
+ * for was gone. The crew logs both as `harmless`, but nobody called anything harmless there.
+ */
+export type JobOutcome = 'merged' | 'needs-human' | 'harmless' | 'caught' | 'moot' | 'unfinished';
 
 export type SonarIssue = Readonly<{ key: string | null; rule: string | null; message: string | null }>;
 
@@ -377,13 +381,16 @@ function jobOf(id: string, own: Events, row: Job | undefined): JobFacts {
   };
 }
 
+/** Those that the crew logs. */
 const OUTCOMES: readonly JobOutcome[] = ['merged', 'needs-human', 'harmless'];
 
 /** A merge counts even when the crew was killed before it could close the job. */
 function outcomeOf(own: Events, row: Job | undefined): JobOutcome {
   if (ofKind(own, 'merged').length > 0 || typeof row?.mergeCommit === 'string') return 'merged';
   const told = textIn(dataOf(ofKind(own, 'job-finished').at(-1)), 'outcome') ?? row?.outcome;
-  return OUTCOMES.find((outcome) => outcome === told) ?? 'unfinished';
+  const outcome = OUTCOMES.find((known) => known === told) ?? 'unfinished';
+  if (outcome !== 'harmless' || ofKind(own, 'harmless').length > 0) return outcome;
+  return own.some(isCaughtByNow) ? 'caught' : 'moot';
 }
 
 function mergeOf(own: Events): LedgerEvent | undefined {

@@ -371,6 +371,20 @@ test('what a later look planted is in the shift notes and nowhere else', async (
   assert.doesNotMatch(text + markdown + bulletin, /\b(?:77|132)\b/);
 });
 
+test('jobs with nothing left to do have their own names in the strip', async (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  startJob(night, '22:10', { id: 'a' });
+  night.at('22:11', 'burglar', 'caught', { kind: 'caught-by-now', job: 'a', key: 'a' });
+  finishJob(night, '22:12', 'a', 'harmless');
+  startJob(night, '22:20', { id: 'b', jobKind: 'renovate' });
+  finishJob(night, '22:22', 'b', 'harmless');
+  const { html } = await print(night);
+  assert.match(stripText(html), /^2 jobs ran: 1 already caught and 1 no longer needed\./);
+  assert.match(section(html, 'glance'), /1 job already caught 1 job no longer needed/);
+  assert.doesNotMatch(html, /called harmless/i);
+});
+
 test('the page says when the later looks were', async (t) => {
   const night = openNight(t);
   clockIn(night, '22:00');

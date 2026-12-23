@@ -77,6 +77,25 @@ test('the facts of a known night', (t) => {
   });
 });
 
+test('a job is called harmless only when somebody called its bugs so', (t) => {
+  const night = openNight(t);
+  clockIn(night, '22:00');
+  surveyFiles(night, ['22:01', '22:02'], ['lib/door.js'], ['a', 'b', 'c'].map((key) => ({ key })));
+  const caught = 'Nothing is left to wire: 1 caught by now, 0 bugs not found again.';
+  startJob(night, '22:10', { id: 'event', holes: ['a'] });
+  night.at('22:11', 'burglar', 'lib/door.js:12 < became <= is caught by now', { kind: 'caught-by-now', job: 'event', key: 'a' });
+  finishJob(night, '22:12', 'event', 'harmless', caught);
+  startJob(night, '22:20', { id: 'note', holes: ['b'] });
+  night.at('22:21', 'burglar', 'lib/door.js:12 < became <= is caught by now, so it needs no alarm', { job: 'note', key: 'b' });
+  finishJob(night, '22:22', 'note', 'harmless', caught);
+  startJob(night, '22:30', { id: 'claim', holes: ['c'] });
+  night.at('22:31', 'locksmith', 'harmless', { kind: 'harmless', job: 'claim', key: 'c', reason: 'Never read.' });
+  finishJob(night, '22:32', 'claim', 'harmless');
+  startJob(night, '22:40', { id: 'solved', jobKind: 'renovate' });
+  finishJob(night, '22:42', 'solved', 'harmless', 'SonarQube no longer reports this issue, so nothing was changed.');
+  assert.deepEqual(nightFacts(night.ledger).jobs.map(({ outcome }) => outcome), ['caught', 'caught', 'harmless', 'moot']);
+});
+
 test('a Tirion that hung is counted by its own events, and by its notes in an older ledger', (t) => {
   const night = openNight(t);
   clockIn(night, '22:00');

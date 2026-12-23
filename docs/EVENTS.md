@@ -32,7 +32,7 @@ The contract between the crew, which writes events, and the report and the audit
 | `gate` | inspector | `number`, `head`, `status` (`passed`, `failed`, `none`), `conditions`, `issues` |
 | `checks` | inspector | `number`, `head`, `status` (`passed`, `failed`, `none`), `checks`: GitHub's own test runs |
 | `merged` | inspector | `number`, `head`, `commit` |
-| `job-finished` | crew | `outcome` (`merged`, `needs-human`, `harmless`), `reason` |
+| `job-finished` | crew | `outcome` (`merged`, `needs-human`, `harmless`), `reason`. A `harmless` job without a `harmless` event of its own had nothing left to do. The report calls it "already caught" when it has a `caught-by-now`, and "no longer needed" otherwise |
 | `wait` | crew | `why` (`quota` or `connection`), `ms`: logged when the wait begins |
 | `breaker` | crew | `failures`, `ms`: that many jobs in a row failed, so the crew rests that long before the next one. Logged when the rest begins. Every further failure brings a rest twice as long, and a job that ends as `merged` or `harmless` starts the count again |
 | `watching` | crew | `why`: nothing to do right now; at least one line every ten minutes |
