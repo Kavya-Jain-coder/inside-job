@@ -1,0 +1,8 @@
+Good morning. This is The Morning After for Wednesday 23 December 2026.
+The crew worked alone for 6 hours and 59 minutes.
+It planted 1,942 small bugs. Your tests missed 428 before the night, and miss 47 now.
+123 pull requests merged, with 0 SonarQube fixes among them.
+1 decision needs you.
+In corrections: 1 change went outside the allowed files and was thrown away. 1 more correction is in print.
+The weather at SonarQube: clear.
+The details are in the paper. Have a coffee first.
