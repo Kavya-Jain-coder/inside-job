@@ -83,7 +83,10 @@ export class NightPull {
     const jobs = mergedJobs(ledger);
     if (jobs.length === 0) return undefined;
     const there = await github.nightPullRequest(branch);
-    if (there !== undefined && there.state !== 'OPEN') return this.#noteDecision(there, there.state);
+    if (there !== undefined && there.state !== 'OPEN') {
+      this.#noteDecision(there, there.state);
+      return 'decided';
+    }
     const last = this.#eventsOf(OPENED).at(-1);
     const ids = jobs.map(({ id }) => id);
     if (there !== undefined && last !== undefined && String(textsIn(dataOf(last), 'jobs')) === String(ids)) return there;
@@ -155,12 +158,12 @@ export class NightPull {
     }
   }
 
-  #noteDecision({ number, url }: Address, state: 'MERGED' | 'CLOSED'): 'decided' {
-    if (this.#eventsOf(DECIDED).length > 0) return 'decided';
+  /** Says it once, also when an earlier boot has said it. */
+  #noteDecision({ number, url }: Address, state: 'MERGED' | 'CLOSED'): void {
+    if (this.#eventsOf(DECIDED).length > 0) return;
     const what = state === 'MERGED' ? 'merged' : 'closed';
     const message = `somebody has ${what} pull request ${number}, so the work on its branch is over`;
     this.#tools.log('crew', message, { kind: DECIDED, number, url, state: what });
-    return 'decided';
   }
 
   #describe(jobs: readonly MergedJob[]): Readonly<{ title: string; body: string }> {
